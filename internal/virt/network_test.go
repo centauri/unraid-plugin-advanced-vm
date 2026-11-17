@@ -359,8 +359,23 @@ func TestNetworkSysfsInventory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+
+	for _, item := range []struct{ name, child, index, link, mac string }{
+		{"bond0", "bonding", "6", "6", "02:11:22:33:44:66"},
+		{"vhost0", "macvtap", "7", "6", "02:11:22:33:44:77"},
+	} {
+		dir := filepath.Join(root, item.name)
+		if err := os.MkdirAll(filepath.Join(dir, item.child), 0700); err != nil {
+			t.Fatal(err)
+		}
+		for name, value := range map[string]string{"ifindex": item.index, "iflink": item.link, "address": item.mac} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	out, err := networkAt(context.Background(), root)
-	if err != nil || len(out.Interfaces) != 1 || !out.Interfaces[0].Bridge || out.Interfaces[0].Index != 5 {
+	if err != nil || len(out.Interfaces) != 3 || !out.Interfaces[0].Bond || !out.Interfaces[1].Bridge || out.Interfaces[1].Index != 5 || !out.Interfaces[2].Macvtap || out.Interfaces[2].LinkIndex != 6 {
 		t.Fatal(out, err)
 	}
 	if err := os.WriteFile(filepath.Join(p, "ifindex"), []byte("0"), 0600); err != nil {

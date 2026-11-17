@@ -14,10 +14,22 @@ type Use = {
   source: string;
   live: boolean;
   saved: boolean;
+  connection?: string;
+  mode?: string;
+  hostTarget?: string;
 };
 type Resource = {
-  kind: "pool" | "bridge" | "vlan" | "unmapped-storage" | "unmapped-network";
+  kind:
+    | "pool"
+    | "bridge"
+    | "bond"
+    | "interface"
+    | "vlan"
+    | "macvtap"
+    | "unmapped-storage"
+    | "unmapped-network";
   name: string;
+  parent?: string;
   vlan?: number;
   filesystem?: string;
   space?: { available: number; total: number };
@@ -27,7 +39,10 @@ type Inventory = { at: string; resources: Resource[]; warnings: string[] };
 const kinds: Record<Resource["kind"], string> = {
   pool: "Storage pool",
   bridge: "Network bridge",
+  bond: "Network bond",
+  interface: "Host interface",
   vlan: "VLAN",
+  macvtap: "Macvtap",
   "unmapped-storage": "Other or unresolved storage",
   "unmapped-network": "Other or unresolved networks",
 };
@@ -61,6 +76,18 @@ export function resourceOverview(
       .filter(Boolean)
       .join(" · ");
     if (resource.name) pane.append(el("p", meta));
+    if (resource.parent)
+      pane.append(el("p", t("Underlying interface") + " · " + resource.parent));
+    if (resource.kind === "macvtap")
+      pane.append(
+        el(
+          "p",
+          t(
+            "VM-created macvtap interfaces appear while they exist on the host. Saved connections are listed under their configured host interface.",
+          ),
+          "avm-guidance",
+        ),
+      );
     if (resource.space)
       pane.append(
         el(
@@ -130,6 +157,12 @@ export function resourceOverview(
         details.append(link);
       } else details.append(el("strong", label));
       if (use.source) details.append(el("small", use.source));
+      if (use.connection === "macvtap") {
+        const connection = [t("Macvtap mode") + " · " + use.mode];
+        if (use.hostTarget)
+          connection.push(t("Active host interface") + " · " + use.hostTarget);
+        details.append(el("small", connection.join(" · ")));
+      }
       row.append(
         details,
         el(
@@ -167,7 +200,9 @@ export function resourceOverview(
         ...warnings,
       ].join("\n");
       const order = Object.keys(kinds);
-      const unresolved = new Set(data.resources.filter(r => r.uses.length).map(r => r.kind));
+      const unresolved = new Set(
+        data.resources.filter((r) => r.uses.length).map((r) => r.kind),
+      );
       const sections = data.resources
         .slice()
         .sort(
@@ -186,19 +221,26 @@ export function resourceOverview(
           icon:
             r.kind === "vlan"
               ? "tags"
-              : r.kind === "bridge"
+              : r.kind === "bridge" || r.kind === "bond"
                 ? "sitemap"
-                : r.kind === "pool"
-                  ? "hdd-o"
-                  : "question-circle",
-          open: () => panel(r, warnings.length > 0 || (
-            r.kind === "pool" ? unresolved.has("unmapped-storage") : unresolved.has("unmapped-network")
-          )),
+                : r.kind === "macvtap" || r.kind === "interface"
+                  ? "exchange"
+                  : r.kind === "pool"
+                    ? "hdd-o"
+                    : "question-circle",
+          open: () =>
+            panel(
+              r,
+              warnings.length > 0 ||
+                (r.kind === "pool"
+                  ? unresolved.has("unmapped-storage")
+                  : unresolved.has("unmapped-network")),
+            ),
         }));
       body.replaceChildren(
         sections.length
           ? sectionMenu(
-              "Pools, bridges and VLANs",
+              "Pools and network interfaces",
               sections,
               selection.key,
               (key) => (selection.key = key),

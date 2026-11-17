@@ -1,0 +1,20 @@
+{
+  "version": "2026.11.17k",
+  "packageSHA256": "33e22877576737f0d4349da066512ee64ba0034f5bd835b0b353ad367274e4b7",
+  "platform": "Disposable Unraid 7.3.4 KVM host with a private libvirt registry, Btrfs pool, Linux bonds, virtual uplinks, VLAN 77 and real macvtap devices. The outer host had no network connection.",
+  "scenario": "tests/integration/macvtap-overview-scenario",
+  "guests": "One paused active VM with three direct adapters and one stopped VM with two saved adapters.",
+  "verified": [
+    "The active VM used bond0 while its first saved adapter selected bond1.",
+    "Adapters over bond0.77 and the custom macvtap source vhost0.77 appeared under VLAN 77 and bond0.",
+    "Three actual guest macvtap ports exposed their underlying interfaces and only active references.",
+    "Stopping the disposable VM removed its runtime macvtap entries while preserving its saved connections.",
+    "Removing an unused host bond moved its saved reference into unresolved networks.",
+    "Inventory reads preserved active and saved VM XML, plugin settings and task records.",
+    "The production VM, disk metadata, snapshot catalogue and settings matched a separate read-only baseline after cleanup."
+  ],
+  "browser": "100 Chromium tests passed. The new test used actual inventory and VM responses from the installed simulator package. It verified distinct VM counts, active and saved labels, custom macvtap names, the VLAN parent, missing sources, exact adapter navigation, retained return selection and narrow layout.",
+  "unit": "Go race tests covered sysfs bond/macvtap detection, wrong MAC and interface types, live versus saved parents, and managed direct networks with ambiguous saved destinations.",
+  "package": "Two builds produced identical hashes. Static package contents, TypeScript, localization, PHP gateway and native page metadata checks passed.",
+  "cleanup": "All simulator runs powered off and their generated files were removed. Production retained 2026.11.17j."
+}

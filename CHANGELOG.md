@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.11.17k — Bonds and macvtap in the network overview
+
+Select network bonds, direct host interfaces and macvtap devices to see the VM adapters using them. Trace VLAN and macvtap parents, distinguish active connections from saved settings and open the matching adapter. Custom macvtap names and disappearing runtime devices are recognized from host metadata.
+
 ## 2026.11.17j — Central storage and network overview
 
 Select a local pool, bridge or VLAN to see its VMs and device attachments. The overview distinguishes current use from the saved configuration, shows empty resources and links directly to the matching VM device.

@@ -23,7 +23,7 @@ for (const m of fs.readFileSync('internal/virt/network_removal.go','utf8').match
 for (const m of fs.readFileSync('internal/virt/disk_devices.go','utf8').matchAll(/disk\.DetachReason = "([A-Z][^"\n]+)"/g)) sources.add(m[1]);
 sources.add('The adapter could not be identified.');
 const overview = fs.readFileSync('internal/virt/resource_overview.go', 'utf8');
-for (const m of overview.matchAll(/append\(report\.Warnings, "([^"]+)"/g)) sources.add(m[1].split(' · ')[0]);
+for (const m of overview.matchAll(/append\((?:report\.Warnings|i\.warnings), "([^"]+)"/g)) sources.add(m[1].split(' · ')[0]);
 const files = fs.readFileSync('internal/protection/transfer_inventory.go', 'utf8');
 for (const match of files.matchAll(/(?:item\.Blocked = |errors\.New\()"([A-Z][^"\n]+)"/g)) sources.add(match[1]);
 const entries=[...sources].sort().map(source=>[key(source),source]);

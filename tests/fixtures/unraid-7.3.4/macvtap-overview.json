@@ -1,0 +1,1091 @@
+{
+  "resources": {
+    "at": "2026-11-17T18:31:39.855139128Z",
+    "resources": [
+      {
+        "kind": "bond",
+        "name": "bond0",
+        "uses": [
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "macvtap-alpha",
+            "kind": "nic",
+            "device": "52:54:00:97:00:01",
+            "source": "bond0",
+            "live": true,
+            "saved": false,
+            "connection": "macvtap",
+            "mode": "bridge",
+            "hostTarget": "macvtap0"
+          },
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "macvtap-alpha",
+            "kind": "nic",
+            "device": "52:54:00:97:00:02",
+            "source": "bond0.77",
+            "live": true,
+            "saved": true,
+            "connection": "macvtap",
+            "mode": "bridge",
+            "hostTarget": "macvtap1"
+          },
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "macvtap-alpha",
+            "kind": "nic",
+            "device": "52:54:00:97:00:03",
+            "source": "vhost0.77",
+            "live": true,
+            "saved": true,
+            "connection": "macvtap",
+            "mode": "private",
+            "hostTarget": "macvtap2"
+          },
+          {
+            "vmId": "92222222-dddd-4444-aaaa-222222222222",
+            "vmName": "macvtap-beta",
+            "kind": "nic",
+            "device": "52:54:00:97:00:04",
+            "source": "bond0",
+            "live": false,
+            "saved": true,
+            "connection": "macvtap",
+            "mode": "bridge"
+          }
+        ]
+      },
+      {
+        "kind": "bond",
+        "name": "bond1",
+        "uses": [
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "macvtap-alpha",
+            "kind": "nic",
+            "device": "52:54:00:97:00:01",
+            "source": "bond1",
+            "live": false,
+            "saved": true,
+            "connection": "macvtap",
+            "mode": "bridge"
+          }
+        ]
+      },
+      {
+        "kind": "macvtap",
+        "name": "macvtap0",
+        "parent": "bond0",
+        "uses": [
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "macvtap-alpha",
+            "kind": "nic",
+            "device": "52:54:00:97:00:01",
+            "source": "bond0",
+            "live": true,
+            "saved": false,
+            "connection": "macvtap",
+            "mode": "bridge",
+            "hostTarget": "macvtap0"
+          }
+        ]
+      },
+      {
+        "kind": "macvtap",
+        "name": "macvtap1",
+        "parent": "bond0.77",
+        "uses": [
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "macvtap-alpha",
+            "kind": "nic",
+            "device": "52:54:00:97:00:02",
+            "source": "bond0.77",
+            "live": true,
+            "saved": false,
+            "connection": "macvtap",
+            "mode": "bridge",
+            "hostTarget": "macvtap1"
+          }
+        ]
+      },
+      {
+        "kind": "macvtap",
+        "name": "macvtap2",
+        "parent": "bond0.77",
+        "uses": [
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "macvtap-alpha",
+            "kind": "nic",
+            "device": "52:54:00:97:00:03",
+            "source": "vhost0.77",
+            "live": true,
+            "saved": false,
+            "connection": "macvtap",
+            "mode": "private",
+            "hostTarget": "macvtap2"
+          }
+        ]
+      },
+      {
+        "kind": "macvtap",
+        "name": "vhost0.77",
+        "parent": "bond0.77",
+        "uses": [
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "macvtap-alpha",
+            "kind": "nic",
+            "device": "52:54:00:97:00:03",
+            "source": "vhost0.77",
+            "live": false,
+            "saved": true,
+            "connection": "macvtap",
+            "mode": "private"
+          }
+        ]
+      },
+      {
+        "kind": "pool",
+        "name": "/mnt/ssd-pool",
+        "filesystem": "btrfs",
+        "space": {
+          "total": 4294967296,
+          "available": 3740270592
+        },
+        "uses": []
+      },
+      {
+        "kind": "unmapped-network",
+        "name": "",
+        "uses": [
+          {
+            "vmId": "92222222-dddd-4444-aaaa-222222222222",
+            "vmName": "macvtap-beta",
+            "kind": "nic",
+            "device": "52:54:00:97:00:05",
+            "source": "missing0",
+            "live": false,
+            "saved": true,
+            "connection": "macvtap",
+            "mode": "bridge"
+          }
+        ]
+      },
+      {
+        "kind": "vlan",
+        "name": "bond0",
+        "vlan": 77,
+        "uses": [
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "macvtap-alpha",
+            "kind": "nic",
+            "device": "52:54:00:97:00:02",
+            "source": "bond0.77",
+            "live": true,
+            "saved": true,
+            "connection": "macvtap",
+            "mode": "bridge",
+            "hostTarget": "macvtap1"
+          },
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "macvtap-alpha",
+            "kind": "nic",
+            "device": "52:54:00:97:00:03",
+            "source": "vhost0.77",
+            "live": true,
+            "saved": true,
+            "connection": "macvtap",
+            "mode": "private",
+            "hostTarget": "macvtap2"
+          }
+        ]
+      }
+    ],
+    "warnings": []
+  },
+  "vms": [
+    {
+      "uuid": "91111111-dddd-4444-aaaa-111111111111",
+      "name": "macvtap-alpha",
+      "state": "paused",
+      "saved": {
+        "bootOrder": [
+          "hd"
+        ],
+        "bootChoices": [
+          "network"
+        ],
+        "controllers": [
+          {
+            "id": "usb:0",
+            "bus": "usb",
+            "model": "qemu-xhci",
+            "pci": "0000:04:00.0"
+          },
+          {
+            "id": "sata:0",
+            "bus": "sata",
+            "pci": "0000:00:1f.2",
+            "free": [
+              "0:0:0",
+              "0:0:1",
+              "0:0:2",
+              "0:0:3",
+              "0:0:4",
+              "0:0:5"
+            ]
+          },
+          {
+            "id": "pci:0",
+            "bus": "pci",
+            "model": "pcie-root",
+            "free": [
+              "0000:00:03.0",
+              "0000:00:04.0",
+              "0000:00:05.0",
+              "0000:00:06.0",
+              "0000:00:07.0",
+              "0000:00:08.0",
+              "0000:00:09.0",
+              "0000:00:0a.0",
+              "0000:00:0b.0",
+              "0000:00:0c.0",
+              "0000:00:0d.0",
+              "0000:00:0e.0",
+              "0000:00:0f.0",
+              "0000:00:10.0",
+              "0000:00:11.0",
+              "0000:00:12.0",
+              "0000:00:13.0",
+              "0000:00:14.0",
+              "0000:00:15.0",
+              "0000:00:16.0",
+              "0000:00:17.0",
+              "0000:00:18.0",
+              "0000:00:19.0",
+              "0000:00:1a.0",
+              "0000:00:1b.0",
+              "0000:00:1c.0",
+              "0000:00:1d.0",
+              "0000:00:1e.0"
+            ]
+          },
+          {
+            "id": "pci:1",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.0"
+          },
+          {
+            "id": "pci:2",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.1"
+          },
+          {
+            "id": "pci:3",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.2"
+          },
+          {
+            "id": "pci:4",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.3"
+          },
+          {
+            "id": "pci:5",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.4"
+          },
+          {
+            "id": "pci:6",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.5",
+            "free": [
+              "0000:06:00.0"
+            ]
+          }
+        ],
+        "storageTargets": {
+          "hd": [
+            "hda",
+            "hdb",
+            "hdc",
+            "hdd",
+            "hde",
+            "hdf",
+            "hdg",
+            "hdh",
+            "hdi",
+            "hdj",
+            "hdk",
+            "hdl",
+            "hdm",
+            "hdn",
+            "hdo",
+            "hdp",
+            "hdq",
+            "hdr",
+            "hds",
+            "hdt",
+            "hdu",
+            "hdv",
+            "hdw",
+            "hdx",
+            "hdy",
+            "hdz"
+          ],
+          "sd": [
+            "sda",
+            "sdb",
+            "sdc",
+            "sdd",
+            "sde",
+            "sdf",
+            "sdg",
+            "sdh",
+            "sdi",
+            "sdj",
+            "sdk",
+            "sdl",
+            "sdm",
+            "sdn",
+            "sdo",
+            "sdp",
+            "sdq",
+            "sdr",
+            "sds",
+            "sdt",
+            "sdu",
+            "sdv",
+            "sdw",
+            "sdx",
+            "sdy",
+            "sdz"
+          ],
+          "vd": [
+            "vda",
+            "vdb",
+            "vdc",
+            "vdd",
+            "vde",
+            "vdf",
+            "vdg",
+            "vdh",
+            "vdi",
+            "vdj",
+            "vdk",
+            "vdl",
+            "vdm",
+            "vdn",
+            "vdo",
+            "vdp",
+            "vdq",
+            "vdr",
+            "vds",
+            "vdt",
+            "vdu",
+            "vdv",
+            "vdw",
+            "vdx",
+            "vdy",
+            "vdz"
+          ]
+        },
+        "hotplug": {
+          "platform": false,
+          "agent": false,
+          "singleNode": false,
+          "limitKiB": 0,
+          "slots": 0,
+          "used": 0,
+          "cpuReason": "An x86-64 PC with ACPI is required.",
+          "memoryReason": "An x86-64 PC with ACPI is required."
+        },
+        "diskHotplugSlots": [
+          "0000:06:00.0"
+        ],
+        "diskSlots": [
+          "0000:06:00.0",
+          "0000:00:03.0",
+          "0000:00:04.0",
+          "0000:00:05.0",
+          "0000:00:06.0",
+          "0000:00:07.0",
+          "0000:00:08.0",
+          "0000:00:09.0",
+          "0000:00:0a.0",
+          "0000:00:0b.0",
+          "0000:00:0c.0",
+          "0000:00:0d.0",
+          "0000:00:0e.0",
+          "0000:00:0f.0",
+          "0000:00:10.0",
+          "0000:00:11.0",
+          "0000:00:12.0",
+          "0000:00:13.0",
+          "0000:00:14.0",
+          "0000:00:15.0",
+          "0000:00:16.0",
+          "0000:00:17.0",
+          "0000:00:18.0",
+          "0000:00:19.0",
+          "0000:00:1a.0",
+          "0000:00:1b.0",
+          "0000:00:1c.0",
+          "0000:00:1d.0",
+          "0000:00:1e.0"
+        ],
+        "diskTargets": [
+          "vdb",
+          "vdc",
+          "vdd",
+          "vde",
+          "vdf",
+          "vdg",
+          "vdh",
+          "vdi",
+          "vdj",
+          "vdk",
+          "vdl",
+          "vdm",
+          "vdn",
+          "vdo",
+          "vdp",
+          "vdq",
+          "vdr",
+          "vds",
+          "vdt",
+          "vdu",
+          "vdv",
+          "vdw",
+          "vdx",
+          "vdy",
+          "vdz"
+        ],
+        "nicSlots": [
+          "0000:06:00.0"
+        ],
+        "cpuMode": "custom",
+        "cpuModel": "qemu64",
+        "vcpuPins": [],
+        "ioThreadPins": [],
+        "pciDevices": [],
+        "ioThreads": [],
+        "vcpus": 1,
+        "maxVcpus": 1,
+        "memoryKiB": 131072,
+        "maxMemoryKiB": 131072,
+        "balloon": true,
+        "disks": [],
+        "nics": [
+          {
+            "hostDevice": "bond1",
+            "address": "0000:01:00.0",
+            "detachable": true,
+            "mac": "52:54:00:97:00:01",
+            "bridge": "",
+            "model": "virtio",
+            "link": "up",
+            "type": "direct"
+          },
+          {
+            "hostDevice": "bond0.77",
+            "address": "0000:02:00.0",
+            "detachable": true,
+            "mac": "52:54:00:97:00:02",
+            "bridge": "",
+            "model": "virtio",
+            "link": "up",
+            "type": "direct"
+          },
+          {
+            "sourceEditReason": "Edit this direct adapter mode in Unraid.",
+            "hostDevice": "vhost0.77",
+            "address": "0000:03:00.0",
+            "detachable": false,
+            "detachReason": "Use Unraid to remove this specialized direct adapter.",
+            "mac": "52:54:00:97:00:03",
+            "bridge": "",
+            "model": "virtio",
+            "link": "up",
+            "type": "direct"
+          }
+        ],
+        "machine": "pc-q35-10.2",
+        "nvram": "",
+        "tpm": false,
+        "hostDevices": 0
+      },
+      "active": {
+        "bootOrder": [
+          "hd"
+        ],
+        "bootChoices": [
+          "network"
+        ],
+        "controllers": [
+          {
+            "id": "usb:0",
+            "bus": "usb",
+            "model": "qemu-xhci",
+            "pci": "0000:04:00.0"
+          },
+          {
+            "id": "sata:0",
+            "bus": "sata",
+            "pci": "0000:00:1f.2",
+            "free": [
+              "0:0:0",
+              "0:0:1",
+              "0:0:2",
+              "0:0:3",
+              "0:0:4",
+              "0:0:5"
+            ]
+          },
+          {
+            "id": "pci:0",
+            "bus": "pci",
+            "model": "pcie-root"
+          },
+          {
+            "id": "pci:1",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.0"
+          },
+          {
+            "id": "pci:2",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.1"
+          },
+          {
+            "id": "pci:3",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.2"
+          },
+          {
+            "id": "pci:4",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.3"
+          },
+          {
+            "id": "pci:5",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.4"
+          },
+          {
+            "id": "pci:6",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.5",
+            "free": [
+              "0000:06:00.0"
+            ]
+          }
+        ],
+        "storageTargets": {
+          "hd": [
+            "hda",
+            "hdb",
+            "hdc",
+            "hdd",
+            "hde",
+            "hdf",
+            "hdg",
+            "hdh",
+            "hdi",
+            "hdj",
+            "hdk",
+            "hdl",
+            "hdm",
+            "hdn",
+            "hdo",
+            "hdp",
+            "hdq",
+            "hdr",
+            "hds",
+            "hdt",
+            "hdu",
+            "hdv",
+            "hdw",
+            "hdx",
+            "hdy",
+            "hdz"
+          ],
+          "sd": [
+            "sda",
+            "sdb",
+            "sdc",
+            "sdd",
+            "sde",
+            "sdf",
+            "sdg",
+            "sdh",
+            "sdi",
+            "sdj",
+            "sdk",
+            "sdl",
+            "sdm",
+            "sdn",
+            "sdo",
+            "sdp",
+            "sdq",
+            "sdr",
+            "sds",
+            "sdt",
+            "sdu",
+            "sdv",
+            "sdw",
+            "sdx",
+            "sdy",
+            "sdz"
+          ],
+          "vd": [
+            "vda",
+            "vdb",
+            "vdc",
+            "vdd",
+            "vde",
+            "vdf",
+            "vdg",
+            "vdh",
+            "vdi",
+            "vdj",
+            "vdk",
+            "vdl",
+            "vdm",
+            "vdn",
+            "vdo",
+            "vdp",
+            "vdq",
+            "vdr",
+            "vds",
+            "vdt",
+            "vdu",
+            "vdv",
+            "vdw",
+            "vdx",
+            "vdy",
+            "vdz"
+          ]
+        },
+        "hotplug": {
+          "platform": false,
+          "agent": false,
+          "singleNode": false,
+          "limitKiB": 0,
+          "slots": 0,
+          "used": 0,
+          "cpuReason": "An x86-64 PC with ACPI is required.",
+          "memoryReason": "An x86-64 PC with ACPI is required."
+        },
+        "diskHotplugSlots": [
+          "0000:06:00.0"
+        ],
+        "diskSlots": [
+          "0000:06:00.0"
+        ],
+        "diskTargets": [
+          "vdb",
+          "vdc",
+          "vdd",
+          "vde",
+          "vdf",
+          "vdg",
+          "vdh",
+          "vdi",
+          "vdj",
+          "vdk",
+          "vdl",
+          "vdm",
+          "vdn",
+          "vdo",
+          "vdp",
+          "vdq",
+          "vdr",
+          "vds",
+          "vdt",
+          "vdu",
+          "vdv",
+          "vdw",
+          "vdx",
+          "vdy",
+          "vdz"
+        ],
+        "nicSlots": [
+          "0000:06:00.0"
+        ],
+        "cpuMode": "custom",
+        "cpuModel": "qemu64",
+        "vcpuPins": [],
+        "ioThreadPins": [],
+        "pciDevices": [],
+        "ioThreads": [],
+        "vcpus": 1,
+        "maxVcpus": 1,
+        "memoryKiB": 131072,
+        "maxMemoryKiB": 131072,
+        "balloon": true,
+        "disks": [],
+        "nics": [
+          {
+            "sourceEditReason": "This adapter has a custom VLAN, port or tap configuration. Edit it in Unraid.",
+            "hostDevice": "bond0",
+            "address": "0000:01:00.0",
+            "detachable": true,
+            "mac": "52:54:00:97:00:01",
+            "bridge": "",
+            "model": "virtio",
+            "link": "up",
+            "type": "direct"
+          },
+          {
+            "sourceEditReason": "This adapter has a custom VLAN, port or tap configuration. Edit it in Unraid.",
+            "hostDevice": "bond0.77",
+            "address": "0000:02:00.0",
+            "detachable": true,
+            "mac": "52:54:00:97:00:02",
+            "bridge": "",
+            "model": "virtio",
+            "link": "up",
+            "type": "direct"
+          },
+          {
+            "sourceEditReason": "This adapter has a custom VLAN, port or tap configuration. Edit it in Unraid.",
+            "hostDevice": "vhost0.77",
+            "address": "0000:03:00.0",
+            "detachable": false,
+            "detachReason": "Use Unraid to remove this specialized direct adapter.",
+            "mac": "52:54:00:97:00:03",
+            "bridge": "",
+            "model": "virtio",
+            "link": "up",
+            "type": "direct"
+          }
+        ],
+        "machine": "pc-q35-10.2",
+        "nvram": "",
+        "tpm": false,
+        "hostDevices": 0
+      },
+      "capabilities": {}
+    },
+    {
+      "uuid": "92222222-dddd-4444-aaaa-222222222222",
+      "name": "macvtap-beta",
+      "state": "shut off",
+      "saved": {
+        "bootOrder": [
+          "hd"
+        ],
+        "bootChoices": [
+          "network"
+        ],
+        "controllers": [
+          {
+            "id": "usb:0",
+            "bus": "usb",
+            "model": "qemu-xhci",
+            "pci": "0000:03:00.0"
+          },
+          {
+            "id": "sata:0",
+            "bus": "sata",
+            "pci": "0000:00:1f.2",
+            "free": [
+              "0:0:0",
+              "0:0:1",
+              "0:0:2",
+              "0:0:3",
+              "0:0:4",
+              "0:0:5"
+            ]
+          },
+          {
+            "id": "pci:0",
+            "bus": "pci",
+            "model": "pcie-root",
+            "free": [
+              "0000:00:03.0",
+              "0000:00:04.0",
+              "0000:00:05.0",
+              "0000:00:06.0",
+              "0000:00:07.0",
+              "0000:00:08.0",
+              "0000:00:09.0",
+              "0000:00:0a.0",
+              "0000:00:0b.0",
+              "0000:00:0c.0",
+              "0000:00:0d.0",
+              "0000:00:0e.0",
+              "0000:00:0f.0",
+              "0000:00:10.0",
+              "0000:00:11.0",
+              "0000:00:12.0",
+              "0000:00:13.0",
+              "0000:00:14.0",
+              "0000:00:15.0",
+              "0000:00:16.0",
+              "0000:00:17.0",
+              "0000:00:18.0",
+              "0000:00:19.0",
+              "0000:00:1a.0",
+              "0000:00:1b.0",
+              "0000:00:1c.0",
+              "0000:00:1d.0",
+              "0000:00:1e.0"
+            ]
+          },
+          {
+            "id": "pci:1",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.0"
+          },
+          {
+            "id": "pci:2",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.1"
+          },
+          {
+            "id": "pci:3",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.2"
+          },
+          {
+            "id": "pci:4",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.3"
+          },
+          {
+            "id": "pci:5",
+            "bus": "pci",
+            "model": "pcie-root-port",
+            "pci": "0000:00:01.4",
+            "free": [
+              "0000:05:00.0"
+            ]
+          }
+        ],
+        "storageTargets": {
+          "hd": [
+            "hda",
+            "hdb",
+            "hdc",
+            "hdd",
+            "hde",
+            "hdf",
+            "hdg",
+            "hdh",
+            "hdi",
+            "hdj",
+            "hdk",
+            "hdl",
+            "hdm",
+            "hdn",
+            "hdo",
+            "hdp",
+            "hdq",
+            "hdr",
+            "hds",
+            "hdt",
+            "hdu",
+            "hdv",
+            "hdw",
+            "hdx",
+            "hdy",
+            "hdz"
+          ],
+          "sd": [
+            "sda",
+            "sdb",
+            "sdc",
+            "sdd",
+            "sde",
+            "sdf",
+            "sdg",
+            "sdh",
+            "sdi",
+            "sdj",
+            "sdk",
+            "sdl",
+            "sdm",
+            "sdn",
+            "sdo",
+            "sdp",
+            "sdq",
+            "sdr",
+            "sds",
+            "sdt",
+            "sdu",
+            "sdv",
+            "sdw",
+            "sdx",
+            "sdy",
+            "sdz"
+          ],
+          "vd": [
+            "vda",
+            "vdb",
+            "vdc",
+            "vdd",
+            "vde",
+            "vdf",
+            "vdg",
+            "vdh",
+            "vdi",
+            "vdj",
+            "vdk",
+            "vdl",
+            "vdm",
+            "vdn",
+            "vdo",
+            "vdp",
+            "vdq",
+            "vdr",
+            "vds",
+            "vdt",
+            "vdu",
+            "vdv",
+            "vdw",
+            "vdx",
+            "vdy",
+            "vdz"
+          ]
+        },
+        "hotplug": {
+          "platform": false,
+          "agent": false,
+          "singleNode": false,
+          "limitKiB": 0,
+          "slots": 0,
+          "used": 0,
+          "cpuReason": "An x86-64 PC with ACPI is required.",
+          "memoryReason": "An x86-64 PC with ACPI is required."
+        },
+        "diskHotplugSlots": [
+          "0000:05:00.0"
+        ],
+        "diskSlots": [
+          "0000:05:00.0",
+          "0000:00:03.0",
+          "0000:00:04.0",
+          "0000:00:05.0",
+          "0000:00:06.0",
+          "0000:00:07.0",
+          "0000:00:08.0",
+          "0000:00:09.0",
+          "0000:00:0a.0",
+          "0000:00:0b.0",
+          "0000:00:0c.0",
+          "0000:00:0d.0",
+          "0000:00:0e.0",
+          "0000:00:0f.0",
+          "0000:00:10.0",
+          "0000:00:11.0",
+          "0000:00:12.0",
+          "0000:00:13.0",
+          "0000:00:14.0",
+          "0000:00:15.0",
+          "0000:00:16.0",
+          "0000:00:17.0",
+          "0000:00:18.0",
+          "0000:00:19.0",
+          "0000:00:1a.0",
+          "0000:00:1b.0",
+          "0000:00:1c.0",
+          "0000:00:1d.0",
+          "0000:00:1e.0"
+        ],
+        "diskTargets": [
+          "vdb",
+          "vdc",
+          "vdd",
+          "vde",
+          "vdf",
+          "vdg",
+          "vdh",
+          "vdi",
+          "vdj",
+          "vdk",
+          "vdl",
+          "vdm",
+          "vdn",
+          "vdo",
+          "vdp",
+          "vdq",
+          "vdr",
+          "vds",
+          "vdt",
+          "vdu",
+          "vdv",
+          "vdw",
+          "vdx",
+          "vdy",
+          "vdz"
+        ],
+        "nicSlots": [
+          "0000:05:00.0"
+        ],
+        "cpuMode": "custom",
+        "cpuModel": "qemu64",
+        "vcpuPins": [],
+        "ioThreadPins": [],
+        "pciDevices": [],
+        "ioThreads": [],
+        "vcpus": 1,
+        "maxVcpus": 1,
+        "memoryKiB": 131072,
+        "maxMemoryKiB": 131072,
+        "balloon": true,
+        "disks": [],
+        "nics": [
+          {
+            "hostDevice": "bond0",
+            "address": "0000:01:00.0",
+            "detachable": true,
+            "mac": "52:54:00:97:00:04",
+            "bridge": "",
+            "model": "virtio",
+            "link": "up",
+            "type": "direct"
+          },
+          {
+            "hostDevice": "missing0",
+            "address": "0000:02:00.0",
+            "detachable": true,
+            "mac": "52:54:00:97:00:05",
+            "bridge": "",
+            "model": "virtio",
+            "link": "up",
+            "type": "direct"
+          }
+        ],
+        "machine": "pc-q35-10.2",
+        "nvram": "",
+        "tpm": false,
+        "hostDevices": 0
+      },
+      "active": null,
+      "capabilities": {}
+    }
+  ]
+}

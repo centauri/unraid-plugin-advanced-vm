@@ -1,0 +1,73 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Only run inside the disposable kernel with a private registry and virtual uplinks.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* && -z $(ip route show default) ]]
+[[ -z $(virsh list --all --uuid) && $(findmnt -n -T /mnt/ssd-pool -o SOURCE) == /dev/vdb && -d /sys/class/net/bond0/bonding ]]
+trap 'echo "MACVTAP_TEST_FAILURE $LINENO"; cat /run/resources.json 2>/dev/null | head -c 2400' ERR
+ip link add bond1 type bond mode active-backup
+ip link set bond1 up
+ip link add link bond0 name bond0.77 type vlan id 77
+ip link set bond0.77 up
+ip link add link bond0.77 name vhost0.77 type macvtap mode bridge
+ip link set vhost0.77 up
+active_id=91111111-dddd-4444-aaaa-111111111111
+saved_id=92222222-dddd-4444-aaaa-222222222222
+cat >/run/alpha.xml <<XML
+<domain type='kvm'><name>macvtap-alpha</name><uuid>$active_id</uuid><memory unit='MiB'>128</memory><vcpu>1</vcpu><os><type arch='x86_64' machine='q35'>hvm</type></os><devices>
+<interface type='direct'><mac address='52:54:00:97:00:01'/><source dev='bond0' mode='bridge'/><model type='virtio'/></interface>
+<interface type='direct'><mac address='52:54:00:97:00:02'/><source dev='bond0.77' mode='bridge'/><model type='virtio'/></interface>
+<interface type='direct'><mac address='52:54:00:97:00:03'/><source dev='vhost0.77' mode='private'/><model type='virtio'/></interface>
+</devices></domain>
+XML
+virsh define --validate /run/alpha.xml
+virsh start --paused "$active_id"
+sed "s/dev='bond0' /dev='bond1' /" /run/alpha.xml >/run/next.xml
+virsh define --validate /run/next.xml
+cat >/run/beta.xml <<XML
+<domain type='kvm'><name>macvtap-beta</name><uuid>$saved_id</uuid><memory unit='MiB'>128</memory><vcpu>1</vcpu><os><type arch='x86_64' machine='q35'>hvm</type></os><devices>
+<interface type='direct'><mac address='52:54:00:97:00:04'/><source dev='bond0' mode='bridge'/><model type='virtio'/></interface>
+<interface type='direct'><mac address='52:54:00:97:00:05'/><source dev='missing0' mode='bridge'/><model type='virtio'/></interface>
+</devices></domain>
+XML
+virsh define --validate /run/beta.xml
+get(){ curl -fsS --max-time 32 --unix-socket /run/unraid-advanced-vm/api.sock "http://localhost/v1?resource=$1"; }
+snapshot(){
+ virsh dumpxml "$active_id";virsh dumpxml "$active_id" --inactive;virsh dumpxml "$saved_id" --inactive
+ sha256sum /boot/config/plugins/unraid-advanced-vm/settings.json
+ get tasks
+}
+snapshot >/run/before
+get resource-overview >/run/resources.json
+jq -e --arg a "$active_id" --arg b "$saved_id" '
+ def rows($kind;$name;$tag): .resources[] | select(.kind==$kind and .name==$name and (.vlan//0)==$tag) | .uses;
+ def use($id;$mac;$live;$saved): any(.[]; .vmId==$id and .device==("52:54:00:97:00:"+$mac) and .live==$live and .saved==$saved);
+ .warnings==[] and
+ (rows("bond";"bond0";0) | length==4 and use($a;"01";true;false) and use($a;"02";true;true) and use($a;"03";true;true) and use($b;"04";false;true)) and
+ (rows("bond";"bond1";0) | length==1 and use($a;"01";false;true)) and
+ (rows("vlan";"bond0";77) | length==2 and use($a;"02";true;true) and use($a;"03";true;true)) and
+ (rows("macvtap";"vhost0.77";0) | length==1 and use($a;"03";false;true)) and
+ (rows("unmapped-network";"";0) | length==1 and use($b;"05";false;true)) and
+ ([.resources[]|select(.kind=="macvtap" and .name!="vhost0.77")]|length==3) and
+ all(.resources[]|select(.kind=="macvtap" and .name!="vhost0.77"); .name as $target | (.parent=="bond0" or .parent=="bond0.77") and all(.uses[];.live and (.saved|not) and .hostTarget==$target and .connection=="macvtap"))
+' /run/resources.json
+snapshot >/run/after
+cmp /run/before /run/after
+get vms | jq -c 'map({uuid,name,state,saved,active,capabilities:{}})' >/run/resource-vms.json
+# Runtime ports disappear after stop. All three saved attachments remain discoverable.
+virsh destroy "$active_id"
+get resource-overview >/run/stopped.json
+jq -e --arg a "$active_id" '
+ .warnings==[] and
+ all(.resources[].uses[];.live==false) and
+ ([.resources[]|select(.kind=="macvtap")|.name]==["vhost0.77"]) and
+ any(.resources[];.kind=="bond" and .name=="bond1" and any(.uses[];.vmId==$a and .saved))
+' /run/stopped.json
+ip link del bond1
+get resource-overview | jq -e --arg a "$active_id" '
+ all(.resources[];.kind!="bond" or .name!="bond1") and
+ any(.resources[];.kind=="unmapped-network" and any(.uses[];.vmId==$a and .source=="bond1" and .saved))'
+echo "RESOURCE_VMS $(base64 -w0 /run/resource-vms.json)"
+echo "RESOURCE_DATA $(base64 -w0 /run/resources.json)"
+echo "VERIFIED Bond and macvtap connections, VLAN parent, source alias, live versus saved ports, disappeared runtime ports and missing host source. Inventory preserved VM XML, settings and task records."

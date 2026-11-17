@@ -6641,7 +6641,7 @@ test("central pools, bridges and VLANs open the matching VM device", async ({
   const b = (name: string) => page.getByRole("button", { name, exact: true });
   await b("Storage and network").click();
   const menu = page.getByRole("navigation", {
-    name: "Pools, bridges and VLANs",
+    name: "Pools and network interfaces",
   });
   const pick = async (name: string) =>
     menu.getByRole("button", { name: new RegExp("^" + name + " ") }).click();
@@ -6706,6 +6706,145 @@ test("central pools, bridges and VLANs open the matching VM device", async ({
   ).toBeVisible();
   await expect(menu).toBeVisible();
   expect(reads).toBe(5);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test("bond and macvtap resources open the correct VM adapter and retain selection", async ({
+  page,
+}) => {
+  const lab = process.env.AVM_MACVTAP_FIXTURE_DIR;
+  const fixture = JSON.parse(
+    fs.readFileSync(
+      "tests/fixtures/unraid-7.3.4/macvtap-overview.json",
+      "utf8",
+    ),
+  );
+  const report = lab
+    ? JSON.parse(fs.readFileSync(lab + "/resources.json", "utf8"))
+    : fixture.resources;
+  const vmList = lab
+    ? JSON.parse(fs.readFileSync(lab + "/vms.json", "utf8"))
+    : fixture.vms;
+  await page.route("**/api.php*", async (route) => {
+    expect(route.request().method()).toBe("GET");
+    const resource = new URL(route.request().url()).searchParams.get(
+      "resource",
+    );
+    if (resource === "resource-overview")
+      return route.fulfill({ json: report });
+    if (resource === "vms") return route.fulfill({ json: vmList });
+    return route.fallback();
+  });
+  await page.reload();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Storage and network").click();
+  const menu = page.getByRole("navigation", {
+    name: "Pools and network interfaces",
+  });
+  const detail = page.locator(".avm-resource-detail");
+  await menu
+    .getByRole("button", { name: "bond0 Network bond · VMs · 2", exact: true })
+    .click();
+  await expect(
+    detail.getByRole("heading", { name: "macvtap-alpha" }),
+  ).toBeVisible();
+  await expect(
+    detail.getByRole("heading", { name: "macvtap-beta" }),
+  ).toBeVisible();
+  await expect(
+    detail.getByRole("button", { name: /Network adapter/ }),
+  ).toHaveCount(4);
+  await expect(detail.getByText("Active only", { exact: true })).toHaveCount(1);
+  await expect(
+    detail.getByText("Active and saved", { exact: true }),
+  ).toHaveCount(2);
+  await expect(detail.getByText("Saved only", { exact: true })).toHaveCount(1);
+  await page
+    .locator("#avm-root")
+    .screenshot({ path: "dist/resource-overview-bond.png" });
+  await menu
+    .getByRole("button", { name: "bond1 Network bond · VMs · 1", exact: true })
+    .click();
+  await detail
+    .getByRole("button", {
+      name: "Network adapter · 52:54:00:97:00:01",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "macvtap-alpha", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("navigation", { name: "Network adapters" })
+      .locator("[aria-current=true]"),
+  ).toContainText("52:54:00:97:00:01");
+  await button("Back to storage and network").click();
+  await expect(
+    menu.getByRole("button", {
+      name: "bond1 Network bond · VMs · 1",
+      exact: true,
+    }),
+  ).toHaveAttribute("aria-current", "true");
+  const port = report.resources.find(
+    (r: any) =>
+      r.kind === "macvtap" &&
+      r.uses.some((u: any) => u.device === "52:54:00:97:00:02" && u.live),
+  );
+  expect(port.parent).toBe("bond0.77");
+  const portLabel = port.name + " Macvtap · VMs · 1";
+  await menu.getByRole("button", { name: portLabel, exact: true }).click();
+  await expect(
+    detail.getByText("Underlying interface · bond0.77", { exact: true }),
+  ).toBeVisible();
+  await expect(detail.getByText("Active only", { exact: true })).toBeVisible();
+  await page
+    .locator("#avm-root")
+    .screenshot({ path: "dist/resource-overview-macvtap.png" });
+  await detail
+    .getByRole("button", {
+      name: "Network adapter · 52:54:00:97:00:02",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page
+      .getByRole("navigation", { name: "Network adapters" })
+      .locator("[aria-current=true]"),
+  ).toContainText("52:54:00:97:00:02");
+  await button("Back to storage and network").click();
+  await expect(
+    menu.getByRole("button", { name: portLabel, exact: true }),
+  ).toHaveAttribute("aria-current", "true");
+  await menu
+    .getByRole("button", { name: "vhost0.77 Macvtap · VMs · 1", exact: true })
+    .click();
+  await expect(detail.getByText("Saved only", { exact: true })).toBeVisible();
+  await expect(
+    detail.getByText("Macvtap mode · private", { exact: true }),
+  ).toBeVisible();
+  await menu
+    .getByRole("button", {
+      name: "VLAN 77 · bond0 VLAN · VMs · 1",
+      exact: true,
+    })
+    .click();
+  await expect(
+    detail.getByRole("button", { name: /Network adapter/ }),
+  ).toHaveCount(2);
+  await menu
+    .getByRole("button", { name: /^Other or unresolved networks/ })
+    .click();
+  await expect(detail.getByText("missing0", { exact: true })).toBeVisible();
+  await expect(
+    detail.getByRole("button", { name: /Network adapter/ }),
+  ).toHaveCount(1);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(
     await page.evaluate(

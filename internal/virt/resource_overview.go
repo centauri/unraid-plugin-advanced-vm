@@ -17,18 +17,22 @@ import (
 )
 
 type ResourceUse struct {
-	VMID   string `json:"vmId"`
-	VMName string `json:"vmName"`
-	Kind   string `json:"kind"`
-	Device string `json:"device"`
-	Source string `json:"source"`
-	Live   bool   `json:"live"`
-	Saved  bool   `json:"saved"`
+	VMID       string `json:"vmId"`
+	VMName     string `json:"vmName"`
+	Kind       string `json:"kind"`
+	Device     string `json:"device"`
+	Source     string `json:"source"`
+	Live       bool   `json:"live"`
+	Saved      bool   `json:"saved"`
+	Connection string `json:"connection,omitempty"`
+	Mode       string `json:"mode,omitempty"`
+	HostTarget string `json:"hostTarget,omitempty"`
 }
 type HostResource struct {
 	Kind       string             `json:"kind"`
 	Name       string             `json:"name"`
 	VLAN       int                `json:"vlan,omitempty"`
+	Parent     string             `json:"parent,omitempty"`
 	Filesystem string             `json:"filesystem,omitempty"`
 	Space      *storage.PoolSpace `json:"space,omitempty"`
 	Uses       []ResourceUse      `json:"uses"`
@@ -51,6 +55,7 @@ type resourceIndex struct {
 	locations     map[string]string
 	observedPorts map[string]bridgeVLANPort
 	count         int
+	warnings      []string
 }
 
 func (i *resourceIndex) resource(kind, name string, vlan int) *HostResource {
@@ -63,6 +68,8 @@ func (i *resourceIndex) resource(kind, name string, vlan int) *HostResource {
 	return r
 }
 func (i *resourceIndex) add(r *HostResource, use ResourceUse, live bool) {
+	target := use.HostTarget
+	use.HostTarget = ""
 	n, ok := r.rows[use]
 	if !ok {
 		n = len(r.Uses)
@@ -72,6 +79,7 @@ func (i *resourceIndex) add(r *HostResource, use ResourceUse, live bool) {
 	}
 	if live {
 		r.Uses[n].Live = true
+		r.Uses[n].HostTarget = target
 	} else {
 		r.Uses[n].Saved = true
 	}
@@ -91,6 +99,22 @@ func (i *resourceIndex) file(u ResourceUse, live bool) {
 func (i *resourceIndex) networks(n model.Networks) {
 	for _, v := range n.Interfaces {
 		i.host[v.Name] = v
+	}
+	for _, v := range n.Interfaces {
+		if v.Macvtap {
+			for _, parent := range n.Interfaces {
+				if parent.Index > 0 && parent.Index != v.Index && parent.Index == v.LinkIndex {
+					v.Parent = parent.Name
+					i.host[v.Name] = v
+					break
+				}
+			}
+			i.resource("macvtap", v.Name, 0).Parent = v.Parent
+		} else if v.Bond {
+			i.resource("bond", v.Name, 0)
+		} else if v.Direct && v.VLAN == 0 {
+			i.resource("interface", v.Name, 0)
+		}
 		if v.Bridge {
 			i.resource("bridge", v.Name, 0)
 		}
@@ -103,12 +127,74 @@ func (i *resourceIndex) networks(n model.Networks) {
 	}
 }
 
+// Follow only relationships observed on this host. A guest MAC alone does not
+// identify a macvtap, and runtime device names cannot identify saved attachments.
+func (i *resourceIndex) hostUse(name string, use ResourceUse, live bool) bool {
+	seen := map[string]bool{}
+	for name != "" && !seen[name] {
+		seen[name] = true
+		n, ok := i.host[name]
+		if !ok {
+			return len(seen) > 1
+		}
+		switch {
+		case n.VLAN > 0:
+			i.add(i.resource("vlan", n.Parent, n.VLAN), use, live)
+			name = n.Parent
+		case n.Macvtap:
+			i.add(i.resource("macvtap", name, 0), use, live)
+			name = n.Parent
+		case n.Bond:
+			i.add(i.resource("bond", name, 0), use, live)
+			return true
+		case n.Bridge:
+			i.add(i.resource("bridge", name, 0), use, live)
+			return true
+		default:
+			i.add(i.resource("interface", name, 0), use, live)
+			return true
+		}
+	}
+	return len(seen) > 0
+}
+
+func (i *resourceIndex) directNIC(use ResourceUse, source, target string, live bool) {
+	use.Connection = "macvtap"
+	if use.Mode == "" {
+		use.Mode = "vepa"
+	}
+	if live {
+		port := i.host[target]
+		if !port.Macvtap || port.Index <= 0 || !strings.EqualFold(port.MAC, use.Device) {
+			i.warnings = append(i.warnings, "Active macvtap could not be verified · "+use.VMName+" · "+use.Device)
+			i.add(i.resource("unmapped-network", "", 0), use, true)
+			return
+		}
+		use.HostTarget = target
+		i.hostUse(target, use, true)
+		if port.Parent == "" {
+			i.warnings = append(i.warnings, "Macvtap parent interface unavailable · "+target)
+		}
+		return
+	}
+	if !i.hostUse(source, use, false) {
+		i.add(i.resource("unmapped-network", "", 0), use, false)
+	}
+}
+
 type inventoryVLAN struct {
 	Tags []struct {
 		ID string `xml:"id,attr"`
 	} `xml:"tag"`
 }
 type inventoryNetwork struct {
+	Forward struct {
+		Mode       string `xml:"mode,attr"`
+		Dev        string `xml:"dev,attr"`
+		Interfaces []struct {
+			Dev string `xml:"dev,attr"`
+		} `xml:"interface"`
+	} `xml:"forward"`
 	Bridge struct {
 		Name string `xml:"name,attr"`
 	} `xml:"bridge"`
@@ -152,17 +238,7 @@ func (i *resourceIndex) bridgePorts(ports []bridgeVLANPort) error {
 	return nil
 }
 
-func (i *resourceIndex) nic(u ResourceUse, bridge, direct, tap string, tags *inventoryVLAN, live bool) {
-	if direct != "" {
-		n := i.host[direct]
-		if n.VLAN > 0 {
-			i.add(i.resource("vlan", n.Parent, n.VLAN), u, live)
-			if i.host[n.Parent].Bridge {
-				i.add(i.resource("bridge", n.Parent, 0), u, live)
-			}
-			return
-		}
-	}
+func (i *resourceIndex) nic(u ResourceUse, bridge, tap string, tags *inventoryVLAN, live bool) {
 	if live && bridge != "" && i.host[tap].Tap && i.host[tap].Master != bridge {
 		bridge = i.host[tap].Master
 		u.Source = tap
@@ -175,6 +251,10 @@ func (i *resourceIndex) nic(u ResourceUse, bridge, direct, tap string, tags *inv
 		return
 	}
 	i.add(i.resource("bridge", bridge, 0), u, live)
+	links := i.uplinks[bridge]
+	if len(links) == 1 {
+		i.hostUse(links[0].Name, u, live)
+	}
 	// A filtered Linux bridge's actual tap can differ from the XML after a host edit.
 	if live && i.host[bridge].Filtering && i.host[tap].Master == bridge && i.observedPorts != nil {
 		port := i.observedPorts[tap]
@@ -211,7 +291,6 @@ func (i *resourceIndex) nic(u ResourceUse, bridge, direct, tap string, tags *inv
 	}
 	// An unfiltered bridge with a single VLAN uplink is common on Unraid.
 	// Multiple physical uplinks do not prove a guest belongs to one VLAN.
-	links := i.uplinks[bridge]
 	if !n.Filtering && len(links) == 1 && links[0].VLAN > 0 {
 		i.add(i.resource("vlan", links[0].Parent, links[0].VLAN), u, live)
 	}
@@ -251,10 +330,23 @@ func (i *resourceIndex) domain(x XMLDomain, live bool, network func(string, bool
 		u.Device = strings.ToLower(nic.MAC.Address)
 		bridge, direct, tags := nic.Source.Bridge, "", nic.VLAN
 		u.Source = bridge
+		u.Mode = nic.Source.Mode
+		u.Connection = ""
+		directNetwork := nic.Type == "direct"
 		switch nic.Type {
 		case "network":
 			u.Source = nic.Source.Network
 			if net := network(nic.Source.Network, live); net != nil {
+				if net.Forward.Mode == "private" || net.Forward.Mode == "vepa" || net.Forward.Mode == "passthrough" || net.Forward.Mode == "bridge" && net.Bridge.Name == "" {
+					directNetwork = true
+					u.Mode = net.Forward.Mode
+					switch len(net.Forward.Interfaces) {
+					case 0:
+						direct = net.Forward.Dev
+					case 1:
+						direct = net.Forward.Interfaces[0].Dev
+					}
+				}
 				if bridge == "" {
 					bridge = net.Bridge.Name
 				}
@@ -278,7 +370,11 @@ func (i *resourceIndex) domain(x XMLDomain, live bool, network func(string, bool
 			bridge = ""
 			u.Source = nic.Type
 		}
-		i.nic(u, bridge, direct, nic.Target.Dev, tags, live)
+		if directNetwork {
+			i.directNIC(u, direct, nic.Target.Dev, live)
+		} else {
+			i.nic(u, bridge, nic.Target.Dev, tags, live)
+		}
 	}
 }
 
@@ -403,6 +499,7 @@ func (c *Client) ResourceOverview(ctx context.Context) (ResourceOverview, error)
 		})
 		report.Resources = append(report.Resources, r)
 	}
+	report.Warnings = append(report.Warnings, index.warnings...)
 	sort.Slice(report.Resources, func(a, b int) bool {
 		x, y := report.Resources[a], report.Resources[b]
 		if x.Kind != y.Kind {

@@ -114,6 +114,10 @@ func networkAt(ctx context.Context, root string) (model.Networks, error) {
 		_, masterErr := os.Stat(filepath.Join(path, "master"))
 		direct := !bridge && os.IsNotExist(masterErr) && (bondErr == nil || deviceErr == nil)
 		dev := model.NetworkInterface{Name: name, MAC: strings.ToLower(address), Index: index, Bridge: bridge, Direct: direct, HasMaster: !os.IsNotExist(masterErr)}
+		dev.Bond = bondErr == nil
+		if info, err := os.Stat(filepath.Join(path, "macvtap")); err == nil {
+			dev.Macvtap = info.IsDir()
+		}
 		if raw, e := read(filepath.Join(path, "iflink")); e == nil {
 			dev.LinkIndex, _ = strconv.Atoi(raw)
 		}

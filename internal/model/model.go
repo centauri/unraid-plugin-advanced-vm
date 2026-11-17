@@ -71,6 +71,8 @@ type Disk struct {
 	ChainKnown   bool     `json:"chainKnown"`
 }
 type NetworkInterface struct {
+	Bond        bool   `json:"-"`
+	Macvtap     bool   `json:"-"`
 	Tap         bool   `json:"-"`
 	LinkIndex   int    `json:"-"`
 	Master      string `json:"master,omitempty"`
