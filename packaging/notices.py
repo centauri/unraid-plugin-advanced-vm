@@ -18,6 +18,10 @@ for m in modules:
 goro=pathlib.Path(subprocess.check_output(['go','env','GOROOT'],cwd=root,text=True).strip())
 for basename in ['LICENSE','PATENTS']:
  path=goro/basename
- if path.is_file():
-  name='Go-toolchain-'+basename+'.txt';(out/name).write_bytes(path.read_bytes());lines.append('- Go runtime and standard library: '+name)
+ if not path.is_file() and goro.name == 'libexec':
+  # Homebrew installs the top-level Go license in the formula directory.
+  path = goro.parent / basename
+ if not path.is_file():
+  raise SystemExit('Missing Go toolchain notice: '+basename)
+ name='Go-toolchain-'+basename+'.txt';(out/name).write_bytes(path.read_bytes());lines.append('- Go runtime and standard library: '+name)
 (out/'README.md').write_text('\n'.join(lines)+'\n')

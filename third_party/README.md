@@ -31,4 +31,5 @@ Generated from pinned Go modules. Frontend esbuild/TypeScript are build-only dep
 - modernc.org/sqlite v1.62.0: modernc.org_sqlite-v1.62.0.txt
 - modernc.org/strutil v1.2.1: modernc.org_strutil-v1.2.1.txt
 - modernc.org/token v1.1.0: modernc.org_token-v1.1.0.txt
+- Go runtime and standard library: Go-toolchain-LICENSE.txt
 - Go runtime and standard library: Go-toolchain-PATENTS.txt
