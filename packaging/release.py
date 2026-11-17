@@ -34,7 +34,8 @@ shutil.copyfile(icon, a.output / icon.name)
 description = (pathlib.Path(__file__).with_name('plugin-description.md')).read_text().strip()
 (a.output / 'README.md').write_text(
     description + '\n\n## Installation and support\n\n'
-    + 'Install from **Apps** or paste the following URL into **Plugins → Install Plugin**. '
+    + 'For this beta, paste the following URL into **Plugins → Install Plugin**. '
+    + 'Community Applications availability depends on its review and indexing process. '
     + 'Use **Plugins → Check for Updates** for later releases.\n\n'
     + '```text\n' + plugin.get('pluginURL') + '\n```\n\n'
     + 'Open **VMs → Advanced VM**. Choose a mounted pool under **Settings → Storage** before '

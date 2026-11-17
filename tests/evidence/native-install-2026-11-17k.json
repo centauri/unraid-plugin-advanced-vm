@@ -1,0 +1,14 @@
+{
+  "version": "2026.11.17k-beta",
+  "platform": "Unraid 7.3.4, Linux amd64",
+  "packageSHA256": "33e22877576737f0d4349da066512ee64ba0034f5bd835b0b353ad367274e4b7",
+  "installation": "Native Plugin Manager installed the public manifest, with a preverified cached package. Registration, package, installed binary, JavaScript, CSS, PHP, pages and locale hashes matched. Service reported the expected compatible version.",
+  "browserChecks": [
+    "The bond0 resource listed the protected stopped VM. Its adapter action opened the correct VM and MAC, with aria-current=true. Returning retained bond0 selection.",
+    "macvtap1 identified the running Windows guest's second adapter, its VLAN parent bond0.10 and saved source vhost0.10. Opening it selected that exact MAC rather than the first adapter. Returning retained macvtap1 selection."
+  ],
+  "preservation": "Before/after checks matched protected VM state and inactive XML hash, native snapshot names and catalogue hash/stat, disk-chain capacity/format/path and disk file identity/size/block allocation/mtime/ctime. Plugin settings revision and task IDs were unchanged. No VM operation was submitted.",
+  "distribution": "Private development repository updated. Public prerelease includes only runtime txz and checksum as uploaded assets. Anonymous download matched the package SHA-256; canonical manifest and wrapper URLs returned HTTP 200.",
+  "communityApplications": "Only the two existing Docker apps were visible. Revalidation of the existing repository was blocked as already enabled. No plugin approval or store listing is claimed. See docs/PUBLICATION.md.",
+  "limits": "No production guest settings were changed. Hypervisor bond/macvtap behavior was tested in the earlier isolated simulator record. CA internal scan and review status remain unavailable."
+}
