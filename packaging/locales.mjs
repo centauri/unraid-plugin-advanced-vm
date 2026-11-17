@@ -26,6 +26,10 @@ const overview = fs.readFileSync('internal/virt/resource_overview.go', 'utf8');
 for (const m of overview.matchAll(/append\((?:report\.Warnings|i\.warnings), "([^"]+)"/g)) sources.add(m[1].split(' · ')[0]);
 const files = fs.readFileSync('internal/protection/transfer_inventory.go', 'utf8');
 for (const match of files.matchAll(/(?:item\.Blocked = |errors\.New\()"([A-Z][^"\n]+)"/g)) sources.add(match[1]);
+for (const file of ['internal/protection/files.go',...fs.readdirSync('internal/filerecovery').filter(f=>f.endsWith('.go')&&!f.endsWith('_test.go')).map(f=>'internal/filerecovery/'+f)]) {
+ const raw=fs.readFileSync(file,'utf8');
+ for (const m of raw.matchAll(/(?:errors\.New\(|return "(?:encrypted|unknown|ext4)", |(?:e|item)\.Blocked = )"([A-Z][^"\n]+)"/g)) sources.add(m[1]);
+}
 const entries=[...sources].sort().map(source=>[key(source),source]);
 for (const [k] of entries) {
  if (/[;=\r\n]/.test(k)) throw new Error('Native INI translation key contains an unsupported delimiter: '+k);

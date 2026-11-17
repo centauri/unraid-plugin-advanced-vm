@@ -64,3 +64,7 @@ This validates this test configuration and backup point, not general Windows/TPM
 | 6–7 | Additional guest and release coverage for CPU/DIMM hotplug and disk relocation, guarded memory snapshots, offline relocation across two physical hosts. |
 
 The original Dutch design notes and approved build plan remain requirements. Earlier detailed foundation evidence is preserved in `history/IMPLEMENTATION_STATUS-2026-11-15-before-protection.md`. See HOST_TESTS.md for bounded evidence; passing local tests or one native VM does not close the complete release gate.
+
+## File recovery candidate
+
+The local 2026.11.17n candidate adds isolated ext4/NTFS file browsing and export for standalone RAW/QCOW2 backup images. It uses the selected restore pool and preserves source VMs and snapshots. [Scope, isolation and evidence](FILE_RECOVERY.md). Version 2026.11.17m is installed on the owner’s host and its central/per-VM external-copy screens were checked; no external destination is configured there.

@@ -31,7 +31,7 @@ import (
 	"unraid-advanced-vm/internal/virt"
 )
 
-const BuildVersion = "2026.11.17m-beta"
+const BuildVersion = "2026.11.17n-beta"
 
 type API struct {
 	overviewSlot chan struct{}
@@ -309,6 +309,17 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			value, err = protection.TransferInventory(r.Context(), a.Settings.Get().TransferDirectory)
 		case "templates":
 			value, err = protection.ReadInventory(r.Context(), a.Settings.Get().TemplateDirectory, "")
+		case "backup-files":
+			if err = a.ensure(); err == nil {
+				var j model.Job
+				j, err = a.engine.Store.Get(r.URL.Query().Get("taskId"))
+				if err == nil && j.State != "succeeded" {
+					err = errors.New("File recovery has not completed. Follow its status in Tasks.")
+				}
+				if err == nil {
+					value, err = (&protection.Coordinator{}).ReadFileReport(j.Plan)
+				}
+			}
 		case "backups":
 			ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 			defer cancel()

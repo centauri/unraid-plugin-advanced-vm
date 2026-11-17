@@ -90,7 +90,7 @@ func (e *Engine) runWorkflow(ctx context.Context, j model.Job, b CheckpointedWor
 		e.record(&j, "succeeded", "complete", code, message)
 		return
 	}
-	if code != "BACKUP_RETRIEVED" && code != "BACKUP_COPIED" && code != "RESTORE_BOOT_TESTED" && code != "VM_RELOCATED" && code != "CAPACITY_PREPARED" && code != "HOTPLUG_VERIFIED" && code != "DISK_RELOCATED" && code != "VM_IMPORTED" && code != "VM_EXPORTED" && code != "STARTUP_COMPLETED" && code != "INSTANCE_DEFINED" && code != "TEMPLATE_CREATED" && code != "SNAPSHOT_RESTORED" && code != "SNAPSHOT_CREATED" && code != "SNAPSHOT_PRUNED" && code != "BACKUP_COMPLETED" && code != "RESTORE_STAGED" && code != "RESTORE_DEFINED" {
+	if code != "FILES_RECOVERED" && code != "BACKUP_RETRIEVED" && code != "BACKUP_COPIED" && code != "RESTORE_BOOT_TESTED" && code != "VM_RELOCATED" && code != "CAPACITY_PREPARED" && code != "HOTPLUG_VERIFIED" && code != "DISK_RELOCATED" && code != "VM_IMPORTED" && code != "VM_EXPORTED" && code != "STARTUP_COMPLETED" && code != "INSTANCE_DEFINED" && code != "TEMPLATE_CREATED" && code != "SNAPSHOT_RESTORED" && code != "SNAPSHOT_CREATED" && code != "SNAPSHOT_PRUNED" && code != "BACKUP_COMPLETED" && code != "RESTORE_STAGED" && code != "RESTORE_DEFINED" {
 		e.record(&j, "recovery_required", j.Stage, "INVALID_RESULT", "The workflow returned an unsupported result; inspect recovery state.")
 		return
 	}

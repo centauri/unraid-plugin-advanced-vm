@@ -2,18 +2,20 @@
 """Build an immutable local package. Public manifest generation is separate."""
 import argparse, hashlib, io, json, os, pathlib, re, subprocess, tarfile
 root=pathlib.Path(__file__).resolve().parents[1]
-p=argparse.ArgumentParser();p.add_argument('--version',default='2026.11.17m');p.add_argument('--epoch',type=int,default=1794700800);args=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--version',default='2026.11.17n');p.add_argument('--epoch',type=int,default=1794700800);args=p.parse_args()
 if not re.fullmatch(r'[0-9]{4}\.[0-9]{2}\.[0-9]{2}[a-z]?',args.version):p.error('invalid version')
 os.chdir(root)
 subprocess.run(['npm','run','build'],check=True)
 dist=root/'dist';dist.mkdir(exist_ok=True)
 env=dict(os.environ,CGO_ENABLED='0',GOOS='linux',GOARCH='amd64')
 subprocess.run(['go','build','-trimpath','-buildvcs=false','-ldflags=-s -w -buildid=','-o',str(dist/'avmd'),'./cmd/avmd'],env=env,check=True)
+subprocess.run(['go','build','-trimpath','-buildvcs=false','-ldflags=-s -w -buildid=','-o',str(dist/'avm-file-helper'),'./cmd/avm-file-helper'],env=env,check=True)
 base='usr/local/emhttp/plugins/unraid-advanced-vm/'
 # Package only the files used by the installed plugin. The repository README,
 # engineering documentation and test assets belong to the source checkout.
 runtime_files = {
     'bin/avmd': (dist / 'avmd', 0o755),
+    'bin/avm-file-helper': (dist / 'avm-file-helper', 0o755),
     'scripts/rc.avm': (root / 'packaging/rc.avm', 0o755),
     'event/disks_mounted/avm-start': (root / 'packaging/event-start', 0o755),
     'event/started/avm-startup': (root / 'packaging/event-started', 0o755),

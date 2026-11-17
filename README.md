@@ -81,3 +81,5 @@ The Linux amd64 package and SHA-256 file are written under `dist/`. These are de
 - [Historical Dutch design notes](docs/design-notes.nl.md)
 
 Product text and technical documentation are English. A Dutch catalog is packaged; native English/Dutch catalog parsing and English fallback passed on Unraid 7.3.4; full WebGUI language switching still requires browser validation. The original Dutch notes are preserved as historical requirements. First stable single-host release follows phase 5 and all applicable acceptance gates, not merely a successful local build.
+
+Recover ordinary ext4 or NTFS files from a completed set under **Backups → Recover individual files**, centrally or per VM. [File recovery and limits](docs/FILE_RECOVERY.md)

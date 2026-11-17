@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+import { backupFiles } from "./backup-files";
 import { externalBackups } from "./external-backups";
 import { backupCenter, type BackupFilter } from "./backup-center";
 import { reviewed } from "./provisioning";
@@ -585,6 +586,7 @@ function backupPanel(
   }
   actions.append(
     externalCopyPanel(set, settings, directory, jobs, submitted),
+    backupFiles(set,settings,jobs,directory),
     cleanupPanel(set),
     complete && settings.stateDirectory
       ? integrityPanel(set, submitted)

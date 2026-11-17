@@ -4338,7 +4338,7 @@ test("switching backup sets keeps restore and cleanup guidance with the chosen s
   await tab
     .getByText("Backup contents and verification", { exact: true })
     .click();
-  await expect(tab.getByText("hdc", { exact: true })).toBeVisible();
+  await expect(tab.locator("dd").getByText("hdc", { exact: true })).toBeVisible();
   await expect(tab.getByText(/Software TPM/)).toBeVisible();
   await tab
     .getByRole("button", { name: "Review restore with original UUID" })
@@ -7128,4 +7128,38 @@ test("NAS and S3 copies and retrieval share the central and per-VM backup views"
     path: "test-results/external-backup-retrieval.png",
     fullPage: true,
   });
+});
+
+test("file recovery shares volume browsing and verified exports between central and VM backups",async({page})=>{
+ const set={id:"f".repeat(32),vmId:uuid,vmName:"Linux test",created:"2026-11-17T12:00:00Z",mode:"stopped-full",status:"completed",storedBytes:128,diskTargets:["vda"]};
+ const jobs:any[]=[],plans=new Map<string,any>(),changes:any[]=[];
+ await page.route("**/api.php*",async route=>{
+  const req=route.request(),q=new URL(req.url()).searchParams;
+  if(req.method()==="POST"){
+   const body=JSON.parse(new URLSearchParams(req.postData()||"").get("payload")||"{}");
+   if(body.action==="plan"){const id=(plans.size+1).toString(16).padStart(32,"0");const p={id,expires:new Date(Date.now()+120000).toISOString(),change:body.change,before:{repository:"/mnt/ssd/backups",destination:"/mnt/ssd/restore",output:"/mnt/ssd/restore/files-"+id}};plans.set(id,p);changes.push(body.change);return route.fulfill({json:p})}
+   if(body.action==="submit"){jobs.push({id:body.planId,state:"succeeded",updated:new Date(Date.now()).toISOString(),plan:plans.get(body.planId)});return route.fulfill({json:{id:body.planId}})}
+  }
+  if(q.get("resource")==="settings")return route.fulfill({json:{enabled:true,allowChanges:true,stateDirectory:"/mnt/ssd/state",backupDirectory:"/mnt/ssd/backups",restoreDirectory:"/mnt/ssd/restore",organization:{}}});
+  if(q.get("resource")==="backups")return route.fulfill({json:{configured:true,directory:"/mnt/ssd/backups",vmId:q.get("vmId")||undefined,sets:[set]}});
+  if(q.get("resource")==="tasks")return route.fulfill({json:jobs});
+  if(q.get("resource")==="backup-files"){
+   const selection=plans.get(q.get("taskId")!)?.change;
+   const result=selection.kind==="backup.files.export"?{sha256:"a".repeat(64)}:selection.format?{entries:[{name:"bewijs.txt",kind:"file",bytes:123,modified:"2026-11-17T12:00:00Z"},{name:"unsafe",kind:"special",blocked:"Symbolic links and special files cannot be recovered."}]}:{volumes:[{name:"vda1",filesystem:"ntfs3"},{name:"vda2",filesystem:"encrypted",blocked:"Encrypted volumes require an unlock workflow that is not supported yet."}]};
+   return route.fulfill({json:{selection,result,output:selection.kind==="backup.files.export"?"/mnt/ssd/restore/files-1/files/bewijs.txt":undefined}});
+  }
+  return route.fallback();
+ });
+ await page.reload();await page.getByRole("navigation",{name:"Advanced VM navigation"}).getByRole("button",{name:"Backups",exact:true}).click();
+ const panel=page.locator("section.avm-card").filter({has:page.getByRole("heading",{name:"Recover individual files",exact:true})});
+ await panel.getByRole("button",{name:"Browse backup files",exact:true}).click();await expect(panel.getByText("vda1 · ntfs3",{exact:true})).toBeVisible();
+ await expect(panel.getByRole("button",{name:"Browse files",exact:true}).nth(1)).toBeDisabled();
+ await panel.getByRole("button",{name:"Browse files",exact:true}).first().click();await expect(panel.getByText("bewijs.txt",{exact:true})).toBeVisible();await expect(panel).toContainText("Symbolic links and special files cannot be recovered.");
+ await panel.getByRole("button",{name:"Review file export"}).click();await panel.getByRole("button",{name:"Export file to pool"}).click();await expect(panel).toContainText("/mnt/ssd/restore/files-1/files/bewijs.txt");
+ expect(changes.map(c=>c.kind)).toEqual(["backup.files.browse","backup.files.browse","backup.files.export"]);
+ expect(changes[2]).toEqual({kind:"backup.files.export",mode:"read-only",vmId:uuid,target:set.id,value:"vda",format:"vda1",extra:"bewijs.txt"});
+ await page.getByRole("button",{name:"Open VM backups"}).click();await expect(panel).toContainText("/mnt/ssd/restore/files-1/files/bewijs.txt");
+ await page.getByRole("button",{name:"Open in backup management"}).click();await expect(panel).toContainText("/mnt/ssd/restore/files-1/files/bewijs.txt");
+ await page.screenshot({path:"test-results/backup-file-recovery.png",fullPage:true});
+ await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
 });

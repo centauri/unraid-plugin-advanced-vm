@@ -1,12 +1,14 @@
 # Backup extension sequence
 
-Status after the local 2026.11.17m candidate: restricted SSH, mounted NAS and S3-compatible external copies and retrieval are implemented. See [NAS and S3 backup copies](NAS_S3_BACKUP_COPIES.md) for verified behavior and limits. File-level recovery and incremental sets are not implemented. Existing backups remain independent full sets.
+Status after the local 2026.11.17n candidate: restricted SSH, mounted NAS and S3-compatible external copies and retrieval are implemented. See [NAS and S3 backup copies](NAS_S3_BACKUP_COPIES.md) for verified behavior and limits. Initial isolated ext4/NTFS file recovery is implemented in the local candidate; see [file recovery](FILE_RECOVERY.md). Incremental sets are not implemented. Existing backups remain independent full sets.
 
 ## Destination qualification
 
 The owner selected NAS and S3-compatible cloud storage, with no particular cloud provider chosen. Real SMB and an HTTPS S3 simulator passed round-trip and interruption tests in an isolated kernel. A physical second host, real NFS server, selected S3 provider and WAN behavior remain to be qualified. Do not treat network mounts as operation-journal pools. External schedules, destination retention and client-side encryption remain separate work.
 
 ## File-level recovery
+
+The initial implementation follows the workflow below, using a checksum-verified host kernel and matching modules in a RAM-built helper instead of redistributing a third-party image. Additional filesystems, unlock workflows, recursive export and automatic result retention remain open.
 
 Prefer a separately booted, isolated helper with guest filesystems mounted read-only and a constrained file-list/export protocol. Do not mount untrusted guest filesystems into the Unraid host kernel. Select the set and disk/volume centrally or per VM, browse directories and export selected ordinary files into a new pool directory. Export does not overwrite a running guest or the original backup. Treat unsupported filesystems, encryption, symlinks, sparse files, Unicode names, permission metadata, path traversal and excessive output explicitly.
 

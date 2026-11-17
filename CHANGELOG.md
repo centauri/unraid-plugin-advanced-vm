@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.11.17n — Isolated file recovery
+
+Browse clean ext4 and NTFS volumes from verified local RAW/QCOW2 backups, centrally or per VM. Export an ordinary file to a new restore-pool directory with independent checksum verification. A temporary, unprivileged VM isolates filesystem parsing from the host. Encrypted volumes, unsupported images and unsafe paths are blocked. Interrupted output stays incomplete and is never replayed automatically. This candidate is local; 2026.11.17m remains installed on the owner’s server.
+
 ## 2026.11.17m — NAS and S3 backup destinations
 
 Configure mounted SMB/NFS shares and S3-compatible HTTPS storage for verified external backup copies. Browse and retrieve the same sets centrally or per VM, preserving the original identity and recovery artifacts. Credentials stay separately on the local state pool. Conditional publication, checksum verification and reviewed interruption recovery prevent silent overwrite or local fallback after a lost share. Tested with real SMB and a simulated S3 endpoint in an isolated kernel; actual NFS and cloud-provider qualification remain pending.

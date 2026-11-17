@@ -478,3 +478,8 @@
 #avm-root .avm-resource-row { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; justify-content: space-between; padding: .35rem 0; }
 #avm-root .avm-resource-row small { display: block; overflow-wrap: anywhere; }
 #avm-root .avm-resource-detail, #avm-root .avm-resource-row > div { min-width: 0; overflow-wrap: anywhere; }
+
+.avm-file-recovery { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
+.avm-file-recovery code { white-space: normal; overflow-wrap: anywhere; }
+.avm-file-recovery table { width: 100%; table-layout: fixed; }
+.avm-file-recovery td { vertical-align: top; overflow-wrap: anywhere; }

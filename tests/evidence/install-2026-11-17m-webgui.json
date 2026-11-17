@@ -1,0 +1,22 @@
+{
+  "version": "2026.11.17m-beta",
+  "installed": true,
+  "packageSHA256": "d64c2c53374bc154cfdd1f1349dbd20477c3aba250ee780550184a4a4b549264",
+  "verification": {
+    "nativePluginManagerRegistration": true,
+    "runningDaemonAndRuntimeAssetsMatchPackage": true,
+    "centralBackupToSameVMSetAndBack": true,
+    "sameBackupSet": "8ae25e7c961f720fca02222b367c42f9",
+    "externalCopiesSectionCentralAndVM": true,
+    "noExternalTargetsConfigured": true,
+    "copyButtonDisabledWithConfigurationGuidance": true,
+    "existingSnapshotRestoreRestrictionVisible": true,
+    "noTransferSubmitted": true,
+    "protectedVM": "PLSNL 01 MPOS",
+    "protectedSnapshot": "recover to begin",
+    "state": "shut off",
+    "settingsAndTaskListUnchanged": true,
+    "VMXMLDiskIdentityAndSnapshotCatalogueUnchanged": true
+  },
+  "method": "Native installation and hash comparisons over pinned SSH. Authenticated in-app WebGUI navigation using the existing user session. No VM operations or destination configuration changes."
+}

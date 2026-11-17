@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 	"unraid-advanced-vm/internal/backupcopy"
+	"unraid-advanced-vm/internal/filerecovery"
 	"unraid-advanced-vm/internal/fleet"
 	"unraid-advanced-vm/internal/model"
 	"unraid-advanced-vm/internal/startup"
@@ -23,6 +24,7 @@ import (
 // Coordinator routes existing VM operations unchanged and adds only read-only
 // backup verification and a separate checkpointed stopped-backup workflow.
 type Coordinator struct {
+	fileRun                                                 func(context.Context, *os.File, string, filerecovery.Request, io.Writer) (filerecovery.Reply, error)
 	CopyTargets                                             func() []backupcopy.Target
 	externalOpen                                            func(backupcopy.Target) (backupcopy.Store, error)
 	CopyWritable                                            func() error
@@ -61,6 +63,9 @@ func (c *Coordinator) repository(path string) (*Repository, error) {
 func (c *Coordinator) SupportsReadOnly(kind string) bool                   { return kind == "backup.verify" }
 func (c *Coordinator) VM(ctx context.Context, id string) (model.VM, error) { return c.Virt.VM(ctx, id) }
 func (c *Coordinator) Preview(ctx context.Context, ch model.Change) (model.Plan, error) {
+	if fileAction(ch.Kind) {
+		return c.reviewFiles(ctx, ch, model.ID())
+	}
 	if ch.CapacityMiB != 0 && ch.Kind != "disk.create" && ch.Kind != "vm.create" {
 		return model.Plan{}, errors.New("A capacity is only accepted when creating a disk.")
 	}

@@ -1,0 +1,63 @@
+{
+  "version": "2026.11.17n-beta",
+  "deployment": "Local reproducible candidate only. Owner host remains on 2026.11.17m-beta.",
+  "packageSHA256": "94f527116ca6bb9151d5a7ac7f5920093961831c7860cf1c78b18b6e1bdef3e9",
+  "environment": {
+    "outer": "Separate kernel using verified Unraid 7.3.4 boot artifacts",
+    "hostKernel": "6.18.58-Unraid",
+    "storage": "Disposable 4 GiB Btrfs virtual pool",
+    "network": "No external NIC or default route",
+    "helper": "One vCPU, 512 MiB, no NIC, read-only image, private virtio serial protocol"
+  },
+  "native": {
+    "ext4StandaloneRAW": true,
+    "partitionedNTFSinQCOW2": true,
+    "recoveredFileBytes": 1600000,
+    "recoveredSHA256": "1ff47d4cb39463bd816ee3ef1e6beb2f0438561868f7f3b9e86a3dab16b40eac",
+    "sourceImageDigestsUnchanged": true,
+    "interruptedExportRejected": true,
+    "symlinkExportRejected": true,
+    "syntheticBitLockerHeaderBlocked": true,
+    "actualQEMUUID65534": true,
+    "actualQEMUCapabilitiesEmpty": true,
+    "actualQEMUSeccompFilter": true,
+    "actualQEMUChroot": true,
+    "parentSIGKILLStopsHelper": true,
+    "freshInspectionAfterCrash": true,
+    "staleRAMBootFilesHandled": true,
+    "hostReceiptBeforeHelperShutdown": true,
+    "finalRunSeconds": 94.01,
+    "finalRunLogSHA256": "7899fb0813959f34e12af205a15465abbffb99b6e35a3b43a31ca0cdac11f5e4"
+  },
+  "localChecks": {
+    "raceTests": true,
+    "goVet": true,
+    "linuxHelperVet": true,
+    "typescript": true,
+    "nativeLocalesEnglishDutch": true,
+    "PHPAuthenticationAndCSRFBoundary": true,
+    "browserTests": 104,
+    "centralAndVMResultNavigation": true,
+    "mobileNoHorizontalOverflow": true,
+    "runtimeOnlyPackage": true,
+    "reproduciblePackage": true,
+    "reportAfterCoordinatorRestart": true,
+    "publicationInterruptionAndNoReplay": true,
+    "unsafePathAndQCOW2FeaturesRejected": true,
+    "changedSourceInvalidatesHashCache": true
+  },
+  "protected": {
+    "VM": "PLSNL 01 MPOS",
+    "snapshot": "recover to begin",
+    "state": "shut off",
+    "XMLDiskMetadataSnapshotCatalogueAndSettingsUnchanged": true,
+    "nativePluginTaskListUnchanged": true,
+    "simulatedHostsPoweredOffAndOwnedTestFilesRemoved": true
+  },
+  "limits": [
+    "No real BitLocker unlock or Windows boot test in this milestone. NTFS tested with generated filesystem fixtures.",
+    "Only clean unencrypted ext4 and NTFS, one ordinary file at a time, up to 8 GiB.",
+    "No recursive export, ACL/owner/sparse-allocation restoration, alternate streams or automatic result retention.",
+    "File recovery candidate is not installed or published. External destination configuration on the owner host is still empty."
+  ]
+}

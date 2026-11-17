@@ -19,6 +19,8 @@ function taskTitle(j: Job) {
     "restore.define": "Define recovery VM",
     "restore.stage": "Recovery file staging",
     "backup.copy": "External backup copy",
+    "backup.files.browse": "Browse backup files",
+    "backup.files.export": "Export recovered file",
     "backup.retrieve":"Retrieve external backup",
     "backup.complete": "Stopped VM backup",
     "backup.verify": "Backup integrity check",
