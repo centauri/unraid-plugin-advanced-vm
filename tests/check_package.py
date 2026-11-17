@@ -6,9 +6,13 @@ for name in ['rc.avm','event-start','event-started','event-stop']:subprocess.run
 for path in (root/'web').rglob('*.php'):subprocess.run(['php','-l',str(path)],check=True,stdout=subprocess.DEVNULL)
 with tempfile.TemporaryDirectory() as tmp:
  tmp=pathlib.Path(tmp);package=tmp/'test.txz';package.write_bytes(b'package fixture')
- subprocess.run(['python3',str(root/'packaging/release.py'),'--package',str(package),'--version','2026.11.14','--base-url','https://example.test/releases','--project-url','https://example.test/project','--support-url','https://example.test/support','--output',str(tmp/'release')],check=True,stdout=subprocess.DEVNULL)
+ subprocess.run(['python3',str(root/'packaging/release.py'),'--package',str(package),'--version','2026.11.14','--base-url','https://example.test/releases','--package-base-url','https://example.test/assets/2026.11.14','--project-url','https://example.test/project','--support-url','https://example.test/support','--output',str(tmp/'release')],check=True,stdout=subprocess.DEVNULL)
  plg=E.parse(tmp/'release/unraid-advanced-vm.plg').getroot()
  assert plg.attrib['min']=='7.2.0'
+ assert plg.get('pluginURL')=='https://example.test/releases/unraid-advanced-vm.plg'
+ assert plg.findtext('FILE/URL')=='https://example.test/assets/2026.11.14/test.txz'
+ install=plg.findall('FILE/INLINE')[0].text
+ assert install.index('sha256sum --check --status') < install.index('"$rc" stop')
  assert len(plg.findall('FILE/SHA256'))==1
  files=plg.findall('FILE');assert files[0].find('SHA256') is not None and files[0].get('Run') is None
  assert '/sbin/upgradepkg --install-new' in files[1].find('INLINE').text

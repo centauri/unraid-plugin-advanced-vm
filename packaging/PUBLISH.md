@@ -1,0 +1,27 @@
+# Public beta releases
+
+Keep development commits and tested version tags in the private `centauri/unraid-plugin-advanced-vm` repository. Record the exact package SHA-256 in the acceptance evidence. The public distribution repository is `centauri/unraid-templates`.
+
+The permanent install and update URL is [unraid-advanced-vm.plg](https://raw.githubusercontent.com/centauri/unraid-templates/main/plugins/unraid-advanced-vm/unraid-advanced-vm.plg). Each manifest references a versioned GitHub Release asset in the public repository. Keep previously released packages for hosts that have cached an earlier manifest. Public support uses [GitHub Issues](https://github.com/centauri/unraid-templates/issues).
+
+## Prepare and publish
+
+1. Build the tested tag and compare its package digest with the recorded acceptance digest. Use a new version when the released package changes.
+2. Stage the TXZ and checksum in a prerelease named `unraid-advanced-vm-<version>`. Include the corresponding-source distribution material selected for the release.
+3. Render the manifest and CA wrapper from the release workspace. For example, with the version and output directory set in the shell:
+
+   ```sh
+   repo=https://github.com/centauri/unraid-templates
+   raw=https://raw.githubusercontent.com/centauri/unraid-templates/main
+   python3 packaging/release.py \
+     --version "$version" \
+     --package "dist/unraid-advanced-vm-$version-x86_64-1.txz" \
+     --base-url "$raw/plugins/unraid-advanced-vm" \
+     --package-base-url "$repo/releases/download/unraid-advanced-vm-$version" \
+     --project-url "$repo/tree/main/plugins/unraid-advanced-vm" \
+     --support-url "$repo/issues" \
+     --output "$output_dir"
+   ```
+
+4. Publish the prerelease and verify the release asset anonymously. Update `plugins/unraid-advanced-vm/unraid-advanced-vm.plg` and `templates/unraid-advanced-vm.xml` in the public repository. Preserve its existing multi-app profile and other templates.
+5. Download the manifest at the permanent URL without credentials. Follow its package URL, recompute the digest and compare it with the manifest, release checksum and tested package. Check that the CA wrapper points to this same manifest. Run Validate and Scan when submitting the listing through Community Applications.

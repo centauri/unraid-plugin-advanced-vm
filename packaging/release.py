@@ -3,8 +3,9 @@
 import argparse, hashlib, pathlib, re, shlex, urllib.parse, xml.etree.ElementTree as E
 p=argparse.ArgumentParser()
 for name in ['package','version','base-url','project-url','support-url','output']:p.add_argument('--'+name,required=True)
+p.add_argument('--package-base-url', help='Directory for versioned package downloads. Defaults to --base-url.')
 a=p.parse_args();a.package=pathlib.Path(a.package);a.output=pathlib.Path(a.output)
-for value in [a.base_url,a.project_url,a.support_url]:
+for value in [a.base_url,a.project_url,a.support_url,a.package_base_url or a.base_url]:
  u=urllib.parse.urlsplit(value)
  if u.scheme!='https' or not u.netloc or u.username or u.password or u.query or u.fragment:p.error('plain HTTPS publication URLs are required')
 if not re.fullmatch(r'[0-9]{4}\.[0-9]{2}\.[0-9]{2}[a-z]?',a.version):p.error('version must use YYYY.MM.DD[a]')
@@ -16,8 +17,10 @@ def script(method,text):
 # Download and verify before draining the running service. A failed download
 # must not stop the previous healthy version.
 cache='/boot/config/plugins/'+name+'/'+a.package.name
-f=E.SubElement(plugin,'FILE',{'Name':cache,'Min':'7.2.0'});E.SubElement(f,'URL').text=base+'/'+a.package.name;E.SubElement(f,'SHA256').text=sha
-script('install', 'set -eu\n. /etc/unraid-version\ncase "$version" in 7.*) ;; *) echo "Unsupported Unraid major version"; exit 1;; esac\nrc=/usr/local/emhttp/plugins/unraid-advanced-vm/scripts/rc.avm\nif test -x "$rc"; then "$rc" stop; fi\n/sbin/upgradepkg --install-new '+shlex.quote(cache)+'\n"$rc" start\n')
+f=E.SubElement(plugin,'FILE',{'Name':cache,'Min':'7.2.0'});E.SubElement(f,'URL').text=(a.package_base_url or a.base_url).rstrip('/')+'/'+a.package.name;E.SubElement(f,'SHA256').text=sha
+verify=shlex.quote(sha+'  '+cache)
+script('install', 'set -eu\n. /etc/unraid-version\ncase "$version" in 7.*) ;; *) echo "Unsupported Unraid major version"; exit 1;; esac\n' + "printf '%s\\n' " + verify + " | sha256sum --check --status\n" +
+ 'rc=/usr/local/emhttp/plugins/unraid-advanced-vm/scripts/rc.avm\nif test -x "$rc"; then "$rc" stop; fi\n/sbin/upgradepkg --install-new '+shlex.quote(cache)+'\n"$rc" start\n')
 script('remove','set -eu\n/usr/local/emhttp/plugins/unraid-advanced-vm/scripts/rc.avm stop\n/sbin/removepkg unraid-advanced-vm\n# Settings, recovery records, VM disks and backups are retained.\n')
 E.indent(plugin);E.ElementTree(plugin).write(a.output/(name+'.plg'),encoding='utf-8',xml_declaration=True)
 wrapper=E.Element('Plugin')
