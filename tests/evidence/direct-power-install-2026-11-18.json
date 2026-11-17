@@ -1,0 +1,57 @@
+{
+  "version": "2026.11.18b-beta",
+  "installed": true,
+  "hostUnraid": "7.3.4",
+  "packageSHA256": "da7b3578818125a207929471bb85bb80866b38291b13654d5319523445896346",
+  "checks": {
+    "goRaceAndVet": "passed",
+    "typescriptLocalesPHPAuthCSRFPackagingAssets": "passed",
+    "browserFullSuitePassed": 128,
+    "targetedPowerTestsPassed": 12,
+    "directStartShutdownResume": true,
+    "inlineRestartPauseDependencyConfirmation": true,
+    "orderedMultipleDependencies": true,
+    "cancelAndEscapeSubmitNothing": true,
+    "currentVMTabPreserved": true,
+    "pendingProgressSurvivesTabChanges": true,
+    "existingJobReattachedAfterReload": true,
+    "stateDriftBlockedAndExplicitRefreshTested": true,
+    "lostSubmissionNeverReplayed": true,
+    "navigationBeforeSubmissionCancels": true
+  },
+  "simulatedHost": {
+    "separateUnraidKernel": true,
+    "privateLibvirtRegistryAndBtrfsPool": true,
+    "noExternalNetwork": true,
+    "guestAgent": false,
+    "startPauseResumeGracefulRestartAndShutdown": "passed",
+    "idempotentDuplicateSubmission": "same task ID",
+    "staleDefinition": "rejected before start",
+    "unrelatedXML": "preserved",
+    "unresponsiveGuestRestart": "recovery_required after graceful timeout",
+    "unresponsiveGuestInstance": "unchanged and still running",
+    "forceStopOrReset": false,
+    "automaticRetry": false,
+    "outerGuestShutDownAndScratchRemoved": true,
+    "nativeCandidatePackageSHA256": "c2734f9b0c4e750b61c5fea14fd4b2a6e26316d36fe485cd3bf9d5db67830d9b",
+    "finalDaemonSHA256": "083743a2e4115034e4c85ad30f2280aca8785df2dede8e8c39a20d150ed5c09c",
+    "candidateAndFinalDaemonHelperAndGatewayHashesIdentical": true,
+    "candidateToFinalDifference": "Frontend dependency sorting and refresh sequencing; covered by final browser tests.",
+    "guestKernelSource": {
+      "url": "https://deb.debian.org/debian/pool/main/l/linux-signed-amd64/linux-image-6.1.0-50-amd64_6.1.176-1_amd64.deb",
+      "sha256": "7b5597492a0a65aee61985a492e6bcc3f2cde830072a0e3b3d8c7e1b90279bd3"
+    }
+  },
+  "production": {
+    "nativePluginManagerInstallVerified": true,
+    "runtimeHashesAndRegistrationMatchPackage": true,
+    "authenticatedWebGUI": "Stopped VM offers Start VM; running VM offers Shut down, Restart VM and Pause. Inline restart confirmation explains saved hardware changes and cancels without submission.",
+    "vmPowerOperationsSubmitted": 0,
+    "settingsRevisionAndTaskIDsUnchanged": true,
+    "protectedVM": "PLSNL 01 MPOS",
+    "protectedUUID": "439e0ed4-969b-b788-c4fc-dbab8fe425cf",
+    "protectedSnapshot": "recover to begin",
+    "protectedStateConfigurationSnapshotCatalogueAndDiskIdentitiesUnchanged": true
+  },
+  "screenshotSHA256": "54122038c3358556d5272f8a0363e2ad82e5ef3e647ecff9e9fa22ad7d0bd611"
+}

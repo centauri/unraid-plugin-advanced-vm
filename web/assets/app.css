@@ -491,3 +491,11 @@
 .avm-file-recovery code { white-space: normal; overflow-wrap: anywhere; }
 .avm-file-recovery table { width: 100%; table-layout: fixed; }
 .avm-file-recovery td { vertical-align: top; overflow-wrap: anywhere; }
+
+/* Inline power progress and compact confirmation stay with the VM header. */
+#avm-root .avm-power-status {display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;max-width:42rem;font-size:.9em}
+#avm-root .avm-power-confirm {flex-basis:100%;max-width:38rem;border:1px solid var(--avm-line);border-radius:6px;padding:1rem;background:var(--avm-tint)}
+#avm-root .avm-power-confirm p {margin:.5rem 0 .8rem}
+#avm-root .avm-power-confirm button {margin-inline-end:.5rem}
+#avm-root .avm-power-controls [hidden] {display:none}
+#avm-root .avm-power-controls .avm-console-options small {display:block;padding:.5rem .8rem;max-width:20rem}

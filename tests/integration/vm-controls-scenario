@@ -15,6 +15,7 @@ execute(){
  local review job key seen
  review=$(plan "$@");key=$(jq -er '.id' <<<"$review") || { echo "$review";return 1; }
  job=$(submit <<<"$review");job=$(jq -er '.id' <<<"$job") || return 1
+ [[ $(submit <<<"$review" | jq -er .id) == "$job" ]]
  for n in {1..270};do
   seen=$(get tasks|jq -c --arg id "$job" '.[]|select(.id==$id)')
   case $(jq -r '.state' <<<"$seen") in succeeded) echo "CONTROL_OK $1";return 0;; failed|partial|recovery_required) echo "$seen";return 1;; esac
@@ -69,4 +70,25 @@ grep -q 'AVM_GUEST_ACPI_SHUTDOWN' /run/power-serial
 [[ $(virsh domstate "$id") == 'shut off' ]]
 virsh dumpxml --inactive "$id" |grep -F 'preserve me'
 plan vm.shutdown power|jq -e '.error'
-echo 'CONTROL_PASS start, pause, resume, guest ACPI shutdown, saved fields and stale review'
+# A deliberately uncooperative guest must stay running after a restart timeout.
+# No hard reset, forced stop, or delayed automatic retry is permitted.
+virsh dumpxml --inactive "$id" | sed 's@panic=1</cmdline>@panic=1 avm_ignore_power=1</cmdline>@' > /run/timeout.xml
+virsh define --validate /run/timeout.xml
+execute vm.start power
+for n in {1..100};do [[ $(grep -c AVM_GUEST_READY /run/power-serial) -ge 3 ]] && break; sleep .5;done
+[[ $(grep -c AVM_GUEST_READY /run/power-serial) -ge 3 ]]
+prior=$(virsh domid "$id")
+review=$(plan vm.restart power);job=$(submit <<<"$review"|jq -er .id)
+[[ $(submit <<<"$review"|jq -er .id) == "$job" ]]
+for n in {1..300};do
+ seen=$(get "task-history&vmId=$id&taskId=$job"|jq -c --arg id "$job" '.jobs[]|select(.id==$id)')
+ case $(jq -r '.state' <<<"$seen") in failed|partial|recovery_required) break;; succeeded) echo 'Unexpected restart';exit 1;; esac
+ sleep .5
+done
+jq -e '.state=="failed" or .state=="partial" or .state=="recovery_required"' <<<"$seen"
+grep -q AVM_GUEST_IGNORED_POWER /run/power-serial
+[[ $(virsh domstate "$id") == running && $(virsh domid "$id") == "$prior" ]]
+sleep 3
+[[ $(virsh domid "$id") == "$prior" && $(grep -c AVM_GUEST_READY /run/power-serial) == 3 ]]
+echo "CONTROL_TIMEOUT_SAFE $(jq -r .state <<<"$seen")"
+echo 'CONTROL_PASS start, pause, resume, graceful restart/shutdown, duplicate submission, stale review and unresponsive guest timeout'

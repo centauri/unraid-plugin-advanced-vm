@@ -1,8 +1,9 @@
+import { powerControls } from "./power";
 import {installationWizard} from "./wizard";
 import {usbEditor} from "./usb";
 import {bootEditor} from "./boot-order";
 import {cloneEditor} from "./clone";
-import { powerControls, identityEditor, consoleMenu, inlineConsole } from "./vm-controls";
+import { identityEditor, consoleMenu, inlineConsole } from "./vm-controls";
 import { readWhileOpen } from "./live-read";
 import { vmSummary } from "./vm-summary";
 import { performance, type Sample } from "./performance";
@@ -463,7 +464,14 @@ function renderVM(vm: VM) {
     pendingControl={vm:vm.uuid,job:job.id};
     await load();
   }
-  top.append(powerControls(vm,settings,controlSubmitted),consoleMenu(vm,()=>{tab="Console";render();}));
+  top.append(powerControls(vm,settings,vms,tasks,async () => {
+    const fresh: VM[] = await api("vms");
+    vms=fresh;
+    if(selected?.uuid===vm.uuid){selected=fresh.find(v=>v.uuid===vm.uuid);render();}
+  },id=>{
+    if(selected?.uuid!==vm.uuid)return;
+    vmTaskSelection={vm:vm.uuid,key:id};tab="Activity";render();
+  }),consoleMenu(vm,()=>{tab="Console";render();}));
   content.append(top);
   if (vm.error) {
     content.append(card("VM unavailable", vm.error));

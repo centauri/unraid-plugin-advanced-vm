@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.11.18b — Direct VM power controls
+
+- Start, gracefully shut down and resume directly from Power, with inline progress and automatic state refresh on the current VM tab.
+- Confirm restart, pause and dependency startup in a compact inline prompt. Explain saved hardware changes and list dependency order.
+- Retain durable plans, CSRF protection, idempotency and state checks. Reattach running tasks after reload, suppress duplicate clicks and require task inspection after uncertain outcomes. No automatic forced shutdown or reset.
+
 ## 2026.11.18a — Direct optical media controls
 
 - Replace separate ISO insert/eject review forms with one CD-ROM media card: native ISO picker, Load ISO and an accessible eject icon. Actions stay on Storage and refresh the observed media after verified completion.

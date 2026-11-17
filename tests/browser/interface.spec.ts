@@ -5916,7 +5916,7 @@ test("console menu offers native methods and closes the inline connection on nav
   await expect(page.getByText("Power state",{exact:true})).toBeVisible();
 });
 
-test("VM controls show only applicable actions and require a reviewed change",async({page})=>{
+test("VM information remains reviewed while start submits directly",async({page})=>{
   let change:any,submitted=0;
   await page.route("**/api.php*",async r=>{
     const req=r.request(),resource=new URL(req.url()).searchParams.get("resource");
@@ -5926,7 +5926,7 @@ test("VM controls show only applicable actions and require a reviewed change",as
       const body=JSON.parse(new URLSearchParams(req.postData()!).get("payload")!);
       if(body.action==="plan"){
         change=body.change;
-        return r.fulfill({json:{id:"plan-1",change,before:{from:"",to:change.value},expires:new Date(Date.now()+120000).toISOString()}});
+        return r.fulfill({json:{id:"plan-1",change,before:{from:"",to:change.value,state:"shut off"},expires:new Date(Date.now()+120000).toISOString()}});
       }
       if(body.action==="submit"){submitted++;return r.fulfill({json:{id:"job-1"}});}
     }
@@ -5946,11 +5946,10 @@ test("VM controls show only applicable actions and require a reviewed change",as
   await expect(editor.getByRole("button",{name:"Save",exact:true})).toHaveCount(0);
   await page.getByText("Power",{exact:true}).click();
   await page.getByRole("button",{name:"Start VM",exact:true}).click();
-  await expect(page.getByText(/Start this virtual machine\?/)).toBeVisible();
-  expect(change.kind).toBe("vm.start");expect(submitted).toBe(0);
-  await page.getByRole("button",{name:"Confirm start",exact:true}).click();
-  await expect(page.locator("nav.avm-tabs").getByRole("button",{name:"Activity",exact:true})).toHaveAttribute("aria-current","page");
-  expect(submitted).toBe(1);
+  await expect.poll(()=>submitted).toBe(1);
+  expect(change.kind).toBe("vm.start");
+  await expect(page.getByRole("button",{name:"Confirm start",exact:true})).toHaveCount(0);
+  await expect(page.locator("nav.avm-tabs").getByRole("button",{name:"Overview",exact:true})).toHaveAttribute("aria-current","page");
 });
 
 test("storage follows actual controller addresses and reviews a custom-size new disk",async({page})=>{
@@ -7400,4 +7399,108 @@ test("simple ISO controls cancel an unsubmitted plan after leaving the drive",as
   await expect.poll(()=>counts.plans).toBe(1);
   await expect(card).toHaveCount(0);
   expect(counts.submits).toBe(0);
+});
+
+// Power uses the durable plan/submit API without a separate review view.
+async function powerFixture(page: Page, state="running", extra: {dependencies?:boolean; held?:boolean; drift?:boolean; lost?:boolean; failure?:boolean; existing?:boolean; planDelay?:number}={}) {
+  const key="a".repeat(32),task="b".repeat(32),parent="bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee",second="cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const data={state,plans:0,submits:0,finished:!extra.held,change:{kind:extra.existing?"vm.shutdown":"",vmId:uuid,mode:"power",target:"",value:""}};
+  function job(){return {id:task,plan:{change:data.change},state:data.finished?(extra.failure?"recovery_required":"succeeded"):"running",stage:"waiting_for_power_state",message:extra.failure?"guest did not reach the requested state before timeout":"",liveVerified:true,savedVerified:true};}
+  await page.route("**/api.php*",async r=>{
+    const req=r.request(),q=new URL(req.url()).searchParams,resource=q.get("resource");
+    if(resource==="settings")return r.fulfill({json:{enabled:true,allowChanges:true,stateDirectory:"/mnt/cache/private",monitoring:false,sampleSeconds:60,organization:{},startupRules:extra.dependencies?{[uuid]:{after:[second,parent],ready:"running",timeout:60},[parent]:{after:[],ready:"running",timeout:60},[second]:{after:[],ready:"running",timeout:60}}:{}}});
+    if(resource==="vms")return r.fulfill({json:[{uuid,name:"Direct power",state:data.state,revision:"one",active:data.state==="shut off"?undefined:definition,saved:definition,capabilities:{}},{uuid:parent,name:"Database prerequisite",state:"shut off",revision:"two",saved:definition,capabilities:{}}]});
+    if(resource==="tasks")return r.fulfill({json:extra.existing?[job()]:[]});
+    if(resource==="task-history"){
+      expect(q.get("vmId")).toBe(uuid);expect(q.get("taskId")).toBe(task);
+      if(data.finished&&!extra.failure)data.state=({"vm.start":"running","startup.start":"running","vm.shutdown":"shut off","vm.pause":"paused","vm.resume":"running","vm.restart":"running"} as any)[data.change.kind];
+      return r.fulfill({json:{jobs:[job()]}});
+    }
+    if(req.method()==="POST"){
+      expect(req.headers()["x-advanced-vm-csrf"]).toBe("fixture-token");
+      const params=new URLSearchParams(req.postData()!);expect(params.get("csrf_token")).toBe("fixture-token");
+      const body=JSON.parse(params.get("payload")!);
+      if(body.action==="plan"){
+        data.plans++;data.change=body.change;
+        if(extra.planDelay)await new Promise(resolve=>setTimeout(resolve,extra.planDelay));
+        return r.fulfill({json:{id:key,change:body.change,before:{state:extra.drift?"paused":data.state,order:parent+","+second+","+uuid},expires:new Date(Date.now()+120000).toISOString()}});
+      }
+      if(body.action==="submit"){
+        data.submits++;expect(body.planId).toBe(key);expect(body.key).toBe(key);
+        if(extra.lost)return r.abort("connectionfailed");
+        return r.fulfill({json:job()});
+      }
+    }
+    return r.fallback();
+  });
+  await page.reload();await page.getByRole("button",{name:"Direct power",exact:true}).click();
+  return data;
+}
+const powerMenu=(page:Page)=>page.locator(".avm-power-menu");
+async function clickPower(page:Page,label:string){await powerMenu(page).locator("summary").click();await powerMenu(page).getByRole("button",{name:label,exact:true}).click();}
+for(const [state,label,complete] of [["shut off","Start VM","VM started."],["running","Shut down","VM shut down."],["paused","Resume","VM resumed."]]){
+  test(`direct power ${label} verifies inline without leaving the current tab`,async({page})=>{
+    const d=await powerFixture(page,state);
+    await page.locator("nav.avm-tabs").getByRole("button",{name:"Network",exact:true}).click();
+    await clickPower(page,label);
+    await expect(page.locator(".avm-power-status")).toContainText(complete);
+    await expect(page.locator("nav.avm-tabs").getByRole("button",{name:"Network",exact:true})).toHaveAttribute("aria-current","page");
+    expect(d.submits).toBe(1);expect(d.plans).toBe(1);
+  });
+}
+test("direct power restart and pause confirm inline, with cancel and Escape submitting nothing",async({page})=>{
+  const d=await powerFixture(page);
+  await clickPower(page,"Restart VM");
+  const confirm=page.getByRole("group",{name:"Confirm power action"});
+  await expect(confirm).toContainText("applies saved hardware changes");
+  await confirm.getByRole("button",{name:"Cancel",exact:true}).click();expect(d.plans).toBe(0);
+  await clickPower(page,"Pause");await confirm.getByRole("button",{name:"Confirm pause"}).press("Escape");expect(d.submits).toBe(0);
+  await clickPower(page,"Restart VM");await confirm.getByRole("button",{name:"Confirm restart"}).click();
+  await expect(page.locator(".avm-power-status")).toContainText("VM restarted.");expect(d.submits).toBe(1);
+});
+test("direct power startup lists the dependent VMs before submitting",async({page})=>{
+  const d=await powerFixture(page,"shut off",{dependencies:true});
+  await clickPower(page,"Start VM");
+  const confirm=page.getByRole("group",{name:"Confirm power action"});
+  await expect(confirm.locator("li")).toHaveText(["Database prerequisite","cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee","Direct power"]);expect(d.plans).toBe(0);
+  await confirm.getByRole("button",{name:"Start with dependencies"}).click();
+  await expect(page.locator(".avm-power-status")).toContainText("Startup dependencies completed.");expect(d.change.kind).toBe("startup.start");expect(d.submits).toBe(1);
+});
+test("direct power blocks double clicks and keeps pending status after changing tabs",async({page})=>{
+  const d=await powerFixture(page,"running",{held:true});
+  await clickPower(page,"Shut down");
+  await expect(page.locator(".avm-power-status")).toContainText("Waiting for graceful shutdown");
+  await page.locator("nav.avm-tabs").getByRole("button",{name:"Hardware",exact:true}).click();
+  await powerMenu(page).locator("summary").click();await expect(powerMenu(page).getByRole("button",{name:"Shut down",exact:true})).toBeDisabled();
+  expect(d.submits).toBe(1);d.finished=true;
+  await expect(page.locator(".avm-power-status")).toContainText("VM shut down.");
+});
+test("direct power reattaches an existing daemon task after page reload",async({page})=>{
+  const d=await powerFixture(page,"running",{held:true,existing:true});
+  await expect(page.locator(".avm-power-status")).toContainText("Waiting for graceful shutdown");
+  await powerMenu(page).locator("summary").click();await expect(powerMenu(page).getByRole("button",{name:"Shut down",exact:true})).toBeDisabled();
+  d.finished=true;await expect(page.locator(".avm-power-status")).toContainText("VM shut down.");expect(d.submits).toBe(0);
+});
+test("direct power refuses changed VM state before submission",async({page})=>{
+  const flags={drift:true};const d=await powerFixture(page,"running",flags);await clickPower(page,"Shut down");
+  await expect(page.locator(".avm-power-status")).toContainText("The VM state or startup policy changed");expect(d.submits).toBe(0);
+  flags.drift=false;await page.locator(".avm-power-status").getByRole("button",{name:"Refresh VM"}).click();
+  await clickPower(page,"Shut down");await expect(page.locator(".avm-power-status")).toContainText("VM shut down.");expect(d.submits).toBe(1);
+});
+test("direct power never replays a lost submit response",async({page})=>{
+  const d=await powerFixture(page,"running",{lost:true});await clickPower(page,"Shut down");
+  await expect(page.locator(".avm-power-status")).toContainText("The operation may already have started");
+  await page.locator("nav.avm-tabs").getByRole("button",{name:"Storage",exact:true}).click();
+  await powerMenu(page).locator("summary").click();await expect(powerMenu(page).getByRole("button",{name:"Shut down",exact:true})).toBeDisabled();expect(d.submits).toBe(1);
+});
+test("direct power reports graceful shutdown timeout as attention, without forcing or retrying",async({page})=>{
+  const d=await powerFixture(page,"running",{failure:true});await clickPower(page,"Shut down");
+  await expect(page.locator(".avm-power-status")).toContainText("guest did not reach the requested state before timeout");
+  await expect(page.locator(".avm-power-status").getByRole("button",{name:"Open task"})).toBeVisible();expect(d.submits).toBe(1);expect(d.state).toBe("running");
+});
+test("direct power cancels unsubmitted planning when navigating away",async({page})=>{
+  const d=await powerFixture(page,"shut off",{planDelay:500});await clickPower(page,"Start VM");
+  await page.getByRole("button",{name:"Back to overview",exact:true}).click();
+  await expect.poll(()=>d.plans).toBe(1);
+  await page.waitForTimeout(700);expect(d.submits).toBe(0);
 });
