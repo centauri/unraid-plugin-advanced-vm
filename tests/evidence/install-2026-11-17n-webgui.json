@@ -1,0 +1,28 @@
+{
+  "version": "2026.11.17n-beta",
+  "installed": true,
+  "packageSHA256": "94f527116ca6bb9151d5a7ac7f5920093961831c7860cf1c78b18b6e1bdef3e9",
+  "verification": {
+    "nativePluginManagerRegistration": true,
+    "runningDaemonAndRuntimeAssetsMatchPackage": true,
+    "centralBackupToSameVMSetAndBack": true,
+    "sameBackupSet": "8ae25e7c961f720fca02222b367c42f9",
+    "fileRecoveryResultSharedCentralAndVM": true,
+    "volumesDiscoveredFromVerifiedBackup": true,
+    "selectedVolume": "vda3",
+    "recoveredFile": "Windows/win.ini",
+    "recoveredBytes": 92,
+    "recoveredSHA256": "6b3d6e268dcb76e175a7db3d9e031349ab2c32654c7e57581a851e64dd6214ab",
+    "independentHostReadbackMatches": true,
+    "exportMode": "0600 root:root",
+    "recoveryDestinationPool": "ssd-pool",
+    "successfulBrowseJobs": 3,
+    "successfulExportJobs": 1,
+    "protectedVM": "PLSNL 01 MPOS",
+    "protectedSnapshot": "recover to begin",
+    "state": "shut off",
+    "settingsUnchanged": true,
+    "VMXMLDiskIdentityAndSnapshotCatalogueUnchanged": true
+  },
+  "method": "Native Plugin Manager installation over pinned SSH. Authenticated in-app WebGUI browse, reviewed export, central-to-VM-to-central navigation. Only the existing backup was read; no original VM, disk or snapshot operation was submitted."
+}

@@ -1,6 +1,6 @@
 # Implementation status
 
-Local beta `2026.11.17b`. The simulated Unraid 7.3.4 host exercises the package, SATA/SCSI editing, guest boot reporting and restore workflows. Isolated 7.2.8 and 7.4.0 installations cover the native plugin lifecycle and VM inventory. The full authenticated WebGUI and array lifecycle on those two versions remain release gates. See [compatibility](COMPATIBILITY.md).
+Installed beta `2026.11.17n`. File recovery now passes central/per-VM WebGUI checks on the owner's host. Incremental backup data-plane validation is described separately in [incremental backups](INCREMENTAL_BACKUPS.md); it is not an enabled backup mode. The simulated Unraid 7.3.4 host exercises the package, SATA/SCSI editing, guest boot reporting and restore workflows. Isolated 7.2.8 and 7.4.0 installations cover the native plugin lifecycle and VM inventory. The full authenticated WebGUI and array lifecycle on those two versions remain release gates. See [compatibility](COMPATIBILITY.md).
 
 The ordered single-host release gates and their exit tests are in [First stable single-host release](STABLE_RELEASE_READINESS.md).
 
@@ -24,6 +24,7 @@ The ordered single-host release gates and their exit tests are in [First stable 
 | Backup and snapshot schedules | Per-VM timezone/weekday definitions, claim-before-submit pool journal, restart reconciliation without replay, missed-run skipping and explicit activity view. |
 | Retention | Opt-in keep count per VM, applied to eligible manual and scheduled backups within each capture mode after verified publication. Legacy sets and restore-held sources remain protected. See [backup retention](RETENTION.md). |
 | Media and console | Reviewed optical-media changes with independent scope readback and a fresh authenticated native console resolver. See [optical media and consoles](OPTICAL_MEDIA.md). |
+| File recovery | Read-only isolated ext4/NTFS browsing and single-file export from verified full backups, shared centrally and per VM. Existing Windows backup file export passed on the owner's host. [Limits and evidence](FILE_RECOVERY.md). |
 | Integrity | Durable background integrity checks also work when VM mutations are disabled and the original VM no longer exists. |
 | Restore | Verified independent staging, isolated definition with a fresh UUID, or original UUID and name with supported network mappings. Replacement preserves the previous XML and data. Both workflows leave the guest stopped with native autostart disabled. |
 | Provisioning | Verified generalized BIOS templates, full independent instances, fresh UUIDs and MACs, optional local NoCloud seed and disconnected links. |

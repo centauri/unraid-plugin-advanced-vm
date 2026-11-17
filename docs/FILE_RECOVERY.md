@@ -46,4 +46,6 @@ All 104 browser tests passed. Browser tests exercise volume selection, blocked e
 
 References: [ext4 read-only and journal behavior](https://docs.kernel.org/admin-guide/ext4.html), [NTFS3 mount options](https://docs.kernel.org/filesystems/ntfs3.html), [QEMU isolation and descriptor options](https://www.qemu.org/docs/master/system/invocation.html).
 
-[Recorded validation](../tests/evidence/file-recovery-2026-11-17n.json) · [Installed m WebGUI checks](../tests/evidence/install-2026-11-17m-webgui.json)
+[Recorded validation](../tests/evidence/file-recovery-2026-11-17n.json) · [Installed n WebGUI checks](../tests/evidence/install-2026-11-17n-webgui.json)
+
+The installed n beta was also exercised against an existing Windows backup on the owner's Unraid 7.3.4 server. Central browsing discovered the NTFS volumes and exported `Windows/win.ini` (92 bytes) to a new private folder on the SSD restore pool. Independent host readback matched the helper checksum. The same completed result appeared in the VM backup view and again on return to central management. The original VM remained stopped; its XML, disk identity/size/timestamps, native snapshot catalogue and plugin settings matched the pre-installation baseline.

@@ -1,0 +1,54 @@
+{
+  "status": "data-plane prototype; not enabled in production",
+  "installedBetaUnchanged": "2026.11.17n-beta",
+  "isolatedEnvironment": {
+    "unraid": "7.3.4",
+    "kernel": "6.18.58-Unraid",
+    "libvirt": "12.2.0",
+    "qemu": "10.2.3",
+    "networklessKernel": true,
+    "privateEmbeddedLibvirt": true,
+    "productionDriverOpened": false,
+    "hostRestarted": false
+  },
+  "native": {
+    "finalRun": 7,
+    "seconds": 6.36,
+    "logSHA256": "c68417923c1f10d54330f64303ccec0db42678e7bd2908a03e591119fe4e8490",
+    "sourceDisks": 2,
+    "format": "qcow2",
+    "diskBytes": 16777216,
+    "fullBoundaries": 1,
+    "incrementalBoundaries": 2,
+    "perDiskPerIncremental": {
+      "changedBytes": 131072,
+      "zeroBytes": 65536,
+      "storedBytes": 65953
+    },
+    "independentFullBoundarySHA256MatchesReconstruction": true,
+    "missingBitmapRejected": true,
+    "partialWriterDoesNotProduceSeal": true,
+    "sameBoundaryCaptureAfterWriterFailure": true,
+    "QEMUStopStartBetweenRounds": true,
+    "reconstructionReopensPersistedFiles": true,
+    "testEnvironmentsPoweredDownAndRemoved": true
+  },
+  "unitAndContract": {
+    "makeTestPassed": true,
+    "boundedNBDRepliesAndCancellation": true,
+    "explicitZerosAndNoChange": true,
+    "missingOrChangedAncestorRejected": true,
+    "corruptTruncatedTrailingDataRejected": true,
+    "nonemptyAndAliasedOutputRejected": true
+  },
+  "remaining": [
+    "durable production job and repository integration",
+    "central and per-VM UI and schedules",
+    "ancestor-safe retention and consolidation",
+    "ancestor-aware external copies",
+    "Linux and Windows boot restore",
+    "sudden crash bitmap health and coordinator reconciliation",
+    "snapshot coexistence",
+    "active RAW source strategy"
+  ]
+}

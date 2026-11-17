@@ -1,6 +1,6 @@
 # Backup extension sequence
 
-Status after the local 2026.11.17n candidate: restricted SSH, mounted NAS and S3-compatible external copies and retrieval are implemented. See [NAS and S3 backup copies](NAS_S3_BACKUP_COPIES.md) for verified behavior and limits. Initial isolated ext4/NTFS file recovery is implemented in the local candidate; see [file recovery](FILE_RECOVERY.md). Incremental sets are not implemented. Existing backups remain independent full sets.
+Status after installing 2026.11.17n: restricted SSH, mounted NAS and S3-compatible external copies and retrieval are implemented. See [NAS and S3 backup copies](NAS_S3_BACKUP_COPIES.md) for verified behavior and limits. Initial isolated ext4/NTFS file recovery is implemented and verified centrally and per VM on the owner's host; see [file recovery](FILE_RECOVERY.md). The incremental data plane and chain contract now pass isolated native tests; production job, UI and retention integration remain open. Existing backups remain independent full sets. See [incremental backup status](INCREMENTAL_BACKUPS.md).
 
 ## Destination qualification
 
