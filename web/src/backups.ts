@@ -3,7 +3,7 @@ import { backupCenter, type BackupFilter } from "./backup-center";
 import { reviewed } from "./provisioning";
 import { protectionForm } from "./protection";
 import { api } from "./api";
-import { button, el } from "./dom";
+import { button, el, field } from "./dom";
 import { t } from "./i18n";
 import {
   blockedAction,
@@ -31,6 +31,7 @@ export type BackupInventory = {
     keep?: number;
     diskTargets?: string[];
     recoveryRoles?: string[];
+    copySource?: string;
     storedBytes: number;
     message?: string;
   }[];
@@ -372,6 +373,7 @@ function backupPanel(
   };
   for (const [label, value] of [
     ["VM UUID", set.vmId],
+    ["Copied from host", set.copySource],
     ["Virtual machine", sourceVM?.name],
     ["Destination", directory],
     ["Disks", set.diskTargets?.join(", ")],
@@ -509,6 +511,7 @@ function backupPanel(
     actions.append(card);
   }
   actions.append(
+    externalCopyPanel(set, settings, directory, jobs, submitted),
     cleanupPanel(set),
     complete && settings.stateDirectory
       ? integrityPanel(set, submitted)
@@ -701,4 +704,23 @@ export function backupView(
       return center.root;
     },
   );
+}
+
+function externalCopyPanel(set: BackupSet, settings: Settings, directory: string, jobs: Job[], submitted: () => Promise<void>) {
+  const root = el("section", "", "avm-card");
+  root.append(el("h4", t("External backup copies")), el("p", t("Send an independent, verified copy to a paired Unraid host. Its selected backup pool receives the complete set, including any firmware and TPM state.")));
+  const copies = jobs.filter(j => j.plan.change.kind === "backup.copy" && j.plan.change.target === set.id && j.plan.change.vmId === set.vmId && j.plan.before?.repository === directory).sort((a,b)=>(b.updated||"").localeCompare(a.updated||""));
+  if (copies.length) {
+    const list = el("ul");
+    for (const j of copies.slice(0,12)) list.append(el("li", [j.plan.change.value, t(j.state), j.updated && new Date(j.updated).toLocaleString(), j.state === "succeeded" ? t("Verified at completion") : t("See Tasks for progress or recovery")].filter(Boolean).join(" · ")));
+    root.append(list, el("p", t("Recorded results describe the last transfer. Later deletion or changes on the other host are not monitored.")));
+  } else root.append(el("p", t("No external copy task is recorded for this backup.")));
+  const peers = settings.hosts || [], host = el("select");
+  for (const p of peers) { const o = el("option", p.label); o.value = p.label; host.append(o); }
+  root.append(field("Backup destination host", host));
+  const reason = set.status !== "completed" || !set.vmId ? "Choose a completed backup before copying." : !settings.enabled || !settings.allowChanges ? "Enable experimental changes in Settings to run this operation." : !settings.stateDirectory ? "Select an operation state directory in Storage settings." : !peers.length ? "Add a remote host and prepare its backup copy key in Hosts & Connections." : "";
+  root.append(el("p", t("The destination must enable receiving backup copies and authorize this server’s restricted copy key. Source and destination retention are independent.")));
+  if (reason) root.append(el("p", t(reason), "avm-guidance avm-blocked"));
+  reviewed(root, "Review external copy", "Copy backup", () => ({kind:"backup.copy",mode:"remote",vmId:set.vmId!,target:set.id,value:host.value}), p => [host.value,p.before.destination,t("No VM is changed. No existing backup is overwritten.")].join(" · "), !reason, submitted);
+  return root;
 }

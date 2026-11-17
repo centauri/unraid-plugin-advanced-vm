@@ -100,3 +100,7 @@ See HOST_TESTS.md and IMPLEMENTATION_STATUS.md for the current definition, boot,
 Configure a full backup under the VM’s **Automation** tab. At the scheduled time, a stopped VM can be backed up and stays stopped. The scheduler skips a running VM unless its own backup downtime policy permits shutdown. After a verified backup the service restarts a guest it shut down. [Scheduled backups](SCHEDULES.md) · [Scheduled Windows acceptance test](../tests/evidence/scheduled-downtime-2026-11-15p.json)
 
 Manual and scheduled backups can enroll in [per-VM retention](RETENTION.md).
+
+## External backup copies
+
+Completed sets can be copied to a paired Unraid host from either backup view. See [setup, verification and interruption recovery](EXTERNAL_BACKUP_COPIES.md). File-level recovery and incremental chains remain separate follow-up work; this release continues to produce independent full backups.

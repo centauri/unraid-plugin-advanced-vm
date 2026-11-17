@@ -30,7 +30,7 @@ import (
 	"unraid-advanced-vm/internal/virt"
 )
 
-const BuildVersion = "2026.11.17k-beta"
+const BuildVersion = "2026.11.17l-beta"
 
 type API struct {
 	overviewSlot chan struct{}
@@ -407,6 +407,8 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			switch req.Action {
+			case "hosts.copy-key":
+				value, err = fleet.CopyPairing(a.Settings.Get().StateDirectory, host.ID())
 			case "hosts.move-key":
 				value, err = fleet.MovePairing(a.Settings.Get().StateDirectory, host.ID())
 			case "hosts.identity":

@@ -1,0 +1,56 @@
+{
+  "version": "2026.11.17l-beta",
+  "date": "2026-11-17",
+  "packageSHA256": "63a64a870aedf988e8e407cb7cf25f46ce82cb4af797a459ef21e3050ed4bb46",
+  "environment": {
+    "source": "isolated Linux network namespace on designated test pool",
+    "receiver": "separate restricted SSH test endpoint",
+    "transport": "production pinned SSH client and framed copy receiver",
+    "storage": "mounted ZFS SSD pool",
+    "payload": "8 MiB synthetic disk, configuration and synthetic firmware/TPM artifacts"
+  },
+  "results": {
+    "independentDestinationChecksums": "passed",
+    "originalManifestPreserved": "passed",
+    "coordinatorInterruptionAndResume": "passed",
+    "sourceIntegrityAfterCopy": "passed",
+    "foreignHostKeyRejected": "passed",
+    "receiverUsesPoolGuard": "passed",
+    "productionVMOperationsIssued": false,
+    "protectedVMState": "shut off",
+    "protectedDefinitionDiskLayersSnapshotAndSettings": "baseline matched",
+    "ownedTestFiles": "cleaned"
+  },
+  "localChecks": {
+    "goRaceTests": "passed",
+    "goVet": "passed",
+    "typescript": "passed",
+    "nativeLocales": "passed",
+    "phpAuthenticationAndCSRF": "passed",
+    "packageAndAssets": "passed",
+    "browserTests": 101,
+    "unitFailureCases": [
+      "partial artifact",
+      "lost completion reply",
+      "duplicate submission",
+      "service restart without replay",
+      "foreign source",
+      "duplicate JSON keys",
+      "reserved metadata names",
+      "corrupt source",
+      "wrong destination identity",
+      "missing or full pool",
+      "symlink and hardlink",
+      "foreign destination set",
+      "incoming copy excluded from local retention"
+    ],
+    "reproduciblePackage": "matched"
+  },
+  "limits": [
+    "No second physical host or WAN test.",
+    "Synthetic recovery artifacts verify transfer integrity, not TPM guest boot.",
+    "Only plugin-to-plugin SSH copies are implemented.",
+    "File recovery and incremental backups are not implemented by this candidate.",
+    "Candidate is not installed on the production host or published."
+  ]
+}

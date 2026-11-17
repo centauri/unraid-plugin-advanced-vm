@@ -32,6 +32,7 @@ func main() {
 	}
 }
 func run() error {
+	receiveCopy := flag.String("receive-copy", "", "receive backup sets from a paired source host")
 	receiveMove := flag.String("receive-move", "", "serve the restricted offline move protocol for a paired source host")
 	serveInventory := flag.Bool("serve-inventory", false, "serve the restricted SSH inventory protocol")
 	freeze := flag.String("freeze-guard", "", "internal bounded guest filesystem freeze helper")
@@ -60,6 +61,33 @@ func run() error {
 	}
 	if !platform.ServiceSupported {
 		return errors.New(platform.Reason)
+	}
+	if *receiveCopy != "" {
+		if os.Getenv("SSH_ORIGINAL_COMMAND") != fleet.CopyCommand {
+			return errors.New("only the backup copy protocol is allowed")
+		}
+		syscall.Umask(0077)
+		s, e := config.Open(config.BootFile)
+		if e != nil {
+			return e
+		}
+		settings := s.Get()
+		ctx, cancel := context.WithTimeout(context.Background(), 24*time.Hour)
+		defer cancel()
+		stop := context.AfterFunc(ctx, func() { os.Stdin.Close() })
+		defer stop()
+		c := protection.Coordinator{MoveHost: host.ID(), BackupDirectory: func() string { return settings.BackupDirectory }, CopyWritable: func() error {
+			now, e := config.Open(config.BootFile)
+			if e != nil {
+				return e
+			}
+			v := now.Get()
+			if !v.Enabled || !v.ReceiveBackupCopies || v.BackupDirectory != settings.BackupDirectory || v.StateDirectory != settings.StateDirectory {
+				return errors.New("receiving backup copies is disabled or destination settings changed")
+			}
+			return nil
+		}}
+		return c.ServeCopy(ctx, *receiveCopy, os.Stdin, os.Stdout)
 	}
 	if *receiveMove != "" {
 		if os.Getenv("SSH_ORIGINAL_COMMAND") != fleet.MoveCommand {

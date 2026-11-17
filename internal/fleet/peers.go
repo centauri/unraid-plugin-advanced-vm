@@ -139,7 +139,15 @@ func Fetch(ctx context.Context, p Peer, signer ssh.Signer) (Snapshot, string) {
 
 const MoveCommand = "avm-offline-move-v1"
 
+const CopyCommand = "avm-backup-copy-v1"
+
+func ExchangeCopy(ctx context.Context, p Peer, signer ssh.Signer, input io.Reader) ([]byte, error) {
+	return exchange(ctx, p, signer, input, CopyCommand)
+}
 func ExchangeMove(ctx context.Context, p Peer, signer ssh.Signer, input io.Reader) ([]byte, error) {
+	return exchange(ctx, p, signer, input, MoveCommand)
+}
+func exchange(ctx context.Context, p Peer, signer ssh.Signer, input io.Reader, command string) ([]byte, error) {
 	var raw []byte
 	ctx, cancel := context.WithTimeout(ctx, 24*time.Hour)
 	defer cancel()
@@ -149,17 +157,21 @@ func ExchangeMove(ctx context.Context, p Peer, signer ssh.Signer, input io.Reade
 		if e != nil {
 			return e
 		}
-		if e = session.Start(MoveCommand); e != nil {
+		if e = session.Start(command); e != nil {
 			return e
 		}
-		raw, e = io.ReadAll(io.LimitReader(out, 8193))
-		if e != nil || len(raw) > 8192 {
-			return errors.New("invalid move response")
+		limit := 8192
+		if command == CopyCommand {
+			limit = 64 << 10
+		}
+		raw, e = io.ReadAll(io.LimitReader(out, int64(limit+1)))
+		if e != nil || len(raw) > limit {
+			return errors.New("invalid transfer response")
 		}
 		return session.Wait()
 	})
 	if status != "online" {
-		return nil, errors.New("offline move SSH: " + status)
+		return nil, errors.New("restricted transfer SSH: " + status)
 	}
 	return raw, nil
 }

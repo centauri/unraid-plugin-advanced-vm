@@ -28,6 +28,7 @@ type Organization struct {
 	Tags  []string `json:"tags"`
 }
 type Settings struct {
+	ReceiveBackupCopies   bool                    `json:"receiveBackupCopies,omitempty"`
 	Hosts                 []fleet.Peer            `json:"hosts,omitempty"`
 	StartupRules          startup.Rules           `json:"startupRules,omitempty"`
 	TransferDirectory     string                  `json:"transferDirectory,omitempty"`
@@ -70,6 +71,9 @@ func (s Settings) HistoryPath() string {
 }
 
 func (s Settings) Validate() error {
+	if s.ReceiveBackupCopies && (s.BackupDirectory == "" || s.StateDirectory == "") {
+		return errors.New("receiving backup copies requires state and backup pool directories")
+	}
 	if e := fleet.Validate(s.Hosts); e != nil {
 		return e
 	}

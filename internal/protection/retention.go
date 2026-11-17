@@ -104,6 +104,16 @@ func (r *Repository) retirement(ctx context.Context, replacement Intent, keep in
 		if e != nil {
 			return out, e
 		}
+		_, copyErr := root.Lstat("copy-owner.json")
+		if copyErr == nil {
+			root.Close()
+			out.Protected++
+			continue
+		}
+		if !os.IsNotExist(copyErr) {
+			root.Close()
+			return out, copyErr
+		}
 		_, e = root.Lstat(restoreHold)
 		root.Close()
 		if e == nil {

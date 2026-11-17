@@ -18,6 +18,7 @@ function taskTitle(j: Job) {
     "vm.create":"Create VM", "vm.clone":"Clone VM",
     "restore.define": "Define recovery VM",
     "restore.stage": "Recovery file staging",
+    "backup.copy": "External backup copy",
     "backup.complete": "Stopped VM backup",
     "backup.verify": "Backup integrity check",
     "disk.create":"Create virtual disk", "disk.connect":"Connect existing disk to a controller","media.add":"Add CD-ROM drive","controller.add":"Add storage controller",
@@ -294,6 +295,8 @@ function taskPanel(
       ) {
         for (const [key, value] of Object.entries(result.outcomes))
           panel.append(el("p", key + " · " + String(value)));
+      } else if (result.copyState) {
+        panel.append(el("p", t("Destination copy state") + " · " + result.copyState), el("p", t("Received artifacts") + " · " + (result.receivedArtifacts || []).length), el("p", t("Acknowledge the inspected task, then review a new copy to resume remaining files and verify the complete backup.")));
       } else if (result.workflow) {
         if (j.plan.change.mode === "graceful-full" && result.outcomes.vm)
           panel.append(

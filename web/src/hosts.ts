@@ -239,6 +239,18 @@ export function hostSettings(
     }
   });
   moveKey.disabled = !saved.stateDirectory;
+  const receiveCopies = input("", "checkbox"), copyInfo = el("div");
+  receiveCopies.checked = !!next.receiveBackupCopies;
+  receiveCopies.onchange = () => { next.receiveBackupCopies = receiveCopies.checked; changed(); };
+  const copyKey = button("Prepare backup copy key", async () => {
+    copyInfo.replaceChildren(); message.textContent = "";
+    try {
+      const material = await api("", {action:"hosts.copy-key"});
+      copyInfo.append(el("p", t("Install this complete line only on a host allowed to receive backup copies from this server.")), el("code", material.authorizedKey));
+    } catch (e) { message.textContent = (e as Error).message; }
+  });
+  copyKey.disabled = !saved.stateDirectory;
+  root.append(el("h3", t("External backup copies")), field("Allow incoming backup copies", receiveCopies), el("p", t("Incoming copies use this host’s selected backup pool. Apply backup and operation state directories first. Receiving does not start or modify VMs.")), copyKey, copyInfo);
   root.append(
     list,
     add,

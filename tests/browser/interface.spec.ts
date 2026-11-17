@@ -6852,3 +6852,35 @@ test("bond and macvtap resources open the correct VM adapter and retain selectio
     ),
   ).toBe(true);
 });
+
+test("external copy review and recorded outcome are shared by central and VM backups", async ({page}) => {
+  const set = {id:"a".repeat(32),vmId:uuid,vmName:"Linux test",created:"2026-11-17T12:00:00Z",mode:"stopped-full",status:"completed",storedBytes:128};
+  const changes:any[]=[];
+  await page.route("**/api.php*",async route=>{
+    const req=route.request(),q=new URL(req.url()).searchParams;
+    if(req.method()==="POST") {
+      const body=JSON.parse(new URLSearchParams(req.postData()||"").get("payload")||"{}");
+      if(body.action==="plan") {changes.push(body.change);return route.fulfill({json:{id:"copy-plan",expires:new Date(Date.now()+120000).toISOString(),change:body.change,before:{destination:"/mnt/remote/backup-copies"}}});}
+      if(body.action==="submit")return route.fulfill({json:{id:"copy-job"}});
+    }
+    if(q.get("resource")==="settings")return route.fulfill({json:{enabled:true,allowChanges:true,stateDirectory:"/mnt/test/state",backupDirectory:"/mnt/b/sets",organization:{},hosts:[{label:"Recovery server",address:"recovery.test",port:22,hostKey:"fixture"}]}});
+    if(q.get("resource")==="backups")return route.fulfill({json:{configured:true,directory:"/mnt/b/sets",vmId:q.get("vmId") || undefined,sets:[set]}});
+    if(q.get("resource")==="tasks")return route.fulfill({json:[{id:"old-copy",state:"succeeded",updated:"2026-11-17T13:00:00Z",plan:{before:{repository:"/mnt/b/sets"},change:{kind:"backup.copy",target:set.id,vmId:uuid,value:"Recovery server"}}}]});
+    return route.fallback();
+  });
+  await page.reload();
+  await page.getByRole("navigation",{name:"Advanced VM navigation"}).getByRole("button",{name:"Backups"}).click();
+  const panel=page.locator("section.avm-card").filter({has:page.getByRole("heading",{name:"External backup copies",exact:true})});
+  await expect(panel).toContainText("Verified at completion");
+  await expect(panel.getByRole("combobox",{name:"Backup destination host"})).toHaveValue("Recovery server");
+  await panel.getByRole("button",{name:"Review external copy"}).click();
+  await expect(panel).toContainText("/mnt/remote/backup-copies");
+  await expect(panel.getByRole("button",{name:"Copy backup",exact:true})).toBeVisible();
+  expect(changes).toEqual([{kind:"backup.copy",mode:"remote",vmId:uuid,target:set.id,value:"Recovery server"}]);
+  await page.getByRole("button",{name:"Open VM backups"}).click();
+  await expect(panel).toContainText("Verified at completion");
+  await expect(panel.getByRole("button",{name:"Review external copy"})).toBeEnabled();
+  await page.getByRole("button",{name:"Open in backup management"}).click();
+  await expect(panel).toContainText("Verified at completion");
+  await page.screenshot({path:"test-results/external-backup-copies.png",fullPage:true});
+});

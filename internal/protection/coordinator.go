@@ -22,6 +22,8 @@ import (
 // Coordinator routes existing VM operations unchanged and adds only read-only
 // backup verification and a separate checkpointed stopped-backup workflow.
 type Coordinator struct {
+	CopyWritable                                            func() error
+	copyTransport                                           func(context.Context, fleet.Peer, io.Reader) ([]byte, error)
 	BackupShutdownSeconds                                   func(string) int
 	registrationDir                                         string
 	MoveWritable                                            func(string) error
@@ -58,6 +60,9 @@ func (c *Coordinator) VM(ctx context.Context, id string) (model.VM, error) { ret
 func (c *Coordinator) Preview(ctx context.Context, ch model.Change) (model.Plan, error) {
 	if ch.CapacityMiB != 0 && ch.Kind != "disk.create" && ch.Kind != "vm.create" {
 		return model.Plan{}, errors.New("A capacity is only accepted when creating a disk.")
+	}
+	if ch.Kind == "backup.copy" {
+		return c.reviewCopy(ctx, ch)
 	}
 	if c.SupportsWorkflow(ch.Kind) {
 		if ch.Kind == "vm.create" {

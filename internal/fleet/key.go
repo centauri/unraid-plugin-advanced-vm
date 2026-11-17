@@ -124,3 +124,17 @@ func MovePairing(path, hostID string) (map[string]string, error) {
 	}
 	return map[string]string{"authorizedKey": `restrict,command="/usr/local/emhttp/plugins/unraid-advanced-vm/bin/avmd --receive-move ` + hostID + `" ` + strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.PublicKey())))}, nil
 }
+
+func CopySigner(path string, create bool) (ssh.Signer, error) {
+	return signerFor(path, create, "backup-copy-ed25519.seed")
+}
+func CopyPairing(path, hostID string) (map[string]string, error) {
+	if !identity.MatchString(hostID) {
+		return nil, errors.New("local host identity is unavailable")
+	}
+	s, e := CopySigner(path, true)
+	if e != nil {
+		return nil, e
+	}
+	return map[string]string{"authorizedKey": `restrict,command="/usr/local/emhttp/plugins/unraid-advanced-vm/bin/avmd --receive-copy ` + hostID + `" ` + strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.PublicKey())))}, nil
+}

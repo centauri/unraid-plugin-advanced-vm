@@ -568,6 +568,14 @@ func (r *Repository) List(ctx context.Context) ([]Summary, error) {
 			set = Set{ID: id, Status: "unavailable", Message: "Backup set could not be read."}
 		}
 		summary := summarize(set)
+		if root, err := r.openSet(id); err == nil {
+			var owner copyOwner
+			if _, err = readDocument(root, "copy-owner.json", &owner); err == nil && digest.MatchString(owner.Source) {
+				summary.CopySource = owner.Source
+				summary.RetentionManaged = false
+			}
+			root.Close()
+		}
 		if summary.Status == "completed" && summary.RetentionManaged {
 			root, err := r.openSet(id)
 			if err == nil {

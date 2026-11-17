@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.11.17l — External backup copies
+
+Copy a completed backup to a paired Unraid host from central backup management or the VM’s Backups tab. Transfers use a separate restricted SSH identity, preserve the original manifest and verify every artifact before completion. Interrupted tasks require inspection; a fresh copy review resumes whole files already received. Incoming copies stay outside automatic local retention. This first copy backend does not support generic NAS or cloud storage.
+
 ## 2026.11.17k — Bonds and macvtap in the network overview
 
 Select network bonds, direct host interfaces and macvtap devices to see the VM adapters using them. Trace VLAN and macvtap parents, distinguish active connections from saved settings and open the matching adapter. Custom macvtap names and disappearing runtime devices are recognized from host metadata.
