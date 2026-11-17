@@ -1,0 +1,57 @@
+{
+  "version": "2026.11.17m-beta",
+  "environment": {
+    "outerKernel": "Unraid 7.3.4 kernel and read-only boot images",
+    "network": "No external NIC or default route. SMB and HTTPS endpoint on isolated loopback.",
+    "localStorage": "Disposable 4 GiB Btrfs virtual disk",
+    "credentials": "Generated synthetic test credentials only"
+  },
+  "tests": {
+    "realSMB": true,
+    "httpsS3Simulator": true,
+    "sourceDiskBytes": 35015544,
+    "independentArtifactChecksums": true,
+    "originalManifestUUIDPreserved": true,
+    "configurationNVRAMTPMFixtureBytes": true,
+    "interruptedS3SecondChunkResume": true,
+    "incompleteCopyNotPublished": true,
+    "credential0600AndEndpointRevision": true,
+    "NASMountLossRejected": true,
+    "localFallbackDirectoryAbsent": true,
+    "officialAWSSignatureVectors": 4
+  },
+  "protected": {
+    "vm": "PLSNL 01 MPOS",
+    "state": "shut off",
+    "definitionUnchanged": true,
+    "diskLayerIdentitySizeMtimeCtimeUnchanged": true,
+    "nativeSnapshotNames": [
+      "recover to begin"
+    ],
+    "snapshotCatalogueUnchanged": true,
+    "pluginSettingsContentAndTimestampsUnchanged": true
+  },
+  "limitations": [
+    "No real S3 provider selected or validated.",
+    "NFS mount policy tested; no live NFS server test.",
+    "Synthetic recovery-state bytes verify transport, not guest boot or BitLocker recovery.",
+    "File-level recovery and incremental backups remain separate work."
+  ],
+  "testBinarySHA256": "f3c4603c5d8b70096cff44907d24d3f05e91caf35f2c4c4e7cc4b2c116281459",
+  "simulatorConsoleSHA256": "61cf91090417b220417e23f4f7b58c18d4dc64cdb4b38831d1d84e90dd83ae72",
+  "simulatorPoweredOff": true,
+  "package": "unraid-advanced-vm-2026.11.17m-x86_64-1.txz",
+  "packageSHA256": "d64c2c53374bc154cfdd1f1349dbd20477c3aba250ee780550184a4a4b549264",
+  "reproduciblePackage": true,
+  "runtimeOnlyPackage": true,
+  "simulatorOwnedArtifactsRemoved": true,
+  "checks": {
+    "goRaceTestsAndVet": true,
+    "typecheck": true,
+    "nativeLocaleMaster": true,
+    "phpGateway": true,
+    "webAssets": true,
+    "browserPassed": 103,
+    "newScreenRetestPassed": 2
+  }
+}

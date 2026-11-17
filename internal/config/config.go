@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"unraid-advanced-vm/internal/backupcopy"
 	"unraid-advanced-vm/internal/fleet"
 	"unraid-advanced-vm/internal/model"
 	"unraid-advanced-vm/internal/scheduler"
@@ -28,6 +29,7 @@ type Organization struct {
 	Tags  []string `json:"tags"`
 }
 type Settings struct {
+	BackupTargets         []backupcopy.Target     `json:"backupTargets,omitempty"`
 	ReceiveBackupCopies   bool                    `json:"receiveBackupCopies,omitempty"`
 	Hosts                 []fleet.Peer            `json:"hosts,omitempty"`
 	StartupRules          startup.Rules           `json:"startupRules,omitempty"`
@@ -71,6 +73,12 @@ func (s Settings) HistoryPath() string {
 }
 
 func (s Settings) Validate() error {
+	if e := backupcopy.Validate(s.BackupTargets); e != nil {
+		return e
+	}
+	if len(s.BackupTargets) > 0 && s.StateDirectory == "" {
+		return errors.New("External backup destinations require an operation state pool.")
+	}
 	if s.ReceiveBackupCopies && (s.BackupDirectory == "" || s.StateDirectory == "") {
 		return errors.New("receiving backup copies requires state and backup pool directories")
 	}

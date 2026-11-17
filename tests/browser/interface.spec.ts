@@ -6884,3 +6884,248 @@ test("external copy review and recorded outcome are shared by central and VM bac
   await expect(panel).toContainText("Verified at completion");
   await page.screenshot({path:"test-results/external-backup-copies.png",fullPage:true});
 });
+
+test("external destination settings keep secrets separate and use the native NAS field", async ({
+  page,
+}) => {
+  const id = "cccccccccccccccccccccccccccccccc",
+    secret = "only-in-explicit-secret-request",
+    sent: any[] = [];
+  const target = {
+    id,
+    name: "Cloud archive",
+    kind: "s3",
+    endpoint: "https://s3.example.test",
+    region: "us-east-1",
+    bucket: "vm-backups",
+    prefix: "avm",
+    serverEncryption: true,
+  };
+  let settings: any = {
+    revision: "external-settings",
+    sampleSeconds: 60,
+    enabled: true,
+    allowChanges: true,
+    stateDirectory: "/mnt/pool/state",
+    backupDirectory: "/mnt/pool/backups",
+    organization: {},
+    monitoring: false,
+    logging: false,
+    history: false,
+    backupTargets: [target],
+  };
+  await page.addInitScript(() => Object.defineProperty(crypto, "randomUUID", {value:undefined}));
+  await mockHostPathPicker(page);
+  await page.route("**/api.php*", async (route) => {
+    const req = route.request(),
+      q = new URL(req.url()).searchParams;
+    if (req.method() === "POST") {
+      const body = JSON.parse(
+        new URLSearchParams(req.postData()!).get("payload")!,
+      );
+      sent.push(body);
+      if (body.action === "settings.apply") {
+        expect(JSON.stringify(body)).not.toContain(secret);
+        settings = { ...body.settings, revision: "saved" };
+        return route.fulfill({ json: { changed: true } });
+      }
+      if (body.action === "backup-target.credentials")
+        return route.fulfill({ json: { saved: true } });
+    }
+    if (q.get("resource") === "settings")
+      return route.fulfill({ json: settings });
+    if (q.get("resource") === "backup-targets") {
+      await new Promise((r) => setTimeout(r, 500));
+      return route.fulfill({
+        json: [{ id, revision: "target-rev", credentialsConfigured: false }],
+      });
+    }
+    return route.fallback();
+  });
+  await page.reload();
+  await page
+    .getByRole("navigation", { name: "Advanced VM navigation" })
+    .getByRole("button", { name: "Settings", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: /^External backup destinations/ })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Apply changes", exact: true }),
+  ).toBeDisabled();
+  await page.getByText("S3 credentials", { exact: true }).click();
+  await page.getByLabel("Access key ID", { exact: true }).fill("test-access");
+  await page.getByLabel("Secret access key", { exact: true }).fill(secret);
+  await expect(
+    page.getByRole("button", { name: "Save S3 credentials", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.getByLabel("Secret access key", { exact: true }),
+  ).toHaveValue(secret);
+  await page
+    .getByRole("button", { name: "Save S3 credentials", exact: true })
+    .click();
+  await expect(
+    page.getByLabel("Secret access key", { exact: true }),
+  ).toHaveValue("");
+  expect(sent).toEqual([
+    {
+      action: "backup-target.credentials",
+      targetId: id,
+      credentials: {
+        accessKey: "test-access",
+        secretKey: secret,
+        sessionToken: "",
+        targetRevision: "target-rev",
+      },
+    },
+  ]);
+  await page
+    .getByLabel("S3 endpoint", { exact: true })
+    .fill("https://changed.example.test");
+  await expect(
+    page.getByRole("button", { name: "Save S3 credentials", exact: true }),
+  ).toBeDisabled();
+  await page
+    .getByRole("button", { name: "Add backup destination", exact: true })
+    .click();
+  await page
+    .getByLabel("Destination name", { exact: true })
+    .last()
+    .fill("NAS archive");
+  await page.getByLabel("NAS backup directory", { exact: true }).click();
+  await page
+    .getByRole("button", { name: "/mnt/fast/VM files/", exact: true })
+    .click();
+  await expect(
+    page.getByLabel("NAS backup directory", { exact: true }),
+  ).toHaveValue("/mnt/fast/VM files");
+  await page
+    .getByLabel("NAS backup directory", { exact: true })
+    .fill("/mnt/remotes/nas/backup");
+  await page
+    .getByRole("button", { name: "Apply changes", exact: true })
+    .click();
+  await expect
+    .poll(() => sent.filter((x) => x.action === "settings.apply").length)
+    .toBe(1);
+  expect(sent[1].settings.backupTargets[1].path).toBe(
+    "/mnt/remotes/nas/backup",
+  );
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({
+    path: "test-results/external-backup-destinations.png",
+    fullPage: true,
+  });
+});
+
+test("NAS and S3 copies and retrieval share the central and per-VM backup views", async ({
+  page,
+}) => {
+  const targetId = "cccccccccccccccccccccccccccccccc",
+    set = {
+      id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      vmId: uuid,
+      vmName: "Fixture VM",
+      status: "completed",
+      created: "2026-11-17T12:00:00Z",
+      mode: "stopped-full",
+      consistency: "shutdown",
+      bytes: 1048576,
+    };
+  const changes: any[] = [],
+    queries: URLSearchParams[] = [];
+  await page.route("**/api.php*", async (route) => {
+    const req = route.request(),
+      q = new URL(req.url()).searchParams;
+    if (req.method() === "POST") {
+      const body = JSON.parse(
+        new URLSearchParams(req.postData()!).get("payload")!,
+      );
+      if (body.action === "plan") {
+        changes.push(body.change);
+        return route.fulfill({
+          json: {
+            id: "external-plan",
+            change: body.change,
+            before: { destination: "Cloud archive" },
+            summary: "Verified copy",
+          },
+        });
+      }
+    }
+    if (q.get("resource") === "settings")
+      return route.fulfill({
+        json: {
+          enabled: true,
+          allowChanges: true,
+          stateDirectory: "/mnt/pool/state",
+          backupDirectory: "/mnt/pool/backups",
+          organization: {},
+          backupTargets: [{ id: targetId, name: "Cloud archive", kind: "s3" }],
+        },
+      });
+    if (q.get("resource") === "backups")
+      return route.fulfill({
+        json: { configured: true, directory: "/mnt/pool/backups", vmId: q.get("vmId") || undefined, sets: [set] },
+      });
+    if (q.get("resource") === "external-backups") {
+      queries.push(q);
+      return route.fulfill({ json: { sets: [set] } });
+    }
+    return route.fallback();
+  });
+  await page.reload();
+  await page
+    .getByRole("navigation", { name: "Advanced VM navigation" })
+    .getByRole("button", { name: "Backups", exact: true })
+    .click();
+  const panel = page
+    .locator("section.avm-card")
+    .filter({
+      has: page.getByRole("heading", {
+        name: "External backup copies",
+        exact: true,
+      }),
+    });
+  await panel
+    .getByRole("button", { name: "Review external copy", exact: true })
+    .click();
+  expect(changes[0]).toEqual({
+    kind: "backup.copy",
+    mode: "external",
+    vmId: uuid,
+    target: set.id,
+    value: targetId,
+  });
+  await recoveryChoice(page, "Backup sets", "External backup copies").click();
+  await expect(
+    page.getByRole("combobox", { name: "External backup set", exact: true }),
+  ).toContainText("Fixture VM");
+  await page
+    .getByRole("button", { name: "Review retrieval", exact: true })
+    .click();
+  expect(changes[1]).toEqual({
+    kind: "backup.retrieve",
+    mode: "external",
+    vmId: uuid,
+    target: set.id,
+    value: targetId,
+  });
+  expect(queries[0].get("vmId")).toBeNull();
+  // Follow a local set to the same VM, then inspect the external catalogue scoped to its UUID.
+  await recoveryChoice(page, "Backup sets", /Fixture VM/).click();
+  await page
+    .getByRole("button", { name: "Open VM backups", exact: true })
+    .click();
+  await recoveryChoice(page, "Backup sets", "External backup copies").click();
+  await expect.poll(() => queries.at(-1)?.get("vmId")).toBe(uuid);
+  await expect(
+    page.getByRole("button", { name: "Review retrieval", exact: true }),
+  ).toBeEnabled();
+  await expect(page.getByText("Backup response belongs to another selection.", {exact:true})).toHaveCount(0);
+  await page.screenshot({
+    path: "test-results/external-backup-retrieval.png",
+    fullPage: true,
+  });
+});

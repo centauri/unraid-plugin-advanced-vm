@@ -1,6 +1,7 @@
 import { readWhileOpen } from "./live-read";
 import { browseField } from "./path-picker";
 // SPDX-License-Identifier: GPL-2.0-only
+import { destinationSettings } from "./backup-targets";
 import { api } from "./api";
 import { button, el, field, input } from "./dom";
 import { historyLocation } from "./history-location";
@@ -11,8 +12,14 @@ import { sectionMenu } from "./sections";
 import type { Settings } from "./types";
 
 function enabledBackupSchedules(settings: Settings) {
-  const enabled = (settings.backupSchedules || []).filter(schedule => schedule.enabled);
-  return new Set(enabled.map(schedule => schedule.group ? "group:" + schedule.group : schedule.vmId)).size;
+  const enabled = (settings.backupSchedules || []).filter(
+    (schedule) => schedule.enabled,
+  );
+  return new Set(
+    enabled.map((schedule) =>
+      schedule.group ? "group:" + schedule.group : schedule.vmId,
+    ),
+  ).size;
 }
 
 const fields = {
@@ -32,6 +39,7 @@ const fields = {
   history: "Store metric history on a pool",
   notifications: "Enable native task notifications",
   hosts: "Remote hosts",
+  backupTargets: "External backup destinations",
 } as const;
 type Key = keyof typeof fields;
 type PathKey = Extract<Key, `${string}Directory`>;
@@ -67,6 +75,11 @@ const categories = [
     keys: ["history", "historyDirectory", "historyFlushHours"],
   },
   { title: "Logging & Diagnostics", icon: "list-alt", keys: ["logging"] },
+  {
+    title: "External backup destinations",
+    icon: "cloud-upload",
+    keys: ["backupTargets"],
+  },
   { title: "Backups & Snapshots", icon: "archive", keys: [] },
   { title: "Templates & Provisioning", icon: "clone", keys: templateKeys },
   { title: "Notifications", icon: "bell", keys: ["notifications"] },
@@ -96,11 +109,14 @@ type FlushStatus = {
   next?: string;
   previousFailed?: boolean;
   unavailable?: boolean;
-  advice?: {medium: string; minutes: number};
+  advice?: { medium: string; minutes: number };
 };
 const mediaLabels: Record<string, string> = {
-  ssd: "Solid-state pool", hdd: "Rotating disks", mixed: "Mixed SSD and rotating disks",
-  removable: "USB or removable storage", unknown: "Device type unknown",
+  ssd: "Solid-state pool",
+  hdd: "Rotating disks",
+  mixed: "Mixed SSD and rotating disks",
+  removable: "USB or removable storage",
+  unknown: "Device type unknown",
 };
 type StorageCheck = {
   historyPools?: string[];
@@ -124,7 +140,12 @@ function applyProblems(s: Settings): string[] {
         t("Enter a whole interval from 10 to 3600 seconds."),
     );
   const minutes = (s.historyFlushHours ?? 12) * 60;
-  if (!Number.isFinite(minutes) || minutes < 1 || minutes > 1440 || Math.abs(minutes - Math.round(minutes)) > 1e-8)
+  if (
+    !Number.isFinite(minutes) ||
+    minutes < 1 ||
+    minutes > 1440 ||
+    Math.abs(minutes - Math.round(minutes)) > 1e-8
+  )
     reasons.push(t("Choose a whole number of minutes from 1 to 1440."));
   for (const [index, key] of paths.entries()) {
     const path = s[key];
@@ -161,7 +182,7 @@ function applyProblems(s: Settings): string[] {
     }
   }
   if (!s.stateDirectory) {
-    if (s.hosts?.length)
+    if (s.hosts?.length || s.backupTargets?.length)
       reasons.push(
         t("Remote host connections require a state directory in Storage."),
       );
@@ -251,7 +272,8 @@ export function settingsView(
     status: HostStatus | undefined,
     checked: StorageCheck | undefined;
   let rounds: FlushStatus | undefined;
-  let roundsPending = false, roundsError = false;
+  let roundsPending = false,
+    roundsError = false;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let statusError = "",
     storageError = "",
@@ -260,8 +282,8 @@ export function settingsView(
     storagePending = false,
     storageRequested = false;
   const changed = (k: Key) =>
-    k === "hosts"
-      ? JSON.stringify(saved.hosts || []) !== JSON.stringify(next.hosts || [])
+    k === "hosts" || k === "backupTargets"
+      ? JSON.stringify(saved[k] || []) !== JSON.stringify(next[k] || [])
       : (next[k] ?? "") !== (saved[k] ?? "");
   const switchControl = (k: Switch) => {
     const n = input("", "checkbox");
@@ -314,9 +336,14 @@ export function settingsView(
     "Monitoring",
     "Source: local libvirt domain counters sampled per VM. Unraid VM Usage has its own refresh interval.",
   ).append(toggle("monitoring"), field(fields.sampleSeconds, interval));
-  const location = historyLocation(saved.historyDirectory || "", value => { next.historyDirectory = value; });
+  const location = historyLocation(saved.historyDirectory || "", (value) => {
+    next.historyDirectory = value;
+  });
   const hist = switchControl("history");
-  const flush = input(String(Math.round((next.historyFlushHours ?? 12) * 60)), "number");
+  const flush = input(
+    String(Math.round((next.historyFlushHours ?? 12) * 60)),
+    "number",
+  );
   flush.min = "1";
   flush.max = "1440";
   flush.required = true;
@@ -333,7 +360,12 @@ export function settingsView(
   editor(
     "Persistent history",
     "Samples stay in RAM until the next pool write. Use the recommendation for your data pool. The Unraid boot device is excluded. A restart discards samples still in RAM.",
-  ).append(field(fields.history, hist), location.root, field(fields.historyFlushHours, flush), recommended);
+  ).append(
+    field(fields.history, hist),
+    location.root,
+    field(fields.historyFlushHours, flush),
+    recommended,
+  );
   const logs = editor(
     "Logging & Diagnostics",
     "Warnings and errors stay in RAM. No external usage telemetry is sent.",
@@ -368,9 +400,7 @@ export function settingsView(
   editor(
     "Notifications",
     "Send protection task outcomes and skipped schedules through the native Unraid notification settings.",
-  ).append(
-    toggle("notifications"),
-  );
+  ).append(toggle("notifications"));
 
   function summary(title: string) {
     switch (title) {
@@ -391,18 +421,23 @@ export function settingsView(
       case "Monitoring":
         return saved.monitoring ? saved.sampleSeconds + " s" : enabled(false);
       case "Persistent history":
-        return saved.history && !historyPath(saved) ? t("Waiting for a telemetry destination") : enabled(saved.history);
+        return saved.history && !historyPath(saved)
+          ? t("Waiting for a telemetry destination")
+          : enabled(saved.history);
       case "Logging & Diagnostics":
         return enabled(saved.logging);
       case "Notifications":
         return enabled(saved.notifications);
+      case "External backup destinations":
+        return String(saved.backupTargets?.length || 0);
       case "Hosts & Connections":
         return t("Remote hosts") + " · " + (saved.hosts?.length || 0);
       case "Backups & Snapshots":
         return (
           t("Enabled schedules") +
           " · " +
-          (enabledBackupSchedules(saved) + (saved.snapshotSchedules || []).filter(s => s.enabled).length)
+          (enabledBackupSchedules(saved) +
+            (saved.snapshotSchedules || []).filter((s) => s.enabled).length)
         );
     }
   }
@@ -462,9 +497,17 @@ export function settingsView(
       if (Number.isFinite(nextAt)) {
         const due = Math.max(Date.now() + 60000, nextAt + 5000);
         const tick = () => {
-          if (!form.isConnected || active.title !== "Persistent history") return;
+          if (!form.isConnected || active.title !== "Persistent history")
+            return;
           if (!document.hidden && Date.now() >= due) void readRounds();
-          else refreshTimer = setTimeout(tick, Math.max(1000, Math.min(60000, due > Date.now() ? due - Date.now() : 60000)));
+          else
+            refreshTimer = setTimeout(
+              tick,
+              Math.max(
+                1000,
+                Math.min(60000, due > Date.now() ? due - Date.now() : 60000),
+              ),
+            );
         };
         refreshTimer = setTimeout(tick, Math.min(60000, due - Date.now()));
       }
@@ -490,7 +533,15 @@ export function settingsView(
       if (k === "historyDirectory") {
         row(fields[k], orBlank(historyPath(saved)));
       } else if (k === "historyFlushHours") {
-        row(fields[k], String(Math.round((saved.historyFlushHours ?? 12) * 60)));
+        row(
+          fields[k],
+          String(Math.round((saved.historyFlushHours ?? 12) * 60)),
+        );
+      } else if (k === "backupTargets") {
+        row(fields[k], String(saved.backupTargets?.length || 0));
+        for (const target of saved.backupTargets || []) {
+          row(target.name, target.kind === "nas" ? target.path || "" : [target.endpoint, target.bucket, target.prefix].join(" / "));
+        }
       } else if (k === "hosts") {
         row(fields[k], String(saved.hosts?.length || 0));
         for (const p of saved.hosts || []) {
@@ -555,31 +606,72 @@ export function settingsView(
           );
         break;
       case "Persistent history":
-        related = [saved.historyDirectory ? "historyDirectory" : "stateDirectory"];
+        related = [
+          saved.historyDirectory ? "historyDirectory" : "stateDirectory",
+        ];
         const locationChanged = historyPath(next) !== historyPath(saved);
-        const current = rounds?.revision === saved.revision ? rounds : undefined;
-        const missing = roundsError || rounds?.unavailable || (rounds && !current);
+        const current =
+          rounds?.revision === saved.revision ? rounds : undefined;
+        const missing =
+          roundsError || rounds?.unavailable || (rounds && !current);
         const advice = current?.advice;
         const pendingRead = !rounds && !roundsError;
-        recommended.disabled = !advice || !!missing || locationChanged || roundsPending;
-        const empty = missing ? t("Unavailable") : pendingRead ? t("Loading") : t("No batch recorded");
+        recommended.disabled =
+          !advice || !!missing || locationChanged || roundsPending;
+        const empty = missing
+          ? t("Unavailable")
+          : pendingRead
+            ? t("Loading")
+            : t("No batch recorded");
         const stamp = (value: string) => new Date(value).toLocaleString();
-        if (current?.legacyModified) row("Database last modified (older version)", stamp(current.legacyModified));
-        else row("Last successful pool write", current?.lastWrite ? stamp(current.lastWrite) : empty);
-        row("Next scheduled round", current?.next ? stamp(current.next) : missing ? t("Unavailable") : pendingRead ? t("Loading") : t("Not scheduled"));
+        if (current?.legacyModified)
+          row(
+            "Database last modified (older version)",
+            stamp(current.legacyModified),
+          );
+        else
+          row(
+            "Last successful pool write",
+            current?.lastWrite ? stamp(current.lastWrite) : empty,
+          );
+        row(
+          "Next scheduled round",
+          current?.next
+            ? stamp(current.next)
+            : missing
+              ? t("Unavailable")
+              : pendingRead
+                ? t("Loading")
+                : t("Not scheduled"),
+        );
         if (advice) {
-          row("Pool media", t(mediaLabels[advice.medium] || mediaLabels.unknown));
+          row(
+            "Pool media",
+            t(mediaLabels[advice.medium] || mediaLabels.unknown),
+          );
           row("Recommended interval (minutes)", String(advice.minutes));
         }
         if (locationChanged) {
           row("Selected destination", orBlank(historyPath(next)));
-          problem("After applying, charts read from the new destination. Existing history stays in its original directory. Select it again to view those samples.");
-          problem("Save the new telemetry destination to get its interval recommendation.");
+          problem(
+            "After applying, charts read from the new destination. Existing history stays in its original directory. Select it again to view those samples.",
+          );
+          problem(
+            "Save the new telemetry destination to get its interval recommendation.",
+          );
         }
-        if (current?.previousFailed) problem("The previous history write failed. Pending samples are kept within the RAM limits.");
-        if (missing) problem("Could not read the current history status. Check the telemetry destination and refresh.");
+        if (current?.previousFailed)
+          problem(
+            "The previous history write failed. Pending samples are kept within the RAM limits.",
+          );
+        if (missing)
+          problem(
+            "Could not read the current history status. Check the telemetry destination and refresh.",
+          );
         if (!historyPath(next))
-          problem("Choose a telemetry pool here or set a state directory in Storage.");
+          problem(
+            "Choose a telemetry pool here or set a state directory in Storage.",
+          );
         if (!next.enabled || !next.monitoring)
           problem(
             "New history samples require both the service and local monitoring.",
@@ -608,10 +700,7 @@ export function settingsView(
       }
       case "Backups & Snapshots":
         related = ["stateDirectory", "backupDirectory", "restoreDirectory"];
-        row(
-          "Enabled backup schedules",
-          String(enabledBackupSchedules(saved)),
-        );
+        row("Enabled backup schedules", String(enabledBackupSchedules(saved)));
         row(
           "Enabled snapshot schedules",
           String(saved.snapshotSchedules?.filter((s) => s.enabled).length || 0),
@@ -704,7 +793,10 @@ export function settingsView(
       reasons.push(t("Status unavailable") + " · " + statusError);
     const dirty = categories.filter((c) => c.keys.some(changed));
     const issues = applyProblems(next);
-    if (location.missing()) issues.push(t("Enter an existing private directory on a mounted data pool."));
+    if (location.missing())
+      issues.push(
+        t("Enter an existing private directory on a mounted data pool."),
+      );
     if (!stale && changed("stateDirectory") && checked?.stateChangeBlocked)
       issues.push(
         t(
@@ -718,7 +810,10 @@ export function settingsView(
           "Settings changed on the server. Reload the saved values before applying.",
         ),
       );
-    if (status?.tasksBusy && ([...storageKeys, ...templateKeys].some(changed) || !next.enabled))
+    if (
+      status?.tasksBusy &&
+      ([...storageKeys, ...templateKeys].some(changed) || !next.enabled)
+    )
       issues.push(
         t(
           "Wait for active tasks before changing service storage or disabling the service.",
@@ -763,7 +858,11 @@ export function settingsView(
           clearTimeout(refreshTimer);
           const wrap = el("div", "", "avm-settings-detail"),
             cols = el("div", "", "avm-settings-columns"),
-            editor = editors.get(c.title) || hostSettings(next, saved, edit);
+            editor =
+              editors.get(c.title) ||
+              (c.title === "External backup destinations"
+                ? destinationSettings(next, saved, edit)
+                : hostSettings(next, saved, edit));
           editors.set(c.title, editor);
           const heading = editor.querySelector("h2")!;
           const intro = heading.nextElementSibling;
@@ -773,19 +872,49 @@ export function settingsView(
           update();
           if (storageRelevant() && !storageRequested) void checkStorage();
           if (c.title === "Logging & Diagnostics") {
-            readWhileOpen(logOutput, async () => {
-              const {entries} = await api("logs");
-              if (!logOutput.isConnected) return;
-              logOutput.replaceChildren(entries?.length
-                ? el("pre", entries.map((entry: {at: string; data: {level: string; code: string; message: string}}) =>
-                    [new Date(entry.at).toLocaleString(), entry.data.level, entry.data.code, entry.data.message].join(" · ")
-                  ).join("\n"), "avm-log")
-                : el("p", t("No recent log entries.")));
-            }, saved.enabled && saved.logging ? 30000 : 0);
+            readWhileOpen(
+              logOutput,
+              async () => {
+                const { entries } = await api("logs");
+                if (!logOutput.isConnected) return;
+                logOutput.replaceChildren(
+                  entries?.length
+                    ? el(
+                        "pre",
+                        entries
+                          .map(
+                            (entry: {
+                              at: string;
+                              data: {
+                                level: string;
+                                code: string;
+                                message: string;
+                              };
+                            }) =>
+                              [
+                                new Date(entry.at).toLocaleString(),
+                                entry.data.level,
+                                entry.data.code,
+                                entry.data.message,
+                              ].join(" · "),
+                          )
+                          .join("\n"),
+                        "avm-log",
+                      )
+                    : el("p", t("No recent log entries.")),
+                );
+              },
+              saved.enabled && saved.logging ? 30000 : 0,
+            );
           }
           if (c.title === "Notifications")
-            readWhileOpen(editor, readStatus, saved.enabled && saved.notifications ? 60000 : 0);
-          if (c.title === "Backups & Snapshots") scheduleOutput.replaceChildren(scheduleActivity());
+            readWhileOpen(
+              editor,
+              readStatus,
+              saved.enabled && saved.notifications ? 60000 : 0,
+            );
+          if (c.title === "Backups & Snapshots")
+            scheduleOutput.replaceChildren(scheduleActivity());
           if (c.title === "Persistent history") void readRounds();
           return wrap;
         },

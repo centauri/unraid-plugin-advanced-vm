@@ -1,0 +1,59 @@
+#!/bin/bash
+set -Eeuo pipefail
+[[ $$ == 1 && -f /lab/native-guard ]] || exit 64
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin LC_ALL=C
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+ln -s /proc/self/fd /dev/fd
+exec </dev/null >/dev/console 2>&1
+fail(){ trap - ERR; set +e; echo "LAB_FAILURE line=$1"; tail -20 /run/samba/log.smbd 2>/dev/null; sync; poweroff -f; exit 1; }
+trap 'fail $LINENO' ERR
+mkdir -p /run /rom /usr /tmp
+mount -t tmpfs tmpfs /run
+mount -t squashfs -o ro /dev/vda /rom
+mkdir /run/upper /run/work
+mount -t overlay overlay -o lowerdir=/rom,upperdir=/run/upper,workdir=/run/work /usr
+for mod in /lab/modules/*.ko; do insmod "$mod"; done
+mkdir -p /mnt/ssd-pool /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /dev/shm
+mount -t btrfs -o noatime /dev/vdb /mnt/ssd-pool
+[[ $(blockdev --getsize64 /dev/vdb) == 4294967296 ]]
+for nic in /sys/class/net/*; do [[ ! -e $nic/device ]]; done
+ip link set lo up
+[[ -z $(ip route show default) ]]
+mkdir -p /run/samba /mnt/ssd-pool/nas-server/backup /mnt/remotes/nas
+chmod 0777 /mnt/ssd-pool/nas-server /mnt/ssd-pool/nas-server/backup
+cat >/run/samba/smb.conf <<'CONFIG'
+[global]
+server role = standalone server
+workgroup = AVMLAB
+interfaces = lo
+bind interfaces only = yes
+smb ports = 445
+map to guest = Bad User
+guest account = nobody
+state directory = /run/samba
+cache directory = /run/samba
+lock directory = /run/samba
+pid directory = /run/samba
+private dir = /run/samba
+log file = /run/samba/log.smbd
+load printers = no
+printing = bsd
+printcap name = /dev/null
+[backup]
+path = /mnt/ssd-pool/nas-server
+guest ok = yes
+read only = no
+force user = root
+CONFIG
+smbd -D -s /run/samba/smb.conf
+for i in {1..50}; do if mount.cifs //127.0.0.1/backup /mnt/remotes/nas -o guest,vers=3.0,soft,nounix,serverino; then break; fi; sleep .2; done
+findmnt -n -T /mnt/remotes/nas -o FSTYPE,OPTIONS
+[[ $(findmnt -n -T /mnt/remotes/nas -o FSTYPE) == cifs ]]
+AVM_EXTERNAL_KERNEL_TEST=1 /lab/external.test -test.run '^TestNativeExternalTransports$' -test.v -test.timeout 5m
+echo NAS_S3_NATIVE_PASS
+sync
+poweroff -f

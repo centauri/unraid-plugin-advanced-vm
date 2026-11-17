@@ -17,7 +17,7 @@ import (
 )
 
 func (c *Coordinator) SupportsWorkflow(kind string) bool {
-	return kind == "backup.copy" || kind == "vm.create" || kind == "restore.boot-test" || kind == "vm.clone" || virt.ControlAction(kind) || kind == "vm.relocate" || kind == "disk.relocate" || virt.ResourceAction(kind) || kind == "vm.import" || kind == "vm.export" || kind == "startup.start" || templateAction(kind) || kind == "snapshot.restore" || checkpointAction(kind) || kind == "backup.live" || kind == "backup.complete" || kind == "restore.stage" || kind == "restore.define"
+	return kind == "backup.retrieve" || kind == "backup.copy" || kind == "vm.create" || kind == "restore.boot-test" || kind == "vm.clone" || virt.ControlAction(kind) || kind == "vm.relocate" || kind == "disk.relocate" || virt.ResourceAction(kind) || kind == "vm.import" || kind == "vm.export" || kind == "startup.start" || templateAction(kind) || kind == "snapshot.restore" || checkpointAction(kind) || kind == "backup.live" || kind == "backup.complete" || kind == "restore.stage" || kind == "restore.define"
 }
 func (c *Coordinator) captureBackup(ctx context.Context, id string) (virt.BackupCapture, error) {
 	if c.capture != nil {
@@ -134,6 +134,16 @@ func (c *Coordinator) captureDestination(kind string) string {
 	return c.BackupDirectory()
 }
 func (c *Coordinator) CheckWorkflow(ctx context.Context, p model.Plan) error {
+	if p.Change.Kind == "backup.retrieve" || p.Change.Kind == "backup.copy" && p.Change.Mode == "external" {
+		q, e := c.reviewExternal(ctx, p.Change)
+		if e != nil {
+			return e
+		}
+		if q.Revision != p.Revision {
+			return errors.New("External backup review changed.")
+		}
+		return nil
+	}
 	if p.Change.Kind == "backup.copy" {
 		fresh, e := c.reviewCopy(ctx, p.Change)
 		if e != nil {
@@ -293,6 +303,9 @@ func (c *Coordinator) CheckWorkflow(ctx context.Context, p model.Plan) error {
 	return nil
 }
 func (c *Coordinator) RunWorkflow(ctx context.Context, j model.Job, checkpoint func(string) error) (string, string, error) {
+	if j.Plan.Change.Kind == "backup.retrieve" || j.Plan.Change.Kind == "backup.copy" && j.Plan.Change.Mode == "external" {
+		return c.runExternal(ctx, j, checkpoint)
+	}
 	if j.Plan.Change.Kind == "backup.copy" {
 		return c.runCopy(ctx, j, checkpoint)
 	}
@@ -446,6 +459,9 @@ func (c *Coordinator) RunWorkflow(ctx context.Context, j model.Job, checkpoint f
 	return c.afterPublication(ctx, r, j, m, keep, checkpoint)
 }
 func (c *Coordinator) InspectWorkflow(ctx context.Context, j model.Job) (map[string]any, error) {
+	if j.Plan.Change.Kind == "backup.retrieve" || j.Plan.Change.Kind == "backup.copy" && j.Plan.Change.Mode == "external" {
+		return c.inspectExternal(ctx, j)
+	}
 	if j.Plan.Change.Kind == "backup.copy" {
 		return c.inspectCopy(ctx, j)
 	}

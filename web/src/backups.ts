@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+import { externalBackups } from "./external-backups";
 import { backupCenter, type BackupFilter } from "./backup-center";
 import { reviewed } from "./provisioning";
 import { protectionForm } from "./protection";
@@ -342,7 +343,21 @@ function backupPanel(
 ) {
   const panel = el("article", "", "avm-device-panel"),
     heading = el("header", "", "avm-card avm-device-heading");
-  const observation=(kind:string)=>{const job=jobs.filter(j=>j.plan.change.kind===kind && j.state==="succeeded" && j.plan.change.vmId===set.vmId && j.plan.before?.repository===directory && (kind==="restore.boot-test"?j.plan.before.sourceSet:j.plan.change.target)===set.id).sort((a,b)=>(b.updated||"").localeCompare(a.updated||""))[0];return job?.updated ? new Date(job.updated).toLocaleString() : "";};
+  const observation = (kind: string) => {
+    const job = jobs
+      .filter(
+        (j) =>
+          j.plan.change.kind === kind &&
+          j.state === "succeeded" &&
+          j.plan.change.vmId === set.vmId &&
+          j.plan.before?.repository === directory &&
+          (kind === "restore.boot-test"
+            ? j.plan.before.sourceSet
+            : j.plan.change.target) === set.id,
+      )
+      .sort((a, b) => (b.updated || "").localeCompare(a.updated || ""))[0];
+    return job?.updated ? new Date(job.updated).toLocaleString() : "";
+  };
   const full = set.mode === "stopped-full",
     live = set.mode === "live-disks";
   const mode = t(
@@ -394,8 +409,18 @@ function backupPanel(
       ),
     ],
     ["Declared artifact bytes", String(set.storedBytes)],
-    ["Integrity", observation("backup.verify") || t("Not checked in this view")],
-    ["Restore validation", observation("restore.boot-test") ? t("Isolated guest boot verified")+" · "+observation("restore.boot-test") : t("Not established")],
+    [
+      "Integrity",
+      observation("backup.verify") || t("Not checked in this view"),
+    ],
+    [
+      "Restore validation",
+      observation("restore.boot-test")
+        ? t("Isolated guest boot verified") +
+          " · " +
+          observation("restore.boot-test")
+        : t("Not established"),
+    ],
   ])
     if (value) rows.append(el("dt", t(label!)), el("dd", value));
   details.append(rows);
@@ -487,24 +512,72 @@ function backupPanel(
     if (!original) {
       const validation = el("details");
       validation.append(el("summary", t("Test restore")));
-      const staged = jobs.filter(j => j.state === "succeeded" && j.plan.change.kind === "restore.stage" &&
-        j.plan.change.mode === "isolated-validation" && j.plan.change.vmId === set.vmId &&
-        j.plan.change.target === set.id && j.plan.before?.repository === directory &&
-        j.plan.before?.destination === settings.restoreDirectory).sort((a,b) => (b.updated || "").localeCompare(a.updated || ""))[0];
-      const registered = staged && jobs.some(j => j.state === "succeeded" && j.plan.change.kind === "restore.define" &&
-        j.plan.change.mode === "isolated-validation" && j.plan.change.vmId === set.vmId && j.plan.change.target === staged.plan.id &&
-        !!staged.plan.before?.newVM && j.plan.before?.newVM === staged.plan.before.newVM &&
-        j.plan.before?.repository === directory && j.plan.before.destination === settings.restoreDirectory);
+      const staged = jobs
+        .filter(
+          (j) =>
+            j.state === "succeeded" &&
+            j.plan.change.kind === "restore.stage" &&
+            j.plan.change.mode === "isolated-validation" &&
+            j.plan.change.vmId === set.vmId &&
+            j.plan.change.target === set.id &&
+            j.plan.before?.repository === directory &&
+            j.plan.before?.destination === settings.restoreDirectory,
+        )
+        .sort((a, b) => (b.updated || "").localeCompare(a.updated || ""))[0];
+      const registered =
+        staged &&
+        jobs.some(
+          (j) =>
+            j.state === "succeeded" &&
+            j.plan.change.kind === "restore.define" &&
+            j.plan.change.mode === "isolated-validation" &&
+            j.plan.change.vmId === set.vmId &&
+            j.plan.change.target === staged.plan.id &&
+            !!staged.plan.before?.newVM &&
+            j.plan.before?.newVM === staged.plan.before.newVM &&
+            j.plan.before?.repository === directory &&
+            j.plan.before.destination === settings.restoreDirectory,
+        );
       if (!staged?.plan.id) {
-        validation.append(el("p", t("Stage a separate recovery copy above. Return here to register it and test its boot.")));
+        validation.append(
+          el(
+            "p",
+            t(
+              "Stage a separate recovery copy above. Return here to register it and test its boot.",
+            ),
+          ),
+        );
       } else {
         const kind = registered ? "restore.boot-test" : "restore.define";
-        validation.append(el("p", registered ? t("Start the isolated recovery VM and wait for a guest OS response. It stays running for inspection.") :
-          t("Every staged file is verified before defining the isolated VM. The VM remains stopped and autostart stays disabled.")));
-        reviewed(validation, registered ? "Review boot test" : "Review isolated VM registration",
-          registered ? "Start recovery VM and test boot" : "Define stopped recovery VM",
-          () => ({kind,mode:"isolated-validation",vmId:set.vmId!,target:staged.plan.id!,value:""}),
-          p => [p.before.newName,p.before.newVM,set.id].join(" · "), true, submitted);
+        validation.append(
+          el(
+            "p",
+            registered
+              ? t(
+                  "Start the isolated recovery VM and wait for a guest OS response. It stays running for inspection.",
+                )
+              : t(
+                  "Every staged file is verified before defining the isolated VM. The VM remains stopped and autostart stays disabled.",
+                ),
+          ),
+        );
+        reviewed(
+          validation,
+          registered ? "Review boot test" : "Review isolated VM registration",
+          registered
+            ? "Start recovery VM and test boot"
+            : "Define stopped recovery VM",
+          () => ({
+            kind,
+            mode: "isolated-validation",
+            vmId: set.vmId!,
+            target: staged.plan.id!,
+            value: "",
+          }),
+          (p) => [p.before.newName, p.before.newVM, set.id].join(" · "),
+          true,
+          submitted,
+        );
       }
       card.append(validation);
     }
@@ -622,51 +695,106 @@ export function backupView(
   function navigation(panel: HTMLElement, owner: VM | undefined, key: string) {
     if (vm) return panel;
     if (owner && !owner.error) {
-      const link = button("Open VM backups", () => actions.switchView(owner, key));
+      const link = button("Open VM backups", () =>
+        actions.switchView(owner, key),
+      );
       const header = panel.querySelector("header") || panel;
       if (header === panel) panel.prepend(link);
       else header.append(link);
     } else {
-      panel.prepend(el("p", t("The source VM is unavailable in the current inventory."), "avm-guidance"));
+      panel.prepend(
+        el(
+          "p",
+          t("The source VM is unavailable in the current inventory."),
+          "avm-guidance",
+        ),
+      );
     }
     return panel;
   }
   function sections(): Section[] {
     const id = vm?.uuid.toLowerCase() || filter.vmId;
     const text = vm ? "" : filter.query.trim().toLowerCase();
-    const owners = new Map(vms.map(v => [v.uuid.toLowerCase(), v]));
-    const visible = sets.filter(set => {
+    const owners = new Map(vms.map((v) => [v.uuid.toLowerCase(), v]));
+    const visible = sets.filter((set) => {
       const owner = set.vmId?.toLowerCase();
-      return (!id || owner === id) && (!text ||
-        [set.id, owner, owner && owners.get(owner)?.name, set.vmName, statusLabel(set)]
-          .some(value => value?.toLowerCase().includes(text)));
+      return (
+        (!id || owner === id) &&
+        (!text ||
+          [
+            set.id,
+            owner,
+            owner && owners.get(owner)?.name,
+            set.vmName,
+            statusLabel(set),
+          ].some((value) => value?.toLowerCase().includes(text)))
+      );
     });
-    const entries: Section[] = visible.map(set => {
+    const entries: Section[] = visible.map((set) => {
       const key = "set:" + set.id;
       const date = set.created ? new Date(set.created).toLocaleString() : "";
       const owner = set.vmId ? owners.get(set.vmId.toLowerCase()) : undefined;
       return {
         key,
         title: vm ? date || set.id : set.vmName || owner?.name || set.id,
-        detail: [!vm && date, statusLabel(set), set.id.slice(0, 8)].filter(Boolean).join(" · "),
+        detail: [!vm && date, statusLabel(set), set.id.slice(0, 8)]
+          .filter(Boolean)
+          .join(" · "),
         icon: "archive",
-        open: () => navigation(backupPanel(set, settings, directory, owner, jobs, snapshots, submitted), owner, key),
+        open: () =>
+          navigation(
+            backupPanel(
+              set,
+              settings,
+              directory,
+              owner,
+              jobs,
+              snapshots,
+              submitted,
+            ),
+            owner,
+            key,
+          ),
       };
     });
-    if (selection.key.startsWith("set:") && !entries.some(s => s.key === selection.key)) {
+    if (
+      selection.key.startsWith("set:") &&
+      !entries.some((s) => s.key === selection.key)
+    ) {
       const missing = selection.key;
       entries.unshift({
-        key: missing, title: t("Selected backup unavailable"), detail: missing.slice(4), icon: "archive",
-        open: () => blockedAction("Selected backup unavailable", "Refresh the repository or select another backup set."),
+        key: missing,
+        title: t("Selected backup unavailable"),
+        detail: missing.slice(4),
+        icon: "archive",
+        open: () =>
+          blockedAction(
+            "Selected backup unavailable",
+            "Refresh the repository or select another backup set.",
+          ),
       });
     }
     center?.showEmpty(configured && !visible.length && !!(text || id));
     const target = vm || owners.get(id);
     if (target && !target.error) {
       for (const item of vmTools(target)) {
-        entries.push({...item, open: () => navigation(item.open(), target, item.key!)});
+        entries.push({
+          ...item,
+          open: () => navigation(item.open(), target, item.key!),
+        });
       }
     }
+    entries.push({
+      key: "external",
+      title: t("External backup copies"),
+      icon: "cloud",
+      open: () =>
+        externalBackups(
+          settings,
+          vm?.uuid || filter.vmId || undefined,
+          submitted,
+        ),
+    });
     return entries;
   }
   return recoveryMenu(
@@ -681,46 +809,183 @@ export function backupView(
       configured = false;
       center?.update();
       center?.showEmpty(false);
-      const result: BackupInventory = await api("backups", undefined, vm ? {vmId: vm.uuid} : {});
-      if ((result.vmId || "").toLowerCase() !== (vm?.uuid || "").toLowerCase() ||
-          !Array.isArray(result.sets) || (vm && result.sets.some(s => s.vmId?.toLowerCase() !== vm.uuid.toLowerCase())))
+      const result: BackupInventory = await api(
+        "backups",
+        undefined,
+        vm ? { vmId: vm.uuid } : {},
+      );
+      if (
+        (result.vmId || "").toLowerCase() !== (vm?.uuid || "").toLowerCase() ||
+        !Array.isArray(result.sets) ||
+        (vm &&
+          result.sets.some(
+            (s) => s.vmId?.toLowerCase() !== vm.uuid.toLowerCase(),
+          ))
+      )
         throw Error(t("Backup response belongs to another selection."));
       configured = result.configured;
       if (!configured)
-        return {entries: [], notice: t("Select a backup directory in Storage settings.")};
+        return {
+          entries: [],
+          notice: t("Select a backup directory in Storage settings."),
+        };
       directory = result.directory;
-      sets = [...result.sets].sort((a, b) =>
-        (Date.parse(b.created || "") || 0) - (Date.parse(a.created || "") || 0) || a.id.localeCompare(b.id));
+      sets = [...result.sets].sort(
+        (a, b) =>
+          (Date.parse(b.created || "") || 0) -
+            (Date.parse(a.created || "") || 0) || a.id.localeCompare(b.id),
+      );
       center?.update(sets);
       return {
-        entries: [], observedAt: result.observedAt,
-        notice: t(sets.length ? "Backup manifests loaded" : "No backup sets recorded"),
+        entries: [],
+        observedAt: result.observedAt,
+        notice: t(
+          sets.length ? "Backup manifests loaded" : "No backup sets recorded",
+        ),
       };
     },
     sections,
-    redraw => {
-      if (vm) return button("Open in backup management", () => actions.switchView(vm, selection.key));
-      center = backupCenter(vms, settings, filter, key => { selection.key = key; redraw(); }, actions.openScheduler);
+    (redraw) => {
+      if (vm)
+        return button("Open in backup management", () =>
+          actions.switchView(vm, selection.key),
+        );
+      center = backupCenter(
+        vms,
+        settings,
+        filter,
+        (key) => {
+          selection.key = key;
+          redraw();
+        },
+        actions.openScheduler,
+      );
       return center.root;
     },
   );
 }
 
-function externalCopyPanel(set: BackupSet, settings: Settings, directory: string, jobs: Job[], submitted: () => Promise<void>) {
+function externalCopyPanel(
+  set: BackupSet,
+  settings: Settings,
+  directory: string,
+  jobs: Job[],
+  submitted: () => Promise<void>,
+) {
   const root = el("section", "", "avm-card");
-  root.append(el("h4", t("External backup copies")), el("p", t("Send an independent, verified copy to a paired Unraid host. Its selected backup pool receives the complete set, including any firmware and TPM state.")));
-  const copies = jobs.filter(j => j.plan.change.kind === "backup.copy" && j.plan.change.target === set.id && j.plan.change.vmId === set.vmId && j.plan.before?.repository === directory).sort((a,b)=>(b.updated||"").localeCompare(a.updated||""));
+  root.append(
+    el("h4", t("External backup copies")),
+    el(
+      "p",
+      t(
+        "Send an independent, verified copy to another Unraid host, a mounted NAS share or S3-compatible storage. The complete set includes any firmware and TPM state.",
+      ),
+    ),
+  );
+  const copies = jobs
+    .filter(
+      (j) =>
+        j.plan.change.kind === "backup.copy" &&
+        j.plan.change.target === set.id &&
+        j.plan.change.vmId === set.vmId &&
+        j.plan.before?.repository === directory,
+    )
+    .sort((a, b) => (b.updated || "").localeCompare(a.updated || ""));
   if (copies.length) {
     const list = el("ul");
-    for (const j of copies.slice(0,12)) list.append(el("li", [j.plan.change.value, t(j.state), j.updated && new Date(j.updated).toLocaleString(), j.state === "succeeded" ? t("Verified at completion") : t("See Tasks for progress or recovery")].filter(Boolean).join(" · ")));
-    root.append(list, el("p", t("Recorded results describe the last transfer. Later deletion or changes on the other host are not monitored.")));
-  } else root.append(el("p", t("No external copy task is recorded for this backup.")));
-  const peers = settings.hosts || [], host = el("select");
-  for (const p of peers) { const o = el("option", p.label); o.value = p.label; host.append(o); }
-  root.append(field("Backup destination host", host));
-  const reason = set.status !== "completed" || !set.vmId ? "Choose a completed backup before copying." : !settings.enabled || !settings.allowChanges ? "Enable experimental changes in Settings to run this operation." : !settings.stateDirectory ? "Select an operation state directory in Storage settings." : !peers.length ? "Add a remote host and prepare its backup copy key in Hosts & Connections." : "";
-  root.append(el("p", t("The destination must enable receiving backup copies and authorize this server’s restricted copy key. Source and destination retention are independent.")));
+    for (const j of copies.slice(0, 12))
+      list.append(
+        el(
+          "li",
+          [
+            j.plan.before?.externalName || j.plan.change.value,
+            t(j.state),
+            j.updated && new Date(j.updated).toLocaleString(),
+            j.state === "succeeded"
+              ? t("Verified at completion")
+              : t("See Tasks for progress or recovery"),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        ),
+      );
+    root.append(
+      list,
+      el(
+        "p",
+        t(
+          "Recorded results describe the last transfer. Later deletion or changes on the other host are not monitored.",
+        ),
+      ),
+    );
+  } else
+    root.append(
+      el("p", t("No external copy task is recorded for this backup.")),
+    );
+  const peers = settings.hosts || [],
+    destinations = settings.backupTargets || [],
+    host = el("select");
+  for (const p of peers) {
+    const o = el("option", p.label);
+    o.value = p.label;
+    host.append(o);
+  }
+  for (const p of destinations) {
+    const o = el(
+      "option",
+      p.name + " · " + (p.kind === "s3" ? "S3" : "SMB / NFS"),
+    );
+    o.value = "external:" + p.id;
+    o.dataset.targetId = p.id;
+    host.append(o);
+  }
+  root.append(
+    field("Backup destination host", host),
+    el(
+      "p",
+      t(
+        "Verification reads the full remote copy back. Cloud providers may charge for requests and downloaded data.",
+      ),
+    ),
+  );
+  const reason =
+    set.status !== "completed" || !set.vmId
+      ? "Choose a completed backup before copying."
+      : !settings.enabled || !settings.allowChanges
+        ? "Enable experimental changes in Settings to run this operation."
+        : !settings.stateDirectory
+          ? "Select an operation state directory in Storage settings."
+          : !peers.length && !destinations.length
+            ? "Configure an external backup destination or a paired host in Settings."
+            : "";
+  root.append(
+    el(
+      "p",
+      t(
+        "For another Unraid host, enable receiving copies and authorize the restricted SSH key. NAS and S3 destinations are configured in External backup destinations. Remote copies are not automatically deleted.",
+      ),
+    ),
+  );
   if (reason) root.append(el("p", t(reason), "avm-guidance avm-blocked"));
-  reviewed(root, "Review external copy", "Copy backup", () => ({kind:"backup.copy",mode:"remote",vmId:set.vmId!,target:set.id,value:host.value}), p => [host.value,p.before.destination,t("No VM is changed. No existing backup is overwritten.")].join(" · "), !reason, submitted);
+  reviewed(
+    root,
+    "Review external copy",
+    "Copy backup",
+    () => ({
+      kind: "backup.copy",
+      mode: host.selectedOptions[0]?.dataset.targetId ? "external" : "remote",
+      vmId: set.vmId!,
+      target: set.id,
+      value: host.selectedOptions[0]?.dataset.targetId || host.value,
+    }),
+    (p) =>
+      [
+        host.value,
+        p.before.destination,
+        t("No VM is changed. No existing backup is overwritten."),
+      ].join(" · "),
+    !reason,
+    submitted,
+  );
   return root;
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unraid-advanced-vm/internal/backupcopy"
 	"unraid-advanced-vm/internal/config"
 	"unraid-advanced-vm/internal/model"
 	"unraid-advanced-vm/internal/scheduler"
@@ -413,5 +414,40 @@ func TestSettingsStorageOnlyInspectsConfiguredPaths(t *testing.T) {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Fatal("Inspection created storage", p)
 		}
+	}
+}
+
+// Settings from old cached tabs distinguish omission from an explicit empty list.
+func TestExternalTargetSettingsPresence(t *testing.T) {
+	for _, tc := range []struct {
+		raw     string
+		present bool
+		length  int
+	}{
+		{`{"version":1}`, false, 0},
+		{`{"backupTargets":[]}`, true, 0},
+		{`{"backupTargets":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","kind":"nas","name":"NAS","path":"/mnt/remotes/nas"}]}`, true, 1},
+	} {
+		var input settingsInput
+		if e := json.Unmarshal([]byte(tc.raw), &input); e != nil {
+			t.Fatal(e)
+		}
+		if (input.BackupTargetsOverride != nil) != tc.present {
+			t.Fatal("settings presence lost", tc.raw)
+		}
+		if tc.present && len(*input.BackupTargetsOverride) != tc.length {
+			t.Fatal("settings lost")
+		}
+	}
+	path := filepath.Join(t.TempDir(), "settings.json")
+	cfg, _ := config.Open(path)
+	a := New(context.Background(), cfg, &virt.Client{Runner: &denyRunner{}})
+	defer a.Close()
+	// Secret writes require a configured target and pool. Error responses contain no submitted secret.
+	b, _ := json.Marshal(request{Action: "backup-target.credentials", TargetID: strings.Repeat("a", 32), Credentials: &backupcopy.Credentials{SecretKey: "private-test-secret"}})
+	w := httptest.NewRecorder()
+	a.ServeHTTP(w, httptest.NewRequest("POST", "/v1", strings.NewReader(string(b))))
+	if w.Code != 409 || strings.Contains(w.Body.String(), "private-test-secret") {
+		t.Fatal(w.Code, w.Body.String())
 	}
 }

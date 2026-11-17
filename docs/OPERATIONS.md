@@ -147,3 +147,7 @@ A best-effort worker keeps up to 32 pending notices in RAM. Disabling notificati
 ## Historical tasks
 
 Open **Tasks** for the host or **VM → Activity** for one VM. The recent list prioritizes unresolved recovery and partial changes. VM Activity includes dependency starts that name the guest in their execution order. Choose **Browse task history** to read the retained operation journal in submission order, 50 records per page. Use **Older tasks** and **Newer tasks** to navigate. **Back to recent tasks** restores the previous selection. Scheduled-run links can open an older retained task directly. Completed records expire under the existing journal retention policy. Task history uses the operation pool independently of telemetry and its history switch.
+
+## External NAS and cloud copies
+
+Use **Settings → External backup destinations** for mounted NAS shares and S3-compatible buckets. Central and per-VM Backups provide the same copy and retrieval actions. See [NAS and S3 backup copies](NAS_S3_BACKUP_COPIES.md) for setup, credential storage, read-back costs and interruption recovery.

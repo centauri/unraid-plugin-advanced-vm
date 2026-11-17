@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.11.17m — NAS and S3 backup destinations
+
+Configure mounted SMB/NFS shares and S3-compatible HTTPS storage for verified external backup copies. Browse and retrieve the same sets centrally or per VM, preserving the original identity and recovery artifacts. Credentials stay separately on the local state pool. Conditional publication, checksum verification and reviewed interruption recovery prevent silent overwrite or local fallback after a lost share. Tested with real SMB and a simulated S3 endpoint in an isolated kernel; actual NFS and cloud-provider qualification remain pending.
+
 ## 2026.11.17l — External backup copies
 
 Copy a completed backup to a paired Unraid host from central backup management or the VM’s Backups tab. Transfers use a separate restricted SSH identity, preserve the original manifest and verify every artifact before completion. Interrupted tasks require inspection; a fresh copy review resumes whole files already received. Incoming copies stay outside automatic local retention. This first copy backend does not support generic NAS or cloud storage.

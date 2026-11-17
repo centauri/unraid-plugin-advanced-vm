@@ -10,7 +10,7 @@ Beta 2026.11.17l adds an explicit copy of a completed backup to another Unraid h
 4. This identity is separate from inventory and VM relocation keys. It permits only the versioned copy protocol. It cannot run arbitrary commands, supply host file paths, delete backups or mutate a VM. The host's selected backup repository is the only destination.
 5. Choose a completed set, select **Backup destination host**, review its actual destination and confirm **Copy backup**. The usual experimental mutation gate and mounted operation journal apply to the source task.
 
-Only plugin-to-plugin SSH is implemented here. A generic NAS, SFTP server, S3 destination or cloud repository is not a supported target. Connection encryption does not imply encryption at rest: a full set can contain firmware variables and reusable TPM state. Preserve the repository's private permissions.
+This document describes the plugin-to-plugin SSH backend. Beta 2026.11.17m also adds mounted NAS and S3 destinations, described in [NAS and S3 backup copies](NAS_S3_BACKUP_COPIES.md). Generic SFTP servers remain unsupported. Connection encryption does not imply encryption at rest: a full set can contain firmware variables and reusable TPM state. Preserve the repository's private permissions.
 
 ## Durable transfer and verification
 

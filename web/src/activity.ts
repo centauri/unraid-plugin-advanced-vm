@@ -19,6 +19,7 @@ function taskTitle(j: Job) {
     "restore.define": "Define recovery VM",
     "restore.stage": "Recovery file staging",
     "backup.copy": "External backup copy",
+    "backup.retrieve":"Retrieve external backup",
     "backup.complete": "Stopped VM backup",
     "backup.verify": "Backup integrity check",
     "disk.create":"Create virtual disk", "disk.connect":"Connect existing disk to a controller","media.add":"Add CD-ROM drive","controller.add":"Add storage controller",

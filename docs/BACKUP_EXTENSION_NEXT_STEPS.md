@@ -1,10 +1,10 @@
 # Backup extension sequence
 
-Status after the local 2026.11.17l candidate: plugin-to-plugin external copying is implemented and tested. Generic NAS/cloud destinations, file-level recovery and incremental sets are not implemented. Existing backups remain independent full sets.
+Status after the local 2026.11.17m candidate: restricted SSH, mounted NAS and S3-compatible external copies and retrieval are implemented. See [NAS and S3 backup copies](NAS_S3_BACKUP_COPIES.md) for verified behavior and limits. File-level recovery and incremental sets are not implemented. Existing backups remain independent full sets.
 
-## Destination adapters
+## Destination qualification
 
-The owner has no second physical Unraid host for validation. The implemented receiver was tested through a separate SSH endpoint on disposable pool storage. Confirm the intended real destination (NAS share, SSH server or cloud) before implementing its adapter. Every adapter must preserve incomplete/completed publication, independent checksum verification, source retention protection, immutable identities and explicit interruption recovery. Do not treat an SMB/NFS mount as a valid local journal pool or silently fall back to a root-directory path when a share disappears.
+The owner selected NAS and S3-compatible cloud storage, with no particular cloud provider chosen. Real SMB and an HTTPS S3 simulator passed round-trip and interruption tests in an isolated kernel. A physical second host, real NFS server, selected S3 provider and WAN behavior remain to be qualified. Do not treat network mounts as operation-journal pools. External schedules, destination retention and client-side encryption remain separate work.
 
 ## File-level recovery
 

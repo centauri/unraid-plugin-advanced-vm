@@ -185,6 +185,7 @@ export type BackupSchedule = {
   weekdays: number[];
 };
 export type Settings = {
+ backupTargets?: import("./backup-targets").BackupTarget[];
   receiveBackupCopies?: boolean;
   hosts?: import("./hosts").Peer[];
   startupRules?: Record<

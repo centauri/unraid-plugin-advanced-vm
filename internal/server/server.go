@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unraid-advanced-vm/internal/backupcopy"
 	"unraid-advanced-vm/internal/config"
 	"unraid-advanced-vm/internal/fleet"
 	"unraid-advanced-vm/internal/host"
@@ -30,7 +31,7 @@ import (
 	"unraid-advanced-vm/internal/virt"
 )
 
-const BuildVersion = "2026.11.17l-beta"
+const BuildVersion = "2026.11.17m-beta"
 
 type API struct {
 	overviewSlot chan struct{}
@@ -124,7 +125,7 @@ func (a *API) ensure() error {
 		dir.Close()
 		return e
 	}
-	engine := jobs.New(store, &protection.Coordinator{MoveHost: host.ID(), MovePeers: func() []fleet.Peer { return a.Settings.Get().Hosts }, TransferDirectory: func() string { return a.Settings.Get().TransferDirectory }, StartupRules: func() startup.Rules { return a.Settings.Get().StartupRules }, TemplateDirectory: func() string { return a.Settings.Get().TemplateDirectory }, InstanceDirectory: func() string { return a.Settings.Get().InstanceDirectory }, SnapshotKeep: func(id string) int { return a.Settings.Get().SnapshotKeep(id) }, SnapshotWritable: a.snapshotWritable(), StateDirectory: func() string { return a.Settings.Get().StateDirectory }, Virt: a.Virt, CheckIdle: store.RetentionIdle, Unused: a.Virt.UnreferencedBackupFiles,
+	engine := jobs.New(store, &protection.Coordinator{CopyTargets: func() []backupcopy.Target { return a.Settings.Get().BackupTargets }, MoveHost: host.ID(), MovePeers: func() []fleet.Peer { return a.Settings.Get().Hosts }, TransferDirectory: func() string { return a.Settings.Get().TransferDirectory }, StartupRules: func() startup.Rules { return a.Settings.Get().StartupRules }, TemplateDirectory: func() string { return a.Settings.Get().TemplateDirectory }, InstanceDirectory: func() string { return a.Settings.Get().InstanceDirectory }, SnapshotKeep: func(id string) int { return a.Settings.Get().SnapshotKeep(id) }, SnapshotWritable: a.snapshotWritable(), StateDirectory: func() string { return a.Settings.Get().StateDirectory }, Virt: a.Virt, CheckIdle: store.RetentionIdle, Unused: a.Virt.UnreferencedBackupFiles,
 		BackupShutdownSeconds: func(id string) int {
 			settings := a.Settings.Get()
 			if !settings.Enabled || !settings.AllowChanges {
@@ -161,18 +162,22 @@ type settingsInput struct {
 	config.Settings
 	// Omission from an older client preserves the separate destination. An empty string restores the state directory.
 	HistoryOverride *string `json:"historyDirectory"`
+	// Older tabs must not erase external destinations when applying unrelated settings.
+	BackupTargetsOverride *[]backupcopy.Target `json:"backupTargets"`
 }
 
 type request struct {
-	Enabled  bool           `json:"enabled"`
-	Action   string         `json:"action"`
-	Change   model.Change   `json:"change"`
-	PlanID   string         `json:"planId"`
-	Key      string         `json:"key"`
-	JobID    string         `json:"jobId"`
-	Revision string         `json:"revision"`
-	Recovery string         `json:"recovery"`
-	Settings *settingsInput `json:"settings,omitempty"`
+	TargetID    string                  `json:"targetId"`
+	Credentials *backupcopy.Credentials `json:"credentials,omitempty"`
+	Enabled     bool                    `json:"enabled"`
+	Action      string                  `json:"action"`
+	Change      model.Change            `json:"change"`
+	PlanID      string                  `json:"planId"`
+	Key         string                  `json:"key"`
+	JobID       string                  `json:"jobId"`
+	Revision    string                  `json:"revision"`
+	Recovery    string                  `json:"recovery"`
+	Settings    *settingsInput          `json:"settings,omitempty"`
 }
 
 func respond(w http.ResponseWriter, status int, v any) {
@@ -231,6 +236,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "GET" && r.URL.Path == "/v1" && r.URL.Query().Get("resource") == "hosts" {
 		a.hostOverview(w, r)
+		return
+	}
+	if r.Method == "GET" && r.URL.Path == "/v1" && (r.URL.Query().Get("resource") == "external-backups" || r.URL.Query().Get("resource") == "backup-targets") {
+		a.externalBackups(w, r)
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/v1" {
@@ -407,6 +416,16 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			switch req.Action {
+			case "backup-target.credentials":
+				target, findErr := backupcopy.Find(a.Settings.Get().BackupTargets, req.TargetID)
+				if findErr != nil {
+					err = findErr
+				} else if req.Credentials == nil {
+					err = errors.New("S3 credentials are required.")
+				} else {
+					err = backupcopy.SaveCredentials(a.Settings.Get().StateDirectory, target, *req.Credentials)
+					value = map[string]bool{"saved": err == nil}
+				}
 			case "hosts.copy-key":
 				value, err = fleet.CopyPairing(a.Settings.Get().StateDirectory, host.ID())
 			case "hosts.move-key":
@@ -419,6 +438,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					break
 				}
 				old := a.Settings.Get()
+				req.Settings.BackupTargets = old.BackupTargets
+				if req.Settings.BackupTargetsOverride != nil {
+					req.Settings.BackupTargets = *req.Settings.BackupTargetsOverride
+				}
 				req.Settings.HistoryDirectory = old.HistoryDirectory
 				if req.Settings.HistoryOverride != nil {
 					req.Settings.HistoryDirectory = *req.Settings.HistoryOverride
