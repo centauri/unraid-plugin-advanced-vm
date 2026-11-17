@@ -5,7 +5,7 @@ import { button, el } from "./dom";
 import { t } from "./i18n";
 import type { BackupSchedule } from "./types";
 
-type ScheduleStatus = {
+export type ScheduleStatus = {
   states: { vmId: string; kind?: string; next?: string }[];
   runs: {
     vmId: string;
@@ -20,6 +20,16 @@ type ScheduleStatus = {
   initialized: boolean;
   snapshotWritable?: boolean;
 };
+
+const outcomes: Record<string, string> = {
+  submitted: "Submitted",
+  skipped: "Skipped",
+  claimed: "Claimed",
+  interrupted: "Interrupted",
+};
+export function scheduleOutcome(state: string) {
+  return t(outcomes[state] || state);
+}
 
 export function scheduleActivity(
   vmID?: string,
@@ -114,19 +124,13 @@ export function scheduleActivity(
         output.append(el("p", t("No schedule executions recorded")));
       for (const run of runs) {
         const row = el("article", "", "avm-schedule-run");
-        const outcomes: Record<string, string> = {
-          submitted: "Submitted",
-          skipped: "Skipped",
-          claimed: "Claimed",
-          interrupted: "Interrupted",
-        };
         const isSnapshot = run.key?.startsWith("schedule:snapshot:");
         row.append(
           el(
             "strong",
             [
               !selected && t(isSnapshot ? "Snapshot" : "Backup"),
-              t(outcomes[run.state] || run.state),
+              scheduleOutcome(run.state),
               run.due,
             ]
               .filter(Boolean)

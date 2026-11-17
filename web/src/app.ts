@@ -53,6 +53,7 @@ let deviceSelection = { vm: "", Storage: "", Network: "" };
 const templateSelection = { key: "" },
   transferSelection = { key: "" };
 const hostBackupSelection = { key: "" };
+const backupFilter = { vmId: "", query: "" };
 let recoverySelection = {
   vm: "",
   Snapshots: { key: "" },
@@ -163,9 +164,7 @@ function render() {
       renderTasks();
       break;
     case "Backups":
-      content.append(
-        backupView(settings, vms, showSubmittedTask, hostBackupSelection,undefined,undefined,tasks),
-      );
+      content.append(backupWorkspace());
       break;
     case "Import / Export":
       content.append(transferView(transferSelection, showSubmittedTask));
@@ -348,6 +347,54 @@ function renderOverview() {
       ),
     );
 }
+function selectRecoveryVM(vm: VM) {
+  if (recoverySelection.vm !== vm.uuid)
+    recoverySelection = { vm: vm.uuid, Snapshots: {key: ""}, Backups: {key: ""} };
+}
+
+async function saveVMPolicy(next: Settings) {
+  const result = await saveSettings(next);
+  settings = await api("settings");
+  notify(result.changed ? "Settings saved" : "No changes to save");
+  render();
+}
+
+function openBackupManagement(vm: VM, key: string) {
+  selected = undefined;
+  view = "Backups";
+  backupFilter.vmId = vm.uuid.toLowerCase();
+  backupFilter.query = "";
+  hostBackupSelection.key = key;
+  render();
+}
+
+function backupWorkspace(vm?: VM) {
+  return backupView(settings, vms, showSubmittedTask, vm ? recoverySelection.Backups : hostBackupSelection, {
+    policy: target => {
+      const pane = el("div", "", "avm-hardware");
+      pane.append(downtimeEditor(target, settings, saveVMPolicy, action),
+        retentionEditor(target, settings, saveVMPolicy, action));
+      return pane;
+    },
+    schedule: target => scheduleEditor(target, settings, saveVMPolicy, action, false, id => {
+      selected = target;
+      view = "Overview";
+      tab = "Activity";
+      vmTaskSelection = { vm: target.uuid, key: id };
+      render();
+    }),
+    switchView: (target, key) => {
+      if (vm) return openBackupManagement(target, key);
+      selected = target;
+      view = "Overview";
+      tab = "Backups";
+      selectRecoveryVM(target);
+      recoverySelection.Backups.key = key;
+      render();
+    },
+  }, tasks, backupFilter, vm);
+}
+
 function renderVM(vm: VM) {
   const top = el("div", "", "avm-toolbar");
   top.append(
@@ -556,18 +603,7 @@ function renderVM(vm: VM) {
       ),
     );
   } else if (tab === "Snapshots" || tab === "Backups") {
-    if (recoverySelection.vm !== vm.uuid)
-      recoverySelection = {
-        vm: vm.uuid,
-        Snapshots: { key: "" },
-        Backups: { key: "" },
-      };
-    const save = async (next: Settings) => {
-      await saveSettings(next);
-      settings = await api("settings");
-      notify("Settings saved");
-      render();
-    };
+    selectRecoveryVM(vm);
     if (tab === "Snapshots")
       content.append(
         snapshotView(
@@ -575,28 +611,11 @@ function renderVM(vm: VM) {
           settings.enabled && settings.allowChanges,
           showSubmittedTask,
           recoverySelection.Snapshots,
-          () => scheduleEditor(vm, settings, save, action, true),
+          () => scheduleEditor(vm, settings, saveVMPolicy, action, true),
           {configured:!!settings.stateDirectory&&!!settings.backupDirectory,open:()=>{tab="Backups";render();}},
         ),
       );
-    else
-      content.append(
-        backupView(
-          settings,
-          vms,
-          showSubmittedTask,
-          recoverySelection.Backups,
-          vm,
-          () => {
-            const pane = el("div", "", "avm-hardware");
-            pane.append(
-              downtimeEditor(vm, settings, save, action),
-              retentionEditor(vm, settings, save, action),
-            );
-            return pane;
-          },tasks,
-        ),
-      );
+    else content.append(backupWorkspace(vm));
   } else if (tab === "Automation") {
     if (automationSelection.vm !== vm.uuid)
       automationSelection = { vm: vm.uuid, key: "backup" };
@@ -606,12 +625,7 @@ function renderVM(vm: VM) {
         vms,
         settings,
         automationSelection,
-        async (next) => {
-          await saveSettings(next);
-          settings = await api("settings");
-          notify("Settings saved");
-          render();
-        },
+        saveVMPolicy,
         action,
         showSubmittedTask,
         (id) => {
@@ -625,6 +639,7 @@ function renderVM(vm: VM) {
           automationSelection = { vm: parent.uuid, key: "startup" };
           render();
         },
+        () => openBackupManagement(vm, "schedule"),
       ),
     );
   } else if (tab === "Activity") {

@@ -453,3 +453,15 @@
 #avm-root .avm-capacity-custom[hidden] {display:none}
 #avm-root .avm-capacity-custom .avm-field {flex:1 1 7rem}
 #avm-root .avm-power-controls .avm-console-options {min-width:15rem}
+
+.avm-backup-center .avm-toolbar .avm-field {margin:0; min-width:0}
+.avm-backup-center .avm-card {margin-bottom:1rem}
+.avm-backup-center summary {cursor:pointer; font-weight:600}
+.avm-coverage-table {max-height:26rem; overflow:auto; margin-top:.5rem}
+.avm-coverage-table th {white-space:normal}
+.avm-backup-center h2 {margin-bottom:.5rem}
+.avm-recovery > button {margin-bottom:.75rem}
+.avm-backup-center .avm-toolbar select {max-width:min(28rem, 100%)}
+@media (max-width:640px) {
+  .avm-backup-center .avm-toolbar .avm-field {width:100%}
+}

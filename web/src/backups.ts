@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+import { backupCenter, type BackupFilter } from "./backup-center";
 import { reviewed } from "./provisioning";
 import { protectionForm } from "./protection";
 import { api } from "./api";
@@ -370,6 +371,8 @@ function backupPanel(
     tpm: "Software TPM",
   };
   for (const [label, value] of [
+    ["VM UUID", set.vmId],
+    ["Virtual machine", sourceVM?.name],
     ["Destination", directory],
     ["Disks", set.diskTargets?.join(", ")],
     [
@@ -525,10 +528,19 @@ export function backupView(
   vms: VM[],
   submitted: () => Promise<void>,
   selection: RecoverySelection,
+  actions: {
+    policy: (vm: VM) => HTMLElement;
+    schedule: (vm: VM) => HTMLElement;
+    switchView: (vm: VM, key: string) => void;
+  },
+  jobs: Job[],
+  filter: BackupFilter,
   vm?: VM,
-  policy?: () => HTMLElement,
-  jobs: Job[] = [],
 ) {
+  let sets: BackupSet[] = [];
+  let directory = "";
+  let configured = false;
+  let center: ReturnType<typeof backupCenter> | undefined;
   let snapshotsByVM = new Map<string, Promise<SnapshotInventory>>();
   function snapshots(id: string) {
     let request = snapshotsByVM.get(id);
@@ -547,8 +559,7 @@ export function backupView(
     }
     return request;
   }
-  function tools(): Section[] {
-    if (!vm || !policy) return [];
+  function vmTools(vm: VM): Section[] {
     return [
       {
         key: "create",
@@ -594,9 +605,65 @@ export function backupView(
         key: "policy",
         title: t("VM backup policy"),
         icon: "sliders",
-        open: policy,
+        open: () => actions.policy(vm),
+      },
+      {
+        key: "schedule",
+        title: t("Backup schedule"),
+        icon: "calendar",
+        open: () => actions.schedule(vm),
       },
     ];
+  }
+  function navigation(panel: HTMLElement, owner: VM | undefined, key: string) {
+    if (vm) return panel;
+    if (owner && !owner.error) {
+      const link = button("Open VM backups", () => actions.switchView(owner, key));
+      const header = panel.querySelector("header") || panel;
+      if (header === panel) panel.prepend(link);
+      else header.append(link);
+    } else {
+      panel.prepend(el("p", t("The source VM is unavailable in the current inventory."), "avm-guidance"));
+    }
+    return panel;
+  }
+  function sections(): Section[] {
+    const id = vm?.uuid.toLowerCase() || filter.vmId;
+    const text = vm ? "" : filter.query.trim().toLowerCase();
+    const owners = new Map(vms.map(v => [v.uuid.toLowerCase(), v]));
+    const visible = sets.filter(set => {
+      const owner = set.vmId?.toLowerCase();
+      return (!id || owner === id) && (!text ||
+        [set.id, owner, owner && owners.get(owner)?.name, set.vmName, statusLabel(set)]
+          .some(value => value?.toLowerCase().includes(text)));
+    });
+    const entries: Section[] = visible.map(set => {
+      const key = "set:" + set.id;
+      const date = set.created ? new Date(set.created).toLocaleString() : "";
+      const owner = set.vmId ? owners.get(set.vmId.toLowerCase()) : undefined;
+      return {
+        key,
+        title: vm ? date || set.id : set.vmName || owner?.name || set.id,
+        detail: [!vm && date, statusLabel(set), set.id.slice(0, 8)].filter(Boolean).join(" · "),
+        icon: "archive",
+        open: () => navigation(backupPanel(set, settings, directory, owner, jobs, snapshots, submitted), owner, key),
+      };
+    });
+    if (selection.key.startsWith("set:") && !entries.some(s => s.key === selection.key)) {
+      const missing = selection.key;
+      entries.unshift({
+        key: missing, title: t("Selected backup unavailable"), detail: missing.slice(4), icon: "archive",
+        open: () => blockedAction("Selected backup unavailable", "Refresh the repository or select another backup set."),
+      });
+    }
+    center?.showEmpty(configured && !visible.length && !!(text || id));
+    const target = vm || owners.get(id);
+    if (target && !target.error) {
+      for (const item of vmTools(target)) {
+        entries.push({...item, open: () => navigation(item.open(), target, item.key!)});
+      }
+    }
+    return entries;
   }
   return recoveryMenu(
     "Backup sets",
@@ -605,60 +672,32 @@ export function backupView(
     selection,
     async () => {
       snapshotsByVM = new Map();
-      const result: BackupInventory = await api(
-        "backups",
-        undefined,
-        vm ? { vmId: vm.uuid } : {},
-      );
-      if (
-        (result.vmId || "").toLowerCase() !== (vm?.uuid || "").toLowerCase() ||
-        (vm &&
-          result.sets.some(
-            (s) => s.vmId?.toLowerCase() !== vm.uuid.toLowerCase(),
-          ))
-      )
+      sets = [];
+      directory = "";
+      configured = false;
+      center?.update();
+      center?.showEmpty(false);
+      const result: BackupInventory = await api("backups", undefined, vm ? {vmId: vm.uuid} : {});
+      if ((result.vmId || "").toLowerCase() !== (vm?.uuid || "").toLowerCase() ||
+          !Array.isArray(result.sets) || (vm && result.sets.some(s => s.vmId?.toLowerCase() !== vm.uuid.toLowerCase())))
         throw Error(t("Backup response belongs to another selection."));
-      if (!result.configured)
-        return {
-          entries: [],
-          notice: t("Select a backup directory in Storage settings."),
-        };
-      const sets = [...result.sets].sort(
-        (a, b) =>
-          (Date.parse(b.created || "") || 0) -
-            (Date.parse(a.created || "") || 0) || a.id.localeCompare(b.id),
-      );
+      configured = result.configured;
+      if (!configured)
+        return {entries: [], notice: t("Select a backup directory in Storage settings.")};
+      directory = result.directory;
+      sets = [...result.sets].sort((a, b) =>
+        (Date.parse(b.created || "") || 0) - (Date.parse(a.created || "") || 0) || a.id.localeCompare(b.id));
+      center?.update(sets);
       return {
-        observedAt: result.observedAt,
-        notice: t(
-          sets.length ? "Backup manifests loaded" : "No backup sets recorded",
-        ),
-        entries: sets.map((set) => {
-          const date = set.created
-            ? new Date(set.created).toLocaleString()
-            : "";
-          return {
-            key: "set:" + set.id,
-            title: vm ? date || set.id : set.vmName || set.id,
-            detail: [!vm && date, statusLabel(set), set.id.slice(0, 8)]
-              .filter(Boolean)
-              .join(" · "),
-            icon: "archive",
-            open: () =>
-              backupPanel(
-                set,
-                settings,
-                result.directory,
-                vms.find(
-                  (v) => v.uuid.toLowerCase() === set.vmId?.toLowerCase(),
-                ),
-                jobs, snapshots,
-                submitted,
-              ),
-          };
-        }),
+        entries: [], observedAt: result.observedAt,
+        notice: t(sets.length ? "Backup manifests loaded" : "No backup sets recorded"),
       };
     },
-    tools,
+    sections,
+    redraw => {
+      if (vm) return button("Open in backup management", () => actions.switchView(vm, selection.key));
+      center = backupCenter(vms, settings, filter, key => { selection.key = key; redraw(); });
+      return center.root;
+    },
   );
 }

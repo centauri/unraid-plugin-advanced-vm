@@ -30,7 +30,7 @@ import (
 	"unraid-advanced-vm/internal/virt"
 )
 
-const BuildVersion = "2026.11.17g-beta"
+const BuildVersion = "2026.11.17h-beta"
 
 type API struct {
 	overviewSlot chan struct{}

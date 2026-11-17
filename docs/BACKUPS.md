@@ -1,6 +1,10 @@
 # Backups and VM recovery
 
-Open **Backups** in a VM or in the host overview. The menu lists the newest sets first. Select a set to see its restore modes, verification and cleanup status. **Backup contents and verification** lists the disk targets and recovery state from its manifest. Original-UUID file staging and VM registration have independent checks. A snapshot on the current VM blocks registration and its name appears in the original-UUID panel.
+Open **Advanced VM → Backups** for the host's backup management. **Backup coverage** lists the registered VMs, their configured schedule, the next run reported by the scheduler, the last recorded scheduling outcome and their latest completed set in the selected repository. Click a VM name to edit its schedule or click a completion date to inspect that set. Run times in the coverage table include the time zone. The open table refreshes scheduler status once per minute. Use **Refresh backup sets** to scan for new manifests. A completed set still has separate integrity and restore test results.
+
+Use **Filter by VM** to create a backup, edit that VM's schedule, or change its downtime and retention policy. Search the observed sets by VM name, UUID, set ID or status. Sets whose source VM is absent from the inventory remain available for inspection and supported recovery in the host view.
+
+Use **Open VM backups** and **Open in backup management** to switch views with the same VM and set, schedule or policy selected. Both views use the same repository, settings revision and reviewed operations. A set that disappears between views is shown as unavailable. **Backup contents and verification** lists disk targets and recovery state from the manifest. A snapshot on the original VM blocks registration and its name appears in the original-UUID panel.
 
 Cleanup runs after a new verified backup of the same mode under the same retention policy. The panel reports enrollment, restore holds and the current keep count. Select **VM backup policy** to change retention or shutdown permission. Opening, refreshing or browsing these views performs metadata reads only.
 
@@ -55,7 +59,7 @@ Initial staging accepts flattened RAW backup disks and supported firmware state.
 
 ## Restore the original VM UUID
 
-1. Open **Backups → Load backup sets**. Choose a completed full set and **Review restore with original UUID**. Check the UUID and restore directory, then select **Stage recovery files**. Keep the source manifest available. The original VM may continue running while independent files are staged.
+1. Open **Backups**. Choose a completed full set and **Review restore with original UUID**. Check the UUID and restore directory, then select **Stage recovery files**. Keep the source manifest available. The original VM may continue running while independent files are staged.
 2. Stop an existing target before switching its registration. The existing UUID and name must match. Managed-save state, snapshot catalogues, conflicting MACs, unsupported dependencies or plugin startup ownership block the switch. A missing registration can be recovered if the UUID and name are both available.
 3. Open the successful staging task in **Tasks** and select **Review defining recovery VM**. The review identifies whether it will replace a stopped registration or recreate a missing VM. Select **Restore original VM registration** to apply that review.
 4. The plugin saves the previous secure definition and autostart setting in the private restore directory as `previous-registration.json`. It disables native autostart, verifies the registration again and defines the VM against the verified staged files. The original storage stays at its prior paths. The restored VM stays stopped with autostart disabled.

@@ -20,6 +20,7 @@ export function recoveryMenu(
   selection: RecoverySelection,
   read: () => Promise<RecoveryList>,
   tools: () => Section[],
+  toolbar?: (redraw: () => void) => HTMLElement,
 ) {
   const root = el("section", "", "avm-recovery");
   const bar = el("div", "", "avm-recovery-bar");
@@ -32,6 +33,17 @@ export function recoveryMenu(
   const state = el("div");
   state.append(notice, stamp);
   bar.append(state, refresh);
+  let entries: Section[] = [];
+  function redraw() {
+    if (refresh.disabled) return;
+    body.replaceChildren();
+    const choices = [...entries, ...tools()];
+    if (!choices.length) return;
+    const menu = sectionMenu(label, choices, selection.key, (key) => (selection.key = key));
+    menu.classList.add("avm-devices");
+    body.append(menu);
+  }
+  if (toolbar) root.append(toolbar(redraw));
   root.append(bar, warnings, body);
   async function load() {
     refresh.disabled = true;
@@ -39,7 +51,7 @@ export function recoveryMenu(
     stamp.textContent = "";
     body.replaceChildren();
     warnings.replaceChildren();
-    let entries: Section[] = [];
+    entries = [];
     try {
       const result = await read();
       if (!root.isConnected) return;
@@ -59,17 +71,7 @@ export function recoveryMenu(
     } finally {
       refresh.disabled = false;
     }
-    entries.push(...tools());
-    if (entries.length) {
-      const menu = sectionMenu(
-        label,
-        entries,
-        selection.key,
-        (key) => (selection.key = key),
-      );
-      menu.classList.add("avm-devices");
-      body.append(menu);
-    }
+    redraw();
   }
   void load();
   return root;

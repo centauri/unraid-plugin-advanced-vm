@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.11.17h — Central backup management
+
+Manage backup schedules, retention, downtime and manual backups in the host Backups view. See the latest completed set per VM, search the repository and switch between the host and VM views with the same item selected.
+
 ## 2026.11.17g — Task journal navigation
 
 Browse retained journal records in Tasks and VM Activity. Recent VM activity now includes older VM-specific tasks and dependency starts even on busy hosts. Schedule links can open a retained task by ID.

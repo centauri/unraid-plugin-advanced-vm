@@ -6130,3 +6130,190 @@ test("VM Activity reads scoped journal pages and returns to the selected recent 
   await expect(panel).toContainText("Journal entry 89");
   expect(cursors).toEqual(["","69","69",""]);
 });
+
+test("central backups link an exact set both ways and keep backups from missing VMs accessible", async ({page}) => {
+  const other = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const absent = "dddddddd-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const makeSet = (id: string, vmId: string, vmName: string, day: number) => ({
+    id: id.repeat(32), vmId, vmName, created: new Date(Date.UTC(2026, 10, day)).toISOString(),
+    mode: "stopped-full", status: "completed", consistency: "shutdown", storedBytes: 1024,
+  });
+  const first = makeSet("a", uuid, "Earlier name", 1);
+  const newest = makeSet("b", uuid, "Duplicate name", 3);
+  const foreign = makeSet("c", other, "Duplicate name", 2);
+  const orphan = makeSet("d", absent, "Retired VM", 4);
+  let sets = [foreign, first, orphan, newest];
+  const reads: (string|null)[] = [], writes: string[] = [];
+  await page.route("**/api.php*", async route => {
+    const req = route.request(), query = new URL(req.url()).searchParams;
+    if (req.method() === "POST") writes.push(req.postData() || "");
+    if (query.get("resource") === "settings")
+      return route.fulfill({json:{enabled:true, allowChanges:true, stateDirectory:"/mnt/test/state", backupDirectory:"/mnt/b/sets",
+        restoreDirectory:"/mnt/test/recovery", organization:{}}});
+    if (query.get("resource") === "vms")
+      return route.fulfill({json: [uuid, other].map(id => ({uuid:id,name:"Duplicate name",state:"shut off",saved:definition,capabilities:{}}))});
+    if (query.get("resource") === "backups") {
+      const vmId = query.get("vmId");
+      reads.push(vmId);
+      return route.fulfill({json:{configured:true, directory:"/mnt/b/sets", vmId:vmId || undefined,
+        sets:vmId ? sets.filter(s=>s.vmId === vmId) : sets}});
+    }
+    return route.fallback();
+  });
+  await page.reload();
+  await page.getByRole("navigation",{name:"Advanced VM navigation"}).getByRole("button",{name:"Backups"}).click();
+  const picker = page.getByRole("combobox",{name:"Filter by VM"});
+  const search = page.getByRole("searchbox",{name:"Search backup sets"});
+  const article = page.getByRole("article");
+  await expect(picker.locator('option').filter({hasText:uuid})).toHaveCount(1);
+  await expect(picker.locator('option').filter({hasText:other})).toHaveCount(1);
+  await search.fill("Earlier");
+  await expect(article).toContainText(first.id);
+  await search.fill("missing-name");
+  await expect(page.getByText("No matching backup sets",{exact:true})).toBeVisible();
+  await search.fill(first.id);
+  expect(reads).toEqual([null]);
+  await article.getByRole("button",{name:"Open VM backups"}).click();
+  await expect(article).toContainText(first.id);
+  await expect(recoveryChoice(page,"Backup sets",/aaaaaaaa/)).toHaveAttribute("aria-current","true");
+  await expect(recoveryChoice(page,"Backup sets",/cccccccc/)).toHaveCount(0);
+  await page.getByRole("button",{name:"Open in backup management"}).click();
+  await expect(picker).toHaveValue(uuid);
+  await expect(article).toContainText(first.id);
+  await expect(search).toHaveValue("");
+  sets = sets.filter(s => s.id !== first.id);
+  await article.getByRole("button",{name:"Open VM backups"}).click();
+  await expect(page.getByRole("heading",{name:"Selected backup unavailable"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Review integrity check"})).toHaveCount(0);
+  await page.getByRole("button",{name:"Open in backup management"}).click();
+  await picker.selectOption(absent);
+  await expect(article).toContainText(orphan.id);
+  await expect(article).toContainText("The source VM is unavailable");
+  await expect(article.getByRole("button",{name:"Open VM backups"})).toHaveCount(0);
+  await expect(article.getByRole("button",{name:"Review integrity check"})).toBeVisible();
+  expect(reads).toEqual([null, uuid, null, uuid, null]);
+  expect(writes).toEqual([]);
+});
+
+test("central backup coverage and the VM share schedule, retention and manual backup review", async ({page}) => {
+  const other = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const otherSchedule = {vmId:other, enabled:true, time:"23:00", timezone:"UTC", weekdays:[5]};
+  let settings: any = {enabled:true,allowChanges:true,monitoring:false,organization:{},revision:"r1",
+    stateDirectory:"/mnt/test/state",backupDirectory:"/mnt/backup/repo",retainBackups:{[other]:9},backupSchedules:[otherSchedule]};
+  let saves = 0;
+  const reviews: any[] = [];
+  await page.route("**/api.php*", async route => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      const body = JSON.parse(new URLSearchParams(req.postData()!).get("payload")!);
+      if (body.action === "settings.apply") {
+        expect(body.revision).toBe(settings.revision);
+        settings = {...body.settings, revision:"r"+(++saves+1)};
+        return route.fulfill({json:{changed:true}});
+      }
+      expect(body.action).toBe("plan");
+      reviews.push(body.change);
+      return route.fulfill({json:{id:"preview",change:body.change,expires:new Date(Date.now()+30000).toISOString(),
+        before:{disks:"1",bytes:"1024",repository:settings.backupDirectory}}});
+    }
+    const query = new URL(req.url()).searchParams;
+    if (query.get("resource") === "vms") return route.fulfill({json:[
+      {uuid,name:"Home services",state:"running",active:definition,saved:definition,capabilities:{}},
+      {uuid:other,name:"Windows lab",state:"shut off",saved:definition,capabilities:{}},
+    ]});
+    if (query.get("resource") === "schedules") return route.fulfill({json:{initialized:true,
+      states: [{vmId:other, next:"2026-11-20T23:00:00Z"}, {kind:"snapshot",vmId:other,next:"2040-01-01T00:00:00Z"}],
+      runs: [
+        {vmId:other,key:"schedule:snapshot:example",due:"2026-11-17T00:00:00Z",state:"skipped",reason:""},
+        {vmId:other,key:"schedule:example",due:"2026-11-13T23:00:00Z",state:"submitted",reason:""},
+      ]}});
+    if (query.get("resource") === "backups") {
+      const set = {id:"a".repeat(32),vmId:other,vmName:"Windows lab",created:"2026-11-13T23:15:00Z",
+        status:"completed",mode:"stopped-full",consistency:"shutdown",storedBytes:2048};
+      const vmId = query.get("vmId");
+      return route.fulfill({json:{configured:true, directory:settings.backupDirectory, vmId:vmId || undefined,
+        sets:!vmId || vmId === other ? [set] : []}});
+    }
+    if (new URL(req.url()).searchParams.get("resource") === "settings") return route.fulfill({json:settings});
+    return route.fallback();
+  });
+  await page.reload();
+  await page.getByRole("navigation",{name:"Advanced VM navigation"}).getByRole("button",{name:"Backups"}).click();
+  const table = page.getByRole("table");
+  const row = table.getByRole("row").filter({hasText:"Home services"});
+  await expect(row).toContainText("No completed backup");
+  await expect(row).toContainText("Not configured");
+  const otherRow = table.getByRole("row").filter({hasText:"Windows lab"});
+  const nextRun = otherRow.getByRole("cell").nth(2);
+  await expect(nextRun).toContainText("UTC");
+  await expect(nextRun).toContainText("2026");
+  await expect(nextRun).not.toContainText("2040");
+  await expect(otherRow).toContainText("Submitted");
+  await expect(otherRow).not.toContainText("Skipped");
+  await page.locator("#avm-root").screenshot({path:"dist/central-backups.png"});
+  await otherRow.getByRole("button").last().click();
+  await expect(page.getByRole("article")).toContainText("a".repeat(32));
+  await page.getByRole("combobox",{name:"Filter by VM"}).selectOption("");
+  await row.getByRole("button",{name:"Home services"}).click();
+  await page.getByLabel("Enable this backup schedule").check();
+  await page.getByLabel("Backup time",{exact:true}).fill("02:15");
+  await page.getByLabel("IANA timezone").fill("UTC");
+  await page.getByRole("button",{name:"Save backup schedule"}).click();
+  await expect.poll(()=>saves).toBe(1);
+  await page.getByRole("button",{name:"Open VM backups"}).click();
+  await expect(page.getByLabel("Backup time",{exact:true})).toHaveValue("02:15");
+  await recoveryChoice(page,"Backup sets","VM backup policy").click();
+  await page.getByLabel("Automatically remove older backups").check();
+  await page.getByLabel("Successful backups to keep").fill("4");
+  await page.getByRole("button",{name:"Save retention policy"}).click();
+  await expect.poll(()=>saves).toBe(2);
+  await page.getByRole("button",{name:"Open in backup management"}).click();
+  await expect(page.getByLabel("Successful backups to keep")).toHaveValue("4");
+  await recoveryChoice(page,"Backup sets","Create backup").click();
+  await expect(page.getByText(/This running VM has no permission/)).toBeVisible();
+  await page.getByRole("button",{name:"Review live backup"}).click();
+  await expect(page.getByRole("button",{name:"Start live backup"})).toBeVisible();
+  await page.getByRole("combobox",{name:"Filter by VM"}).selectOption(other);
+  await expect(page.getByRole("button",{name:"Start live backup"})).toHaveCount(0);
+  await recoveryChoice(page,"Backup sets","Create backup").click();
+  await expect(page.getByRole("button",{name:"Review stopped VM backup"})).toBeEnabled();
+  await page.getByRole("combobox",{name:"Filter by VM"}).selectOption("");
+  await expect(row).toContainText("Daily · 02:15 · UTC");
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(settings.backupSchedules).toContainEqual(otherSchedule);
+  expect(settings.retainBackups).toEqual({[other]:9,[uuid]:4});
+  expect(settings.backupShutdownSeconds).toBeUndefined();
+  expect(reviews).toEqual([{kind:"backup.live",mode:"live-disks",vmId:uuid,target:"",value:"filesystem"}]);
+});
+
+test("coverage refreshes visible scheduler status independently of the backup repository", async ({page}) => {
+  let schedules = 0, inventories = 0;
+  await page.clock.install();
+  await page.route("**/api.php*", async route => {
+    const resource = new URL(route.request().url()).searchParams.get("resource");
+    if (resource === "backups") {
+      inventories++;
+      return route.fulfill({status:503,json:{error:"Backup pool unavailable"}});
+    }
+    if (resource === "schedules") {
+      schedules++;
+      return route.fulfill({json:{initialized:true, states:[], runs:[
+        {vmId:uuid,key:"schedule:example",due:"2026-11-16T07:00:00Z",state:schedules === 1 ? "claimed" : "skipped",reason:""},
+      ]}});
+    }
+    return route.fallback();
+  });
+  await page.getByRole("navigation",{name:"Advanced VM navigation"}).getByRole("button",{name:"Backups"}).click();
+  const row = page.getByRole("row").filter({hasText:"Home services"});
+  await expect(row).toContainText("Claimed");
+  await expect(row.getByRole("cell").last()).toHaveText("Unavailable");
+  await expect(page.getByText("Backup pool unavailable")).toBeVisible();
+  await page.clock.fastForward(61000);
+  await expect(row).toContainText("Skipped");
+  await page.getByText("Backup coverage",{exact:true}).click();
+  const visibleReads = schedules;
+  await page.clock.fastForward(180000);
+  expect(schedules).toBe(visibleReads);
+  expect(inventories).toBe(1);
+});
