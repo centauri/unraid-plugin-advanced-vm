@@ -108,8 +108,8 @@ explain(
   "Use the units shown for the selected operation. Review the current value for this target first.",
 );
 explain(
-  ["ISO image path"],
-  "Choose an ISO image that the host can read from a direct pool path.",
+  ["ISO image path", "ISO image (optional)", "Installer ISO"],
+  "Choose an ISO on a local pool or its ZFS dataset, for example /mnt/data-pool/isos/installer.iso. The ISO is used read-only.",
 );
 explain(
   ["Image path", "Image format"],

@@ -13,8 +13,38 @@ import (
 	"time"
 
 	"unraid-advanced-vm/internal/model"
+	"unraid-advanced-vm/internal/storage"
 	"unraid-advanced-vm/internal/virt"
 )
+
+// This test reads metadata and a bounded volume descriptor only. It never
+// opens a libvirt connection and can check a user's ISO without attaching it.
+func TestNativeReadOnlyISOIdentity(t *testing.T) {
+	path := os.Getenv("AVM_READ_ONLY_ISO")
+	if path == "" {
+		t.Skip("requires an explicit read-only ISO inspection path")
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := virt.InstallISOIdentity(path)
+	if err != nil || identity == "" {
+		t.Fatal("ISO validation", err)
+	}
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() || before.ModTime() != after.ModTime() {
+		t.Fatal("ISO changed", err)
+	}
+	mounts, err := storage.SystemMounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = storage.VerifyPool(path, mounts); err == nil {
+		t.Fatal("fixture must exercise the dataset/read-only exception without relaxing writer validation")
+	}
+	t.Log("ISO read-only identity accepted while writable pool guard still refuses the dataset")
+}
 
 // Every virsh command in this test goes to a newly allocated private embedded
 // driver. It never opens the host VM Manager's system connection.

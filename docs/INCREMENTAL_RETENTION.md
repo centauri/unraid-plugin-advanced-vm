@@ -1,6 +1,6 @@
 # Incremental chain retention and recovery
 
-Local beta **2026.11.17p** adds complete-chain cleanup. The owner's server remains on the requested **2026.11.17o**. Cleanup has not been enabled or run against production VMs.
+Beta **2026.11.17p** adds complete-chain cleanup and was installed on the owner's server. Its shared retention policy and central/VM round-trip navigation passed authenticated WebGUI checks. Correction **2026.11.17q** is now installed with the same cleanup implementation and an unrelated ISO dataset fix. Cleanup has not been enabled or run against production VMs. This host has no incremental points to prune, so actual deletion and interrupted-cleanup resume are verified only on the isolated test host.
 
 ## Shared controls
 

@@ -93,7 +93,7 @@ func mediaIdentity(path string) (isoStamp, error) {
 	if !strings.EqualFold(filepath.Ext(path), ".iso") {
 		return isoStamp{}, errors.New("select an ISO image on a direct pool path")
 	}
-	mountID, err := imageFileIdentity(path)
+	mountID, err := mediaFileIdentity(path)
 	if err != nil {
 		return isoStamp{}, err
 	}
@@ -115,7 +115,7 @@ func mediaIdentity(path string) (isoStamp, error) {
 	if err != nil || !os.SameFile(st, now) || st.Size() != now.Size() || st.ModTime() != now.ModTime() || backupCTime(st.Sys().(*syscall.Stat_t)) != backupCTime(now.Sys().(*syscall.Stat_t)) {
 		return isoStamp{}, errors.New("ISO image changed during inspection")
 	}
-	after, err := imageFileIdentity(path)
+	after, err := mediaFileIdentity(path)
 	if err != nil || after != mountID {
 		return isoStamp{}, errors.New("ISO file or mount changed during inspection")
 	}

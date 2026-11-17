@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.11.17q — ISO media on ZFS share datasets
+
+- Accept read-only ISO media on genuine, directly mounted ZFS datasets inside a local pool, including read-only datasets. The same validation serves CD-ROM insertion, adding optical drives and the VM installer wizard.
+- Bind reviews to the file, pool and every intervening dataset identity. Reject missing pools, foreign or stacked mounts, boot-device aliases, symlinks, hard links and ZFS snapshot-directory paths. Writable disk and recovery storage guards remain unchanged.
+- Explain supported ISO locations at each media picker. The original ISO is never resized, copied or modified.
+- Verified saved/live/both insertion, media replacement and ejection on an isolated Unraid 7.3.4 kernel with writable and read-only ZFS datasets. ISO checksums remain unchanged.
+
 ## 2026.11.17p — Complete incremental chain retention
 
 Review old complete chains centrally or per VM, retaining verified newer bases and all needed branches. Retire owned libvirt checkpoints individually, quarantine exact files and explicitly resume interrupted cleanup after task inspection. Add a separate opt-in VM policy for scheduled full-base rotation and whole-chain retention (suggested two chains, seven points). Unknown references, incomplete captures, damaged survivors or pool drift block deletion. No recurring boot-device writes. This candidate is local; requested 2026.11.17o is installed and its central/per-VM incremental options are verified.

@@ -1,0 +1,58 @@
+{
+  "installedVersion": "2026.11.17q-beta",
+  "requestedVersionInstalledAndVerified": "2026.11.17p-beta",
+  "packageSHA256": "275732fb90f272c3fdf0ed267f5636ce50843bbb749cea67778271e20368e894",
+  "previousPackageSHA256": "b358e2c8918dd55e8727e19989830b4c54d1bfe87afaf1a3f98d1412f535e7ef",
+  "host": {
+    "unraid": "7.3.4",
+    "nativePluginManagerInstall": true,
+    "installedRuntimeManifestCacheAndServiceVerified": true,
+    "centralAndVMRetentionPolicyVisible": true,
+    "roundTripPreservesPolicySelection": true,
+    "automaticPolicyRemainsDisabled": true,
+    "noProductionIncrementalPoints": "No deletion submitted. Existing independent full sets remain protected.",
+    "exactISOPath": "/mnt/data-pool/isos/virtio-win-0.1.271-1.iso",
+    "rootCause": "ZFS child dataset was rejected by the writable pool root guard",
+    "ISOReadOnlyInspectionPassed": true,
+    "ISOSizeIdentityMtimeCtimeUnchanged": true,
+    "authenticatedISOReviewPassed": true,
+    "reviewOnlyVM": "W10-tillforge-template",
+    "reviewNotApplied": true,
+    "reviewVMXMLUnchanged": true,
+    "protectedVM": "PLSNL 01 MPOS",
+    "protectedSnapshot": "recover to begin",
+    "protectedBaselineBeforePMatchesAfterQ": true,
+    "settingsAndTaskInventoryUnchanged": true
+  },
+  "native": {
+    "environment": "Networkless disposable Unraid 7.3.4 kernel with private embedded libvirt and a disposable ZFS pool and child dataset",
+    "passed": true,
+    "writableDatasetSeconds": 18.73,
+    "readOnlyDatasetSeconds": 18.36,
+    "savedInsertEject": true,
+    "liveInsertReplaceEject": true,
+    "liveAndSavedInsertEject": true,
+    "ISOChecksumsUnchanged": true,
+    "writerPoolGuardStillRejectsDataset": true,
+    "labRemoved": true,
+    "consoleSHA256": "d8088d5b3c61147cdb9ced5294f901e8f9cb70567b164251136ca5a9065f2680",
+    "testBinarySHA256": "421193c67dabc6d371942b96e7c983b71da30cc3ddae1cc8672085548ef9d481"
+  },
+  "local": {
+    "fullGoRaceSuiteVetTypeScriptLocalesPHPAuthenticationCSRFPackageAndAssets": "passed",
+    "LinuxAmd64Vet": "passed",
+    "targetedBrowserTests": 6,
+    "targetedBrowserPassed": 6,
+    "runtimePackageAllowlist": true,
+    "writableDiskJournalAndHistoryValidationUnchanged": true
+  },
+  "screenshots": {
+    "centralPolicySHA256": "dc5ac3f4f36459074021bc51157808c2b1e60f262ec1866a120a827525bfcfbe",
+    "ISOReviewSHA256": "8b870f66e0396227e9c0a61ac55a95061ec2e1fd27b8033c9530281ab84228e4"
+  },
+  "limits": [
+    "No ISO was attached to a production VM. Actual insert/eject tests ran only in the isolated kernel.",
+    "Direct pool/dataset ISO paths are supported. User-share FUSE paths and ZFS snapshot directory paths remain rejected.",
+    "Incremental cleanup limits and isolated evidence remain documented in INCREMENTAL_RETENTION.md."
+  ]
+}
