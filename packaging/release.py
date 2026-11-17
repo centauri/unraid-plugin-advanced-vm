@@ -11,7 +11,7 @@ for value in [a.base_url,a.project_url,a.support_url,a.package_base_url or a.bas
  if u.scheme!='https' or not u.netloc or u.username or u.password or u.query or u.fragment:p.error('plain HTTPS publication URLs are required')
 if not re.fullmatch(r'[0-9]{4}\.[0-9]{2}\.[0-9]{2}[a-z]?',a.version):p.error('version must use YYYY.MM.DD[a]')
 name='unraid-advanced-vm';base=a.base_url.rstrip('/');sha=hashlib.sha256(a.package.read_bytes()).hexdigest();a.output.mkdir(parents=True,exist_ok=True)
-plugin=E.Element('PLUGIN',{'name':name,'author':'Unraid Advanced VM contributors','icon':'unraid-advanced-vm.png','version':a.version,'pluginURL':base+'/'+name+'.plg','support':a.support_url,'min':'7.2.0','max':'7.999.999'})
+plugin=E.Element('PLUGIN',{'name':name,'author':'centauri','icon':'unraid-advanced-vm.png','version':a.version,'pluginURL':base+'/'+name+'.plg','support':a.support_url,'min':'7.2.0','max':'7.999.999'})
 add_platform_check(plugin)
 E.SubElement(plugin,'CHANGES').text='Beta for Unraid 7.2 and later in the 7.x series. Fedora and Unraid 8 require a future integration.'
 def script(method,text):

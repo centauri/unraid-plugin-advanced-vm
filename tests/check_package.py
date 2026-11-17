@@ -5,6 +5,7 @@ for path in (root/'packaging').glob('*.py'):ast.parse(path.read_text())
 for name in ['rc.avm','event-start','event-started','event-stop']:subprocess.run(['sh','-n',str(root/'packaging'/name)],check=True)
 for path in (root/'web').rglob('*.php'):subprocess.run(['php','-l',str(path)],check=True,stdout=subprocess.DEVNULL)
 def check_platform_gate(plg, tmp):
+ assert plg.get('author') == 'centauri'
  assert plg.get('max') == '7.999.999' and plg.get('icon') == 'unraid-advanced-vm.png'
  steps = plg.findall('FILE')
  assert steps[0].get('Method') == 'install' and steps[0].get('Name') is None
