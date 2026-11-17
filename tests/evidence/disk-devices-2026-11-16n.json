@@ -1,0 +1,16 @@
+{
+  "release": "2026.11.16n",
+  "packageSHA256": "d70acdce447c461e2ce9a5db133b0198a726b3d62c089dc0eaacc0b223931d8e",
+  "environment": "Isolated Unraid 7.3.4 kernel and libvirt registry with nested Q35 and i440fx Linux guests, private Btrfs storage and no uplink.",
+  "scenario": "tests/integration/disk-device-scenario",
+  "observations": [
+    "The selection check accepted a standalone image and rejected the wrong format without registering a job. Live requests for a fixed slot and detaching the boot disk were rejected.",
+    "Q35 accepted a running-and-saved RAW disk and a live-only QCOW2 disk. The Linux guest identified each by its data, wrote and synced a marker, then observed each live removal without restarting.",
+    "A fixed Q35 slot admitted only saved changes. The QCOW2 disk appeared after a full stop/start and remained visible until the next full stop/start after saved removal.",
+    "After disconnect, RAW contents and the full QCOW2 virtual contents matched the expected data including the guest writes. The original simulated boot disk was byte-identical.",
+    "On i440fx with guest ACPI disabled, combined removal ended in recovery_required. Guest instance, disk presence in both scopes and saved XML were preserved."
+  ],
+  "browser": "75 browser tests passed. The installed WebGUI displayed disk removal protection, the native pool picker and next-start guidance for a stopped VM.",
+  "productionVerification": "Unraid 7.3.4 reported the installed version. Before and after observations matched for the protected stopped VM, its inactive XML, native snapshot catalogue, disk chain identities, sizes and timestamps. The production task list and plugin settings were unchanged.",
+  "limits": "Linux guest disk hotplug tested. Windows guest disk hotplug was not exercised. Existing independent RAW/QCOW2 files on supported direct pool mounts and secondary VirtIO disks are supported."
+}

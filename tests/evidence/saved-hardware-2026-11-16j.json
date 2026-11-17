@@ -1,0 +1,17 @@
+{
+  "release": "2026.11.16j",
+  "unraid": "7.3.4",
+  "packageSHA256": "dcfccc8f516bea1c3dfef67a67575b436cb5b02d557b45a9c00b5df3cbc95fe9",
+  "environment": "Isolated Unraid kernel and QEMU/libvirt registry with a disposable diskless VM, two VLAN interfaces and a Linux bridge.",
+  "verified": [
+    "Saved 160 MiB startup and 256 MiB maximum, then changed the fixed processor assignment from one to two vCPUs.",
+    "Changed the same adapter from VLAN 23 to VLAN 77. Started the test VM and read back its two vCPUs, maximum RAM, MAC and active direct interface.",
+    "While running, saved a bridge connection and 192 MiB of fixed memory. Active and saved definitions showed the expected differences before shutdown.",
+    "After a full stop/start, the active configuration reported 192 MiB, the reviewed Linux bridge and the original MAC. Namespaced VM metadata survived.",
+    "The real WebGUI displayed the editable RAM defaults, host VLAN options, library details and per-selection blockers. No hardware task was submitted on the protected host VM."
+  ],
+  "limits": [
+    "The diskless fixture had no guest balloon driver. Its initial active RAM remained at the configured maximum. Guest packet delivery was not exercised."
+  ],
+  "browserTestsPassed": 67
+}

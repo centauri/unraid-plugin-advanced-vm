@@ -1,0 +1,16 @@
+{
+  "release": "2026.11.16m",
+  "packageSHA256": "131d19c239dc61639cff9aae5a2f76d799b7ad38e909b75440546c8a79507814",
+  "environment": "Isolated Unraid 7.3.4 outer kernel, private pool, libvirt registry and network namespace. Nested diskless Linux guests with PCI or PCIe and independent bridge and tagged-trunk peers.",
+  "scenario": "tests/integration/remove-network-scenario",
+  "observations": [
+    "A running VirtIO adapter on bridge access VLAN 23 disappeared from live XML and the kernel bridge after a live-only removal. The VLAN peer lost connectivity. The saved definition remained byte-identical and restored the adapter after a full stop/start.",
+    "A separate VirtIO macvtap adapter was removed live and saved on uplink.23. Its tap disappeared, the parent VLAN remained, unrelated guest traffic still passed, and the adapter stayed absent after restart.",
+    "Saved-only removal of a bridge access-VLAN adapter preserved the working path until restart.",
+    "On Q35, a VirtIO macvtap attached directly to the PCIe root had only saved removal available. Live and combined previews were rejected. Tagged traffic worked until the next full start.",
+    "Running E1000 and E1000e adapters on the direct VLAN were each removed and verified in both definitions. The independent bridge path remained reachable at every check.",
+    "With guest ACPI disabled, a combined removal entered recovery_required while the adapter remained present. The running domain ID, independent connection and inactive XML were preserved."
+  ],
+  "browser": "73 tests passed, including per-MAC scope selection, source and VLAN review, stale review invalidation, and last-adapter guidance.",
+  "limits": "Native tests used isolated Linux guests. Windows unplug behavior and physical switches were not exercised."
+}

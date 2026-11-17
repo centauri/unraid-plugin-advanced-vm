@@ -1,0 +1,71 @@
+{
+  "release": "2026.11.15e",
+  "unraid": "7.3.4",
+  "service": "2026.11.15e-dev",
+  "packageSHA256": "ab653ca6b143a076a911bb24dd509c68540bd841b8022ea73a595c3d1ac05449",
+  "repeatBuildMatched": true,
+  "localChecks": [
+    "Go race suite",
+    "go vet",
+    "TypeScript types",
+    "native locale sources",
+    "package structure",
+    "PHP gateway/CSRF",
+    "WebGUI assets"
+  ],
+  "chromiumFixtureScenarios": 38,
+  "nativeTests": {
+    "driver": "private embedded libvirt on the Unraid host",
+    "productionVMsUsedInMutationTests": 0,
+    "passLines": [
+      "--- PASS: TestNativeLinuxAgent (12.84s)",
+      "--- PASS: TestNativeLiveProtection (7.49s)",
+      "--- PASS: TestNativeCatalogueStorage (0.00s)"
+    ],
+    "scheduledRotation": {
+      "schedulerClock": "Advanced in the test process to four daily occurrences, without changing the host clock. Each occurrence submitted through the durable job engine.",
+      "format": "Linux KVM / ext4 / external QCOW2 over RAW",
+      "created": 4,
+      "keep": 2,
+      "verifiedRetainedGuestFiles": [
+        "GENERATION_3",
+        "GENERATION_4"
+      ],
+      "verifiedCurrentGuestFile": "CURRENT_GUEST",
+      "verification": "Independent qemu-img flatten and offline debugfs read for each state. Native catalogue retained the correct two points and parent links. Removed overlays were absent.",
+      "longRunningCommit": "Observed an active interior block commit on the real host with bandwidth throttled in the fixture."
+    },
+    "multiDiskRotation": [
+      "A reduced keep count left existing points intact until the next successful capture. One later capture retired two older points across RAW and QCOW2 disks.",
+      "A stopped second domain referencing the original base blocked admission before creating a replacement point.",
+      "An injected interruption between two disk commits preserved both retired-candidate files. Inspection refused acknowledgement and the next creation was blocked.",
+      "A younger managed point could not be retired manually."
+    ],
+    "nativeLocaleMessages": 479
+  },
+  "installedHost": {
+    "nativeManifestInstalled": true,
+    "configurationPreserved": true,
+    "noopApplyPreservedContentAndTimestamp": true,
+    "inventoryVMCount": 9,
+    "completedBackupSets": 2,
+    "priorBackupInventoryMatched": true,
+    "allVMStatesAndDefinitionsUnchanged": true,
+    "scheduleHistoryPreserved": true,
+    "serviceLeftRunning": true,
+    "allowChanges": false,
+    "snapshotPolicies": 0,
+    "enabledSnapshotSchedules": 0
+  },
+  "storage": {
+    "statePool": "ssd-pool",
+    "backupPool": "data-pool",
+    "privateSSDTestDirectoriesRemoved": 14,
+    "existingBootConfigChangedDuringChecks": false
+  },
+  "validationBoundary": [
+    "Unraid 7.3.4",
+    "Private guest disk checkpoints and specific interruption points",
+    "Additional Unraid releases, real host power loss and the 24-hour boot write measurement remain unverified."
+  ]
+}

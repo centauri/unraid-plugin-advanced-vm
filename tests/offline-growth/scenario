@@ -1,0 +1,204 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]] || exit 64
+[[ -z $(virsh list --all --uuid) && -f /lab/lockprobe && ! -e /usr/bin/qemu-img.original ]] || exit 64
+real=/usr/bin/virsh
+format=initialization
+pool=${OFFLINE_GROW_TEST_POOL:-/mnt/ssd-pool}
+[[ $pool == /mnt/ssd-pool || $pool == /mnt/lab-zfs ]] || exit 64
+mkdir -pm700 "$pool/domains"
+mkdir -p /mnt/user
+ln -s "../${pool##*/}/domains" /mnt/user/domains
+mv /usr/bin/qemu-img /usr/bin/qemu-img.original
+install -m 0755 /lab/image-interlock /usr/bin/qemu-img
+socket=/run/unraid-advanced-vm/api.sock
+serial=/run/growth-guest.log
+trap 'echo "OFFLINE_FAIL $format line=$LINENO"; tail -5 "$serial" 2>/dev/null || true; exit 1' ERR
+
+get() {
+    curl -fsS --max-time 30 --unix-socket "$socket" "http://localhost/v1?resource=$1"
+}
+request() {
+    curl -sS --max-time 60 --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1
+}
+plan() {
+    jq -nc --arg vm "$id" --arg size "$1" \
+        '{action:"plan",change:{kind:"disk.grow",vmId:$vm,mode:"offline",target:"vda",value:$size}}' | request
+}
+submit() {
+    jq -c '{action:"submit",planId:.id,key:.id}' | request | jq -er .id
+}
+wait_job() {
+    local job=$1 record state attempt
+    for ((attempt=0; attempt<90; attempt++)); do
+        record=$(get tasks | jq -ce --arg id "$job" '.[]|select(.id==$id)')
+        state=$(jq -r '.state' <<<"$record")
+        case $state in
+            queued|running|verifying) sleep .3 ;;
+            *) echo "$record"; return 0 ;;
+        esac
+    done
+    return 1
+}
+expect_guest() {
+    local pattern=$1 attempt line
+    for ((attempt=0; attempt<240; attempt++)); do
+        if [[ -f $serial ]]; then
+            if grep -aq GROW_GUEST_FAIL "$serial"; then return 1; fi
+            if line=$(grep -aoE "$pattern" "$serial" | tail -1); then echo "$line"; return 0; fi
+        fi
+        sleep .25
+    done
+    return 1
+}
+wait_for_stop() {
+    local attempt
+    for ((attempt=0; attempt<80; attempt++)); do
+        if [[ $("$real" domstate "$id") == 'shut off' ]]; then return 0; fi
+        sleep .25
+    done
+    return 1
+}
+
+wait_held() {
+    for ((i=0;i<150;i++)); do [[ ! -e /run/offline-held ]] || return 0; sleep .05; done
+    get tasks | jq -c --arg id "$job" '.[]|select(.id==$id)|{state,stage,code,message}'
+    return 1
+}
+clear_arm() { rm -f /run/offline-{arm,held,release}; }
+resolve() {
+    local rev
+    rev=$(jq -nc --arg id "$job" '{action:"inspect",jobId:$id}' | request | jq -er .revision)
+    jq -nc --arg id "$job" --arg rev "$rev" '{action:"resolve",jobId:$id,revision:$rev}' | request | jq -e '.resolved' >/dev/null
+}
+plan_ok() {
+    local p
+    p=$(plan "$1")
+    if ! jq -e '.id' >/dev/null <<<"$p"; then echo "$p" >&2; return 1; fi
+    echo "$p"
+}
+for format in raw qcow2; do
+    id=$(cat /proc/sys/kernel/random/uuid)
+    disk=/mnt/user/domains/$format.img
+    qemu-img create -q -f "$format" "$disk" 32M
+    qemu-io -f "$format" -c 'write -P 0x5a 1M 512' -c 'write -P 0xa5 30M 512' "$disk" >/dev/null
+    cat >/run/grow.xml <<EOF
+<domain type='kvm'>
+  <name>Grow-$format</name><uuid>$id</uuid><memory unit='MiB'>256</memory><vcpu>1</vcpu>
+  <os><type arch='x86_64' machine='pc'>hvm</type><kernel>/lab/grow-kernel</kernel>
+    <initrd>/lab/grow-initrd.gz</initrd><cmdline>console=ttyS0 panic=0 avm_verify=0</cmdline></os>
+  <features><acpi/><apic/></features>
+  <devices>
+    <disk type='file' device='disk'><driver name='qemu' type='$format'/>
+      <source file='$disk'/><target dev='vda' bus='virtio'/></disk>
+    <serial type='file'><source path='$serial' append='off'/><target port='0'/></serial>
+  </devices>
+</domain>
+EOF
+    "$real" define /run/grow.xml
+
+    xmlhash=$(virsh dumpxml "$id" --inactive | sha256sum)
+    get vms | jq -e '.[0].capabilities["disk.grow"].modes==["offline"] and .[0].saved.disks[0].offlineGrow' >/dev/null
+    plan_ok 67108864 >/dev/null
+    for size in 16777216 33554432 33554433; do plan "$size" | jq -e '.error and (.id==null)' >/dev/null; done
+    ln "$disk" "$disk.link"
+    plan 67108864 | jq -e '.error|contains("hard-linked")' >/dev/null
+    rm "$disk.link"
+    virsh start "$id" --paused
+    virsh managedsave "$id"
+    [[ $(virsh domstate "$id") == 'shut off' ]]
+    plan 67108864 | jq -e '.error|contains("managed-save")' >/dev/null
+    virsh managedsave-remove "$id"
+    # A second VM reference, including an exclusive-share alias, must block the operation.
+    other=$(cat /proc/sys/kernel/random/uuid)
+    sed -e "s/$id/$other/" -e "s/Grow-$format/Other-$format/" -e "s@/mnt/user/domains@$pool/domains@" /run/grow.xml >/run/other.xml
+    virsh define /run/other.xml >/dev/null
+    plan 67108864 | jq -e '.error|contains("referenced")' >/dev/null
+    virsh undefine "$other" >/dev/null
+    # A checkpoint in Unraid's catalogue can reference a disk independently of libvirt metadata.
+    catalog=/etc/libvirt/qemu/snapshotdb/Grow-$format
+    mkdir "$catalog"
+    top="$pool/domains/catalog-$format.qcow2"
+    qemu-img create -q -f qcow2 -F "$format" -b "$disk" "$top"
+    jq -nc --arg top "$top" --arg base "$disk" --arg dir "$pool/domains" \
+      '{checkpoint:{name:"checkpoint",method:"QEMU",parent:"Base",state:"shutoff",desc:null,creationtime:"123",primarypath:$dir,memory:{"@attributes":{snapshot:"no"}},backing:{vda:[$top,$base],rvda:[$base,$top]},disks:[{"@attributes":{name:"vda",snapshot:"external",type:"file"},driver:{"@attributes":{type:"qcow2"}},source:{"@attributes":{file:$top}}}]}}' >"$catalog/snapshots.db"
+    plan 67108864 | jq -e '.error|contains("referenced")' >/dev/null
+    rm "$catalog/snapshots.db" "$top"; rmdir "$catalog"
+    if [[ $format == qcow2 ]]; then
+        mv "$disk" "$disk.base"
+        qemu-img create -q -f qcow2 -F qcow2 -b "$disk.base" "$disk"
+        plan 67108864 | jq -e '.error and (.id==null)' >/dev/null
+        mv -f "$disk.base" "$disk"
+        qemu-img snapshot -c checkpoint "$disk"
+        plan 67108864 | jq -e '.error and (.id==null)' >/dev/null
+        qemu-img snapshot -d checkpoint "$disk"
+    fi
+    # A same-name replacement between review and submission remains untouched.
+    prev=$(plan_ok 67108864)
+    mv "$disk" "$disk.kept"
+    cp "$disk.kept" "$disk"
+    job=$(submit <<<"$prev")
+    wait_job "$job" | jq -e '.state=="recovery_required" or .state=="failed"' >/dev/null
+    [[ $(qemu-img info --output=json "$disk" | jq '."virtual-size"') == 33554432 ]]
+    if [[ $(wait_job "$job" | jq -r .state) == recovery_required ]]; then resolve; fi
+    mv -f "$disk.kept" "$disk"
+    # Native start wins after the worker's final preflight, before qemu-img opens the file.
+    prev=$(plan_ok 67108864)
+    echo before >/run/offline-arm
+    job=$(submit <<<"$prev")
+    wait_held
+    virsh start "$id" --paused
+    touch /run/offline-release
+    wait_job "$job" | jq -e '.state=="recovery_required"' >/dev/null
+    [[ $(virsh domblkinfo "$id" vda | awk '/Capacity:/{print $2}') == 33554432 ]]
+    [[ $(virsh domstate "$id") == paused ]]
+    plan 67108864 | jq -e '.error and (.id==null)' >/dev/null
+    virsh destroy "$id"
+    clear_arm
+    resolve
+    echo "OFFLINE_START_WON $format bytes=33554432"
+    # A legitimate larger offline resize after final preflight cannot be reversed.
+    prev=$(plan_ok 67108864)
+    echo before >/run/offline-arm
+    job=$(submit <<<"$prev")
+    wait_held
+    /usr/bin/qemu-img.original resize -f "$format" "$disk" 80M
+    qemu-io -f "$format" -c 'write -P 0xb6 72M 512' "$disk" >/dev/null
+    touch /run/offline-release
+    wait_job "$job" | jq -e '.state=="recovery_required"' >/dev/null
+    clear_arm
+    [[ $(qemu-img info --output=json "$disk" | jq '."virtual-size"') == 83886080 ]]
+    qemu-io -f "$format" -c 'read -P 0xb6 72M 512' "$disk" >/dev/null
+    resolve
+    echo "OFFLINE_LARGER_WON $format bytes=83886080"
+    # Pause the real qemu-img while its image lock is held and attempt a native start.
+    qemu-img convert -f "$format" -O raw "$disk" "$pool/before-$format.raw"
+    prev=$(plan_ok 100663296)
+    jq -e '.beforeScopes.offline.value=="83886080"' <<<"$prev" >/dev/null
+    echo locked >/run/offline-arm
+    job=$(submit <<<"$prev")
+    wait_held
+    if virsh start "$id" --paused >/run/start-result 2>&1; then echo "Native start unexpectedly succeeded"; exit 1; fi
+    grep -Eqi 'lock|another process' /run/start-result
+    touch /run/offline-release
+    row=$(wait_job "$job"); echo "OFFLINE_JOB $format $(jq -c '{state,stage,code}' <<<"$row")"
+    jq -e '.state=="succeeded" and .savedVerified==true' <<<"$row" >/dev/null
+    clear_arm
+    [[ $(virsh domstate "$id") == 'shut off' && $(virsh dumpxml "$id" --inactive | sha256sum) == "$xmlhash" ]]
+    qemu-img convert -f "$format" -O raw "$disk" "$pool/after-$format.raw"
+    [[ $(stat -c %s "$pool/after-$format.raw") == 100663296 ]]
+    cmp -n 83886080 "$pool/before-$format.raw" "$pool/after-$format.raw"
+    qemu-io -f "$format" -c 'read -P 0 80M 16M' "$disk" >/dev/null
+    virsh start "$id"
+    expect_guest 'GROW_STOP seq=[0-9]+'
+    wait_for_stop
+    sed 's/avm_verify=0/avm_verify=1/' /run/grow.xml >/run/cold.xml
+    virsh define /run/cold.xml >/dev/null
+    virsh start "$id"
+    expect_guest 'GROW_COLD bytes=100663296 validSequence=[0-9]+ sentinels=4'
+    wait_for_stop
+    virsh undefine "$id"
+    echo "OFFLINE_PASS $format previousBytes=83886080 newBytes=100663296"
+done

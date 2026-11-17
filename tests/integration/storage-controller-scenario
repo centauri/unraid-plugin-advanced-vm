@@ -1,0 +1,169 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Run only inside the isolated, uplink-free Unraid acceptance VM.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]]
+[[ -z $(virsh list --all --uuid) && -z $(ip route show default) ]]
+trap 'echo "DISK_SCENARIO_FAIL line=$LINENO"; tail -15 /run/disk-guest.log 2>/dev/null || true' ERR
+id=$(cat /proc/sys/kernel/random/uuid)
+dir=/mnt/ssd-pool/domains/disk-device-test
+[[ $(findmnt -n -T "${dir%/*}" -o TARGET) == /mnt/ssd-pool ]]
+mkdir -m700 "$dir"
+primary=$dir/system.raw
+raw=$dir/secondary.raw
+qcow=$dir/secondary.qcow2
+for image in system raw qcow; do
+    truncate -s 4M "$dir/$image.fixture"
+done
+printf 'AVM-BOOT' | dd of="$dir/system.fixture" conv=notrunc status=none
+printf 'AVM-RAW1' | dd of="$dir/raw.fixture" conv=notrunc status=none
+printf 'AVM-COW1' | dd of="$dir/qcow.fixture" conv=notrunc status=none
+cp "$dir/system.fixture" "$primary"
+cp "$dir/raw.fixture" "$raw"
+qemu-img convert -f raw -O qcow2 "$dir/qcow.fixture" "$qcow"
+guest=/run/attach-init
+mkdir -p "$guest"/{dev,proc,sys,bin,modules}
+for cmd in bash mount insmod dd head sleep; do
+    path=$(type -P "$cmd")
+    cp -L "$path" "$guest/bin/$cmd"
+    while read -r lib; do cp --parents -L "$lib" "$guest"; done < <(ldd "$path" | awk '{for(i=1;i<=NF;i++) if($i ~ /^\//) print $i}')
+done
+for f in /lab/nicmodules/*.ko; do [[ ! -f $f ]] || cp "$f" "$guest/modules/"; done
+cat >"$guest/init" <<'GUEST'
+#!/bin/bash
+set -e
+export PATH=/bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+exec >/dev/ttyS0 2>&1
+for module in /modules/*.ko; do [[ ! -f $module ]] || insmod "$module"; done
+echo DISK_GUEST_READY
+declare -A last
+while true; do
+    unset present
+    declare -A present
+    for path in /sys/class/block/vd? /sys/class/block/sd?; do
+        dev=/dev/${path##*/}
+        [[ -b $dev ]] || continue
+        marker=$(head -c 8 "$dev" 2>/dev/null) || continue
+        case $marker in AVM-RAW1|AVM-COW1|AVM-BOOT) ;; *) continue;; esac
+        present[$marker]=1
+        [[ -z ${last[$marker]:-} ]] || continue
+        if [[ $marker != AVM-BOOT && $dev == /dev/vd? ]]; then
+            printf 'verified-%s' "$marker" | dd of="$dev" bs=512 seek=1 conv=notrunc,fsync status=none || continue
+        fi
+        last[$marker]=1
+        echo "GUEST_PRESENT $marker"
+    done
+    for marker in "${!last[@]}"; do
+        [[ -n ${present[$marker]:-} ]] || { unset 'last[$marker]'; echo "GUEST_ABSENT $marker"; }
+    done
+    sleep .25
+done
+GUEST
+chmod 0755 "$guest/init"
+(cd "$guest" && find . -print0 | cpio --null -o -H newc --quiet | gzip -1) >/lab/attach-initrd
+cat >/run/disk-vm.xml <<XML
+<domain type='kvm'><name>Disk devices lab</name><uuid>$id</uuid><memory unit='MiB'>384</memory><vcpu>1</vcpu>
+<features><acpi/><apic/></features><os><type arch='x86_64' machine='q35'>hvm</type><kernel>/lab/grow-kernel</kernel><initrd>/lab/attach-initrd</initrd><cmdline>console=ttyS0 rdinit=/init panic=1</cmdline></os>
+<devices><controller type='pci' index='0' model='pcie-root'/><controller type='pci' index='1' model='pcie-root-port'/><controller type='pci' index='2' model='pcie-root-port'/><controller type='pci' index='3' model='pcie-root-port'/><controller type='pci' index='4' model='pcie-root-port'/><disk type='file' device='disk'><driver name='qemu' type='raw'/><source file='$primary'/><target dev='vda' bus='virtio'/><boot order='1'/><address type='pci' domain='0' bus='0' slot='0x15' function='0'/></disk><serial type='file'><source path='/run/disk-guest.log'/><target port='0'/></serial></devices></domain>
+XML
+start_guest(){
+    : >/run/disk-guest.log
+    virsh start "$id"
+    for i in {1..240};do grep -aFq 'GUEST_PRESENT AVM-BOOT' /run/disk-guest.log && return 0; sleep .25;done
+    return 1
+}
+virsh define --validate /run/disk-vm.xml
+socket=/run/unraid-advanced-vm/api.sock
+get(){ curl -fsS --max-time 30 --unix-socket "$socket" "http://localhost/v1?resource=$1"; }
+post(){ curl -sS --max-time 30 --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+inventory(){ get vms | jq -ce --arg id "$id" '.[]|select(.uuid==$id)'; }
+execute(){
+    local p=$1 response job j
+    jq -e .id <<<"$p" >/dev/null || { echo "$p";return 1; }
+    response=$(jq -c '{action:"submit",planId:.id,key:.id}' <<<"$p" | post)
+    job=$(jq -er .id <<<"$response") || { echo "$response";return 1; }
+    for i in {1..100};do
+        j=$(get tasks | jq -ce --arg job "$job" '.[]|select(.id==$job)')
+        case $(jq -r .state <<<"$j") in
+            succeeded) jq -e --arg m "$(jq -r .change.mode <<<"$p")" '.liveVerified==($m!="config") and .savedVerified==($m!="live")' <<<"$j" >/dev/null; return;;
+            queued|running|verifying) sleep .2;;
+            *) echo "$j"; virsh domblklist "$id"; return 1;;
+        esac
+    done
+    return 1
+}
+storage_plan(){
+ jq -nc --arg id "$id" --arg kind "$1" --arg mode "$2" --arg target "$3" --arg val "$4" --arg fmt "$5" --arg slot "$6" --argjson size "${7:-0}" '{action:"plan",change:{vmId:$id,kind:$kind,mode:$mode,target:$target,value:$val,format:$fmt,extra:$slot,capacityMiB:$size}}' | post
+}
+ok(){ execute "$(storage_plan "$@")"; }
+reject(){ storage_plan "$@" | jq -e '.error and (.id|not)' >/dev/null; }
+# The storage editing scenario reuses the same isolated guest and API assertions.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
+pci=$(inventory | jq -er '.saved.diskSlots[0]')
+ok controller.add config 0 scsi "" "$pci"
+inventory | jq -e --arg pci "$pci" '.saved.controllers[] | select(.id=="scsi:0" and .model=="virtio-scsi" and .pci==$pci)' >/dev/null
+echo VERIFIED_SCSI_CONTROLLER
+ok disk.create config sda "$dir/new disk.raw" raw scsi:0/0:0:0 32
+qemu-img info --output=json "$dir/new disk.raw" | jq -e '.format=="raw" and ."virtual-size"==33554432'
+reject disk.create config sdb "$dir/new disk.raw" raw scsi:0/0:1:0 64
+reject disk.create config sdb "$dir/duplicate.raw" raw scsi:0/0:0:0 32
+reject disk.create config sdb "/boot/unsafe.raw" raw scsi:0/0:1:0 32
+[[ ! -e /boot/unsafe.raw && ! -e "$dir/duplicate.raw" ]]
+racefile="$dir/claimed.raw"
+review=$(storage_plan disk.create config sdb "$racefile" raw scsi:0/0:1:0 32)
+jq -e .id <<<"$review" >/dev/null
+printf 'existing guest data' >"$racefile"
+submission=$(jq -c '{action:"submit",planId:.id,key:.id}' <<<"$review"|post)
+if job=$(jq -er .id <<<"$submission"); then
+ for i in {1..80}; do
+  state=$(get tasks|jq -er --arg id "$job" '.[]|select(.id==$id)|.state')
+  case "$state" in queued|running|verifying) sleep .25;; *) break;; esac
+ done
+ [[ $state == failed ]]
+else jq -e .error <<<"$submission" >/dev/null; fi
+[[ $(cat "$racefile") == 'existing guest data' ]]
+inventory|jq -e '[.saved.disks[]|select(.target=="sdb")]|length==0'
+echo VERIFIED_RAW_COLLISION_OCCUPIED_PORT_AND_FLASH_GUARD
+ok disk.connect config sdb "$qcow" qcow2 scsi:0/0:1:0
+ok media.add config sdc "" "" sata:0/0:0:2
+inventory | jq -e '.saved.optical[]|select(.controller=="sata:0" and .position=="0:0:2" and .source=="")'
+iso="$dir/installer.iso"
+truncate -s 1M "$iso"
+printf '\001CD001\001' | dd of="$iso" bs=2048 seek=16 conv=notrunc status=none
+ok media.mount config sdc "$iso" "" ""
+inventory | jq -e --arg iso "$iso" '.saved.optical[]|select(.source==$iso)'
+ok media.eject config sdc "" "" ""
+ok media.add config sdd "$iso" "" sata:0/0:0:3
+echo VERIFIED_EMPTY_TRAY_MOUNT_EJECT_AND_SECOND_DRIVE_WITH_ISO
+start_guest
+boot=$(virsh domid "$id")
+slot=$(inventory|jq -er '.active.diskHotplugSlots[0]')
+controller=$(inventory |jq -er --arg pos "$slot" '.active.controllers[]|select((.free//[])|index($pos))|.id')
+ok disk.create both vdb "$dir/live.qcow2" qcow2 "$controller/$slot" 48
+inventory | jq -e --arg ctrl "$controller" --arg pos "$slot" '[.active,.saved]|all(.[];[.disks[]|select(.target=="vdb" and .controller==$ctrl and .position==$pos)]|length==1)'
+virsh domblkinfo "$id" vdb | awk '/Capacity:/ {if($2==50331648)ok=1}END{exit !ok}'
+[[ $(virsh domid "$id") == "$boot" ]]
+echo VERIFIED_LIVE_QCOW2_CAPACITY_AND_PERSISTENT_PCI_ADDRESS
+
+virsh destroy "$id"
+qemu-img info --output=json "$dir/live.qcow2" | jq -e '.format=="qcow2" and ."virtual-size"==50331648'
+start_guest
+virsh domblkinfo "$id" vdb | awk '/Capacity:/{if($2==50331648)ok=1}END{exit !ok}'
+virsh destroy "$id"
+echo VERIFIED_COLD_BOOT_WITH_CREATED_DISKS
+# A conventional PCI machine can acquire AHCI without replacing its original definition.
+id=$(cat /proc/sys/kernel/random/uuid)
+cat >/run/legacy.xml <<XML
+<domain type='kvm'><name>Conventional PCI storage test</name><uuid>$id</uuid><memory unit='MiB'>256</memory><vcpu>1</vcpu><os><type arch='x86_64' machine='pc'>hvm</type></os><devices><controller type='pci' index='0' model='pci-root'/></devices></domain>
+XML
+virsh define --validate /run/legacy.xml
+pci=$(inventory | jq -er '.saved.diskSlots[0]')
+ok controller.add config 0 sata "" "$pci"
+ok media.add config sda "" "" sata:0/0:0:0
+virsh start "$id"
+inventory | jq -e '.active.optical[]|select(.controller=="sata:0" and .position=="0:0:0")'
+echo VERIFIED_PCI_AHCI_CONTROLLER_WITH_CDROM

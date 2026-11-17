@@ -1,0 +1,13 @@
+{
+  "release": "2026.11.16w",
+  "packageSHA256": "df623081ca2558cadc80171d64eb94339c283db756b048bd8622d2c1e5991616",
+  "baseChecks": "vm-controls-2026-11-16v.json",
+  "nativeHost": "Unraid 7.3.4",
+  "agentVerification": {
+    "Windows": "RDP address matched the guest agent interface inventory.",
+    "Linux": "RDP address matched the guest agent interface inventory."
+  },
+  "installedService": "For a running Windows VM and Linux VM the RDP endpoint returned an address present in the interface inventory of the guest agent.",
+  "userInterface": "The native WebGUI and PHP gateway are byte-identical to the browser-tested build. Its VNC viewer was opened inside a VM tab and closed successfully.",
+  "protectedVM": "Original inactive definition, native snapshot catalogue, disk chain and saved plugin settings compared before and after the native install."
+}

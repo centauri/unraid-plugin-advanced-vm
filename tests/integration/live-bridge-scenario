@@ -1,0 +1,147 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Only the disposable outer Unraid kernel has these lab paths and private registry.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]]
+[[ -z $(virsh list --all --uuid) && -z $(ip route show default) ]]
+trap 'echo "NETWORK_LAB_FAIL line=$LINENO"; tail -12 /run/net-guest.log 2>/dev/null || true' ERR
+id=$(cat /proc/sys/kernel/random/uuid)
+mac=52:54:00:42:00:17
+ip link add br-flat type bridge
+ip link add br-vlan type bridge vlan_filtering 1
+for name in br-flat br-vlan; do ip link set "$name" up; done
+# Distinct peer IPs avoid carrying a stale ARP mapping between isolated segments.
+for segment in flat 1 23 77; do
+    ip netns add "peer-$segment"
+    ip link add "port-$segment" type veth peer name guestpeer
+    ip link set guestpeer netns "peer-$segment"
+    bridge=br-vlan; [[ $segment != flat ]] || bridge=br-flat
+    ip link set "port-$segment" master "$bridge"
+    if [[ $segment == 23 || $segment == 77 ]]; then
+        /usr/sbin/bridge vlan del dev "port-$segment" vid 1
+        /usr/sbin/bridge vlan add dev "port-$segment" vid "$segment" pvid untagged
+    fi
+    ip link set "port-$segment" up
+    ip -n "peer-$segment" link set guestpeer up
+    peer_ip=$segment; [[ $segment != flat ]] || peer_ip=10
+    ip -n "peer-$segment" address add "192.0.2.$peer_ip/24" dev guestpeer
+done
+ip link add link bond0 name bond0.23 type vlan id 23
+ip link set bond0.23 up
+# Boot an actual Linux guest with virtio-net, IP and ICMP. No disks or routed uplink.
+guest=/run/bridge-init
+mkdir -p "$guest"/{dev,proc,sys,bin,modules}
+for cmd in bash mount insmod ip sleep; do
+    path=$(type -P "$cmd")
+    cp -L "$path" "$guest/bin/$cmd"
+    while read -r lib; do cp --parents -L "$lib" "$guest"; done < <(ldd "$path" | awk '{for(i=1;i<=NF;i++) if($i ~ /^\//) print $i}')
+done
+cp /lab/nicmodules/*.ko "$guest/modules/"
+cat > "$guest/init" <<'GUEST'
+#!/bin/bash
+set -e
+export PATH=/bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+exec >/dev/ttyS0 2>&1
+for module in /modules/*.ko; do insmod "$module"; done
+ip link set lo up
+ip link set eth0 up
+ip address add 192.0.2.2/24 dev eth0
+read -r boot </proc/sys/kernel/random/boot_id
+echo "BRIDGE_GUEST_READY $boot"
+exec sleep infinity
+GUEST
+chmod 0755 "$guest/init"
+(cd "$guest" && find . -print0 | cpio --null -o -H newc --quiet | gzip -1) >/lab/net-initrd
+cat >/run/bridge-vm.xml <<XML
+<domain type='kvm'><name>Live network test</name><uuid>$id</uuid><memory unit='MiB'>384</memory><vcpu>1</vcpu>
+<features><acpi/><apic/></features><os><type arch='x86_64' machine='pc'>hvm</type><kernel>/lab/grow-kernel</kernel><initrd>/lab/net-initrd</initrd><cmdline>console=ttyS0 rdinit=/init panic=1</cmdline></os>
+<devices><interface type='bridge'><mac address='$mac'/><source bridge='br-flat'/><model type='virtio'/></interface><serial type='file'><source path='/run/net-guest.log'/><target port='0'/></serial></devices></domain>
+XML
+start_guest(){
+    # A separate serial log makes readiness specific to this boot, including after link changes.
+    : >/run/net-guest.log
+    virsh start "$id"
+    for i in {1..240};do
+        if grep -aq BRIDGE_GUEST_READY /run/net-guest.log;then return 0;fi
+        sleep .25
+    done
+    tail -30 /run/net-guest.log;return 1
+}
+virsh define --validate /run/bridge-vm.xml
+start_guest
+socket=/run/unraid-advanced-vm/api.sock
+get(){ curl -fsS --max-time 30 --unix-socket "$socket" "http://localhost/v1?resource=$1"; }
+post(){ curl -sS --max-time 30 --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+plan(){ jq -nc --arg id "$id" --arg mode "$1" --arg dest "$2" --arg vlan "$3" --arg mac "$mac" '{action:"plan",change:{kind:"nic.bridge",vmId:$id,mode:$mode,target:$mac,value:$dest,extra:$vlan}}' | post; }
+edit(){
+    local p resp job j
+    p=$(plan "$@"); jq -e '.id' >/dev/null <<<"$p" || { echo "$p";return 1; }
+    resp=$(jq -c '{action:"submit",planId:.id,key:.id}' <<<"$p" | post)
+    job=$(jq -er .id <<<"$resp") || { echo "$resp";return 1; }
+    for i in {1..100}; do
+        j=$(get tasks | jq -ce --arg id "$job" '.[]|select(.id==$id)')
+        case $(jq -r .state <<<"$j") in
+          succeeded) jq -e --arg m "$1" '.liveVerified==($m!="config") and .savedVerified==($m!="live")' <<<"$j" >/dev/null;echo "NETWORK_EDIT $*";return 0;;
+          queued|running|verifying) sleep .15;; *) echo "$j"; virsh dumpxml "$id" | sed -n '/<interface /,/<\/interface>/p'; /usr/sbin/bridge -j vlan show;return 1;;
+        esac
+    done
+    return 1
+}
+traffic(){
+    local expected=$1
+    for i in {1..25};do ip netns exec "peer-$expected" ping -n -q -c1 -W1 192.0.2.2 >/dev/null && break;done
+    ip netns exec "peer-$expected" ping -n -q -c2 -W1 192.0.2.2 >/dev/null
+    for s in flat 1 23 77;do
+        if [[ $s != "$expected" ]] && ip netns exec "peer-$s" ping -n -q -c1 -W1 192.0.2.2 >/dev/null;then echo "unexpected traffic on $s";return 1;fi
+    done
+    echo "GUEST_TRAFFIC_ONLY $expected"
+}
+get networks | jq -e '.interfaces[]|select(.name=="br-vlan")|.accessVLAN' >/dev/null
+traffic flat
+first=$(virsh domid "$id")
+tap=$(virsh domiflist "$id" | awk '/52:54:00:42:00:17/{print $1}')
+edit live br-vlan ''
+traffic 1
+edit live br-vlan 23
+traffic 23
+get vms | jq -e --arg id "$id" '.[]|select(.uuid==$id)|.active.nics[0].bridgePort.vlan==23 and .saved.nics[0].bridge=="br-flat"'
+edit both br-vlan 77
+traffic 77
+edit live br-vlan ''
+traffic 1
+[[ $(virsh domid "$id") == "$first" && $(virsh domiflist "$id" | awk '/52:54:00:42:00:17/{print $1}') == "$tap" ]]
+echo 'SAME_RUNNING_INSTANCE_AND_TAP'
+plan live bond0.23 '' | jq -e '.error and (.id|not)' >/dev/null
+plan live br-flat 23 | jq -e '.error and (.id|not)' >/dev/null
+plan live br-vlan 4095 | jq -e '.error and (.id|not)' >/dev/null
+virsh destroy "$id"; start_guest
+traffic 77
+get vms | jq -e --arg id "$id" '.[]|select(.uuid==$id)|.active.nics[0].bridgePort.vlan==77 and .saved.nics[0].bridgePort.vlan==77'
+# Verify the direct-adapter fallback with a running macvtap fixture.
+virsh destroy "$id"
+sed "s/type='bridge'/type='direct'/; s/source bridge='br-flat'/source dev='bond0.23' mode='bridge'/" /run/bridge-vm.xml >/run/direct.xml
+virsh define --validate /run/direct.xml; virsh start "$id"
+plan live br-flat '' | jq -e '.error and (.id|not)' >/dev/null
+echo 'UNSUPPORTED_LIVE_TRANSITIONS_REJECTED'
+
+# Native libvirt on the disposable direct adapter also refuses a backing-device switch.
+virsh dumpxml "$id" | sed -n '/<interface type=.direct./,/<\/interface>/p' | sed "s/dev='bond0.23'/dev='bond0'/" >/run/direct-change.xml
+grep -q "source dev='bond0'" /run/direct-change.xml
+if virsh update-device "$id" /run/direct-change.xml --live > /run/direct-result 2>&1; then exit 1; fi
+grep -Ei 'unsupported|not supported|reconnect|cannot change' /run/direct-result
+virsh domiflist "$id" | grep -F bond0.23
+for model in e1000 e1000e; do
+    virsh destroy "$id"
+    sed "s/model type='virtio'/model type='$model'/" /run/bridge-vm.xml > /run/intel.xml
+    virsh define --validate /run/intel.xml;start_guest
+    first=$(virsh domid "$id")
+    traffic flat
+    edit both br-vlan 23
+    traffic 23
+    [[ $(virsh domid "$id") == "$first" ]]
+    echo "GUEST_MODEL_VERIFIED $model"
+done

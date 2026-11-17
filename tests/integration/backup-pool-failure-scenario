@@ -1,0 +1,79 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Disposable nested host with a separate virtual Btrfs backup device.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+fault=$1
+[[ $fault == full || $fault == lost ]]
+pool=/mnt/backup-pool
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* && -z $(ip route show default) ]]
+[[ $(findmnt -n -T "$pool" -o SOURCE) == /dev/vdc && $(virsh list --all --uuid) == "" ]]
+socket=/run/unraid-advanced-vm/api.sock
+post(){ curl -fsS --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+get(){ curl -fsS --unix-socket "$socket" "http://localhost/v1?resource=$1"; }
+id=$(cat /proc/sys/kernel/random/uuid)
+disk=/mnt/ssd-pool/domains/failure.raw
+dd if=/dev/urandom of="$disk" bs=1M count=24 status=none
+diskHash=$(sha256sum "$disk")
+cat >/run/failure.xml <<XML
+<domain type='kvm'><name>Backup pool fault</name><uuid>$id</uuid><memory unit='MiB'>128</memory><vcpu>1</vcpu><os><type arch='x86_64' machine='q35'>hvm</type></os><devices><disk type='file' device='disk'><driver name='qemu' type='raw'/><source file='$disk'/><target dev='sda' bus='sata'/></disk></devices></domain>
+XML
+virsh define --validate /run/failure.xml
+start(){
+ plan=$(jq -nc --arg id "$id" '{action:"plan",change:{kind:"backup.complete",mode:"stopped-full",vmId:$id,target:"",value:""}}'|post)
+ setid=$(jq -er .id <<<"$plan")
+ job=$(jq -c '{action:"submit",planId:.id,key:.id}' <<<"$plan"|post|jq -er .id)
+}
+wait_job(){
+ for i in {1..200};do
+  result=$(get tasks|jq -ce --arg job "$job" '.[]|select(.id==$job)')
+  state=$(jq -r .state <<<"$result")
+  case "$state" in queued|running|verifying) sleep .15;;*) return;;esac
+ done;return 1
+}
+start; wait_job
+[[ $state == succeeded ]]
+good="$pool/backups/set-$setid"
+(cd "$good" && sha256sum -- *) >/run/last-good.sha256
+# Pause only qemu-img convert, after the plugin has recorded its copy stage and
+# opened the destination. All normal reads and the first backup used stock QEMU.
+mv /usr/bin/qemu-img /usr/bin/qemu-img.lab-original
+cat >/usr/bin/qemu-img <<'HOOK'
+#!/bin/bash
+if [[ $1 == convert ]];then
+ touch /run/convert-entered
+ for i in {1..400}; do [[ -e /run/resume-convert ]] && break; sleep .1;done
+ [[ -e /run/resume-convert ]] || exit 79
+fi
+exec /usr/bin/qemu-img.lab-original "$@"
+HOOK
+chmod 0755 /usr/bin/qemu-img
+start
+for i in {1..150};do [[ -e /run/convert-entered ]] && break;sleep .1;done
+[[ -e /run/convert-entered ]]
+if [[ $fault == lost ]]; then
+ umount -l "$pool"
+ [[ $(findmnt -n -T "$pool" -o TARGET) != "$pool" && ! -e "$pool/backups" ]]
+else
+ # The virtual volume is exactly 512 MiB. This exhausts only that volume.
+ [[ $(blockdev --getsize64 /dev/vdc) == 536870912 ]]
+ if dd if=/dev/zero of="$pool/filler" bs=1M count=512 conv=fsync status=none 2>/run/full.log;then exit 1;fi
+ grep -q 'No space left on device' /run/full.log
+fi
+touch /run/resume-convert
+wait_job
+case "$state" in recovery_required|failed|partial) ;;*) echo "$result";exit 1;;esac
+if [[ $fault == lost ]];then
+ [[ ! -e "$pool/backups" ]];mount -t btrfs /dev/vdc "$pool"
+else
+ rm -- "$pool/filler";sync
+fi
+(cd "$good" && sha256sum -c /run/last-good.sha256)
+[[ $(sha256sum "$disk") == "$diskHash" && $(virsh domstate "$id") == "shut off" ]]
+[[ ! -e "$pool/backups/set-$setid/complete.json" ]]
+if [[ $state == recovery_required ]]; then
+ inspect=$(jq -nc --arg job "$job" '{action:"inspect",jobId:$job}'|post)
+ jq -e '.revision and .outcomes' <<<"$inspect" >/dev/null || { echo "$inspect"; false; }
+fi
+echo "POOL_FAULT_PASS $fault job=$state code=$(jq -r .code <<<"$result") source and last good set verified"
+

@@ -1,0 +1,72 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Only run in the isolated Unraid integration guest with its own libvirt registry.
+set -euo pipefail
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]]
+[[ -z $(virsh list --all --uuid) && -z $(ip route show default) ]]
+trap 'echo "CONTROL_FAILURE at line $LINENO"; tail -20 /run/power-serial 2>/dev/null || true' ERR
+id=$(cat /proc/sys/kernel/random/uuid)
+sock=/run/unraid-advanced-vm/api.sock
+post(){ curl -sS --max-time 20 --unix-socket "$sock" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+get(){ curl -fsS --max-time 20 --unix-socket "$sock" "http://localhost/v1?resource=$1"; }
+plan(){ jq -nc --arg vm "$id" --arg k "$1" --arg m "$2" --arg v "${3:-}" '{action:"plan",change:{vmId:$vm,kind:$k,mode:$m,target:"",value:$v}}'|post; }
+submit(){ jq -c '{action:"submit",planId:.id,key:.id}'|post; }
+execute(){
+ local review job key seen
+ review=$(plan "$@");key=$(jq -er '.id' <<<"$review") || { echo "$review";return 1; }
+ job=$(submit <<<"$review");job=$(jq -er '.id' <<<"$job") || return 1
+ for n in {1..270};do
+  seen=$(get tasks|jq -c --arg id "$job" '.[]|select(.id==$id)')
+  case $(jq -r '.state' <<<"$seen") in succeeded) echo "CONTROL_OK $1";return 0;; failed|partial|recovery_required) echo "$seen";return 1;; esac
+  sleep .5
+ done
+ return 1
+}
+mkdir -p /run/initrd/{dev,sys,proc,modules}
+cp /lab/power-init /run/initrd/init;chmod +x /run/initrd/init
+tar -xzf /lab/guest-modules.tgz -C /run/initrd/modules
+cp /usr/share/qemu/ovmf-x64/OVMF_VARS-pure-efi.fd /run/control-vars.fd
+(cd /run/initrd && find . -print0 | cpio --null -o -H newc --quiet | gzip -1) >/run/control-initrd.gz
+cat > /run/controls.xml <<XML
+<domain type='kvm'><name>Disposable control VM</name><uuid>$id</uuid><memory unit='MiB'>384</memory><vcpu>1</vcpu>
+<metadata><vmtemplate xmlns='unraid' webui='https://[VMNAME]:[PORT:8443]/guest'/><fixture xmlns='urn:test'>preserve me</fixture></metadata>
+<os><type arch='x86_64' machine='pc'>hvm</type><loader type='pflash' readonly='yes'>/usr/share/qemu/ovmf-x64/OVMF_CODE-pure-efi.fd</loader><nvram>/run/control-vars.fd</nvram><kernel>/lab/inner-kernel</kernel><initrd>/run/control-initrd.gz</initrd><cmdline>rdinit=/init console=ttyS0 panic=1</cmdline></os>
+<features><acpi/><apic/></features><devices><serial type='file'><source path='/run/power-serial' append='on'/><target port='0'/></serial>
+<graphics type='vnc' autoport='yes' websocket='-1' listen='127.0.0.1'/></devices></domain>
+XML
+virsh define --validate /run/controls.xml
+execute vm.autostart config true
+virsh list --all --autostart --uuid|grep -Fx "$id"
+execute vm.autostart config false
+[[ -z $(virsh list --all --autostart --uuid) ]]
+execute vm.title config 'Lab control title'
+execute vm.description config 'First description & <testing>'
+[[ $(virsh desc "$id" --title --config) == 'Lab control title' && $(virsh desc "$id" --config) == 'First description & <testing>' ]]
+review=$(plan vm.start power);jq -e '.id' <<<"$review"
+virsh desc "$id" --config --new-desc 'External change' >/dev/null
+submit <<<"$review"|jq -e '.error'
+[[ $(virsh domstate "$id") == 'shut off' ]]
+execute vm.start power
+for n in {1..100};do grep -q AVM_GUEST_READY /run/power-serial 2>/dev/null && break; sleep .5;done
+grep -q AVM_GUEST_READY /run/power-serial
+get "console&vmId=$id&view=browser"|jq -e '.protocol=="vnc" and .port>0'
+get "console&vmId=$id&view=remote"|jq -e '.protocol=="vnc" and .port>0'
+get "console&vmId=$id&view=webui"|jq -e '.url=="https://Disposable-control-VM:8443/guest"'
+execute vm.pause power
+[[ $(virsh domstate "$id") == paused ]]
+plan vm.shutdown power|jq -e '.error'
+execute vm.resume power
+[[ $(virsh domstate "$id") == running ]]
+execute vm.description config ''
+[[ ! $(virsh dumpxml --inactive "$id") =~ '<description>' ]]
+prior=$(virsh domid "$id")
+execute vm.restart power
+[[ $(virsh domid "$id") != "$prior" ]]
+for n in {1..100};do [[ $(grep -c AVM_GUEST_READY /run/power-serial) -ge 2 ]] && break; sleep .5;done
+[[ $(grep -c AVM_GUEST_READY /run/power-serial) -ge 2 ]]
+execute vm.shutdown power
+grep -q 'AVM_GUEST_ACPI_SHUTDOWN' /run/power-serial
+[[ $(virsh domstate "$id") == 'shut off' ]]
+virsh dumpxml --inactive "$id" |grep -F 'preserve me'
+plan vm.shutdown power|jq -e '.error'
+echo 'CONTROL_PASS start, pause, resume, guest ACPI shutdown, saved fields and stale review'

@@ -1,0 +1,21 @@
+{
+  "release": "2026.11.16k",
+  "packageSHA256": "5587cb2a2002869a08e2f88fe24c3b435589833aa48a66a9a413e9f2a4e3d579",
+  "environment": {
+    "unraid": "7.3.4",
+    "libvirt": "12.2.0",
+    "qemu": "10.2.3",
+    "network": "Private outer kernel and libvirt registry without an uplink. An inner diskless Linux guest and four isolated L2 peers."
+  },
+  "scenario": "tests/integration/live-bridge-scenario",
+  "observations": [
+    "The same running VirtIO domain and tap moved from an unfiltered bridge to a filtering bridge and from the bridge default to access VLAN 23, VLAN 77 and back to default.",
+    "Only the expected peer could ping the guest after each transition. Live-only left the inactive XML on the original bridge. Live and save wrote VLAN 77. After a subsequent live-only edit and full stop/start, the guest was again reachable exclusively on VLAN 77.",
+    "Running E1000 and E1000e guests each moved from the flat bridge to access VLAN 23. Live and saved verification completed, the domain ID remained the same and only the VLAN 23 peer could reach the guest.",
+    "A direct/macvtap destination, a VLAN on an unfiltered bridge and VLAN 4095 were rejected during preview. Native libvirt also refused the live change of a running direct interface's backing device.",
+    "Failure-injection tests cover a restarted guest, replacement bridge or TAP, stale saved XML after the live step, mismatched kernel VLAN membership, command timeout and journal failure. Inspection does not reapply the operation."
+  ],
+  "limits": [
+    "Synthetic isolated Linux guest and bridge peers. Physical switch configuration, guest DHCP renewal, Open vSwitch and trunks are outside this test."
+  ]
+}

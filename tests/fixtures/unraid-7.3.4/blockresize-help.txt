@@ -1,0 +1,14 @@
+  NAME
+    blockresize - Resize block device of domain.
+
+  SYNOPSIS
+    blockresize <domain> <path> [<size>] [--capacity]
+
+  DESCRIPTION
+    Resize block device of domain.
+
+  OPTIONS
+    [--domain] <string>  domain name, id or uuid
+    [--path] <string>  Fully-qualified path of block device
+    [--size] <number>  New size of the block device, as scaled integer (default KiB)
+    --capacity       resize to capacity of source (block device)

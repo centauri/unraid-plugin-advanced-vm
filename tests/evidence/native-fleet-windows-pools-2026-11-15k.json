@@ -1,0 +1,94 @@
+{
+  "release": "2026.11.15k",
+  "unraid": "7.3.4",
+  "packageSHA256": "368ed36d4484869d74f72bbad38b71145a273c969e93b4966b0e5eee39f71085",
+  "repeatBuildMatched": true,
+  "physicalPoolRelocation": {
+    "filesystems": [
+      "ssd-pool (ZFS)",
+      "data-pool (ZFS)"
+    ],
+    "route": [
+      "ssd-pool",
+      "data-pool",
+      "ssd-pool"
+    ],
+    "guest": "isolated Linux writer",
+    "diskFormat": "RAW",
+    "guestWritesFollowedBothPivots": true,
+    "bothRetainedSourcesStoppedChanging": true,
+    "coldStartUsedFinalDestination": true,
+    "nativeTest": "TestNativeAdvancedResources",
+    "nativeTestSeconds": 30.1
+  },
+  "windows": {
+    "guest": "Windows 10 IoT Enterprise LTSC 2021",
+    "build": 19044,
+    "qemuGuestAgent": "110.0.2",
+    "machine": "pc-i440fx-9.2",
+    "cpuModel": "qemu64",
+    "scope": "live only on an independent disposable disk and firmware copy with no network or passthrough",
+    "memory": {
+      "requestedMiB": 512,
+      "visibleKiBBefore": 4189020,
+      "visibleKiBAfter": 4713308,
+      "state": "succeeded",
+      "verification": "libvirt, guest-visible Win32_OperatingSystem.TotalVisibleMemorySize and a separate two-counter CIM query"
+    },
+    "cpu": [
+      {
+        "topology": "one socket, four possible cores",
+        "guestBefore": 2,
+        "hypervisorAfter": 3,
+        "guestAfter": 2,
+        "outcome": "recovery_required"
+      },
+      {
+        "topology": "two possible sockets with one core each",
+        "guestBefore": 1,
+        "hypervisorAfter": 2,
+        "guestAfter": 1,
+        "outcome": "recovery_required"
+      }
+    ],
+    "gracefulShutdownAndCleanup": true
+  },
+  "hostOverview": {
+    "production": {
+      "hostCount": 1,
+      "vmCount": 9,
+      "generatedPairingKey": false
+    },
+    "actualWebGUI": {
+      "virtualMachines": 9,
+      "running": 6
+    },
+    "isolatedOpenSSH": {
+      "transport": "private loopback network namespace on the same physical Unraid host",
+      "installedForcedCommandReturnedInventory": true,
+      "unauthorizedCommandAndKeyRejected": true,
+      "changedHostKeyRejected": true,
+      "disconnectedPeerIsolated": true,
+      "duplicateHostDetected": true,
+      "distinctHostIDsWithSharedVMUUID": "end-to-end using a synthetic second identity"
+    },
+    "testedBetweenPhysicalServers": false
+  },
+  "checks": {
+    "goRaceVetTypesGatewayPackage": true,
+    "browserTestsPassed": 49,
+    "nativeCatalogs": {
+      "messages": 632,
+      "languages": [
+        "default",
+        "nl_NL",
+        "en_US",
+        "unknown fallback"
+      ],
+      "allValuesMatch": true
+    },
+    "bootSettingsNoOpPreserved": true,
+    "existingVMStatesAndDefinitionsPreservedDuringUpgrade": true,
+    "existingBackupInventoryPreserved": true
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "release": "2026.11.16l",
+  "packageSHA256": "a94552a5b51ba158914fad32ba0c216ab5e4da32ca0aaf5cb573e32f95b0d963",
+  "environment": "Isolated Unraid 7.3.4 kernel and private libvirt registry, no external uplink, one nested diskless Linux i440fx guest with virtio_net.",
+  "scenario": "tests/integration/attach-network-scenario",
+  "observations": [
+    "Attached a link-down VirtIO adapter live on an unfiltered bridge. The peer could ping the guest after an explicit link-up. Inactive XML did not contain the adapter.",
+    "Attached a second adapter live and saved on access VLAN 23. The VLAN 23 peer could ping the guest after link-up. The VLAN 77 peer on the same Linux bridge could not.",
+    "Attached a third adapter live and saved using macvtap on an existing 802.1Q subinterface. A peer on the far side of the private trunk reached the guest through its own VLAN 23 subinterface. The running domain ID remained the same.",
+    "After a full stop/start, the live-only adapter was absent. The two saved adapters returned with link down, and both paths passed their traffic tests again after link-up.",
+    "A saved-only direct VLAN adapter was absent from the active definition until the next full start.",
+    "An additional tag on macvtap, tagging an unfiltered bridge, VLAN 4095 and an unprepared PCI address failed at preview and created no tasks."
+  ],
+  "browser": "71 browser tests passed, including a running direct adapter with null live modes, immutable VLAN reviews, missing slots and network discovery retry.",
+  "limits": [
+    "Windows guest driver behavior, physical switch configuration and native Q35 hotplug were not exercised in this scenario."
+  ]
+}

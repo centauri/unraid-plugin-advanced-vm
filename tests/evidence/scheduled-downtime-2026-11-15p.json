@@ -1,0 +1,58 @@
+{
+  "release": "2026.11.15p",
+  "packageSHA256": "6b566f480c070fe7218cc80756b0517e6482ffc63fc4621ddae09e5edb0b0813",
+  "date": "2026-11-15",
+  "environment": {
+    "platform": "Unraid 7.3.4",
+    "windows": "Windows 10 build 19044",
+    "storage": "Private Btrfs pool. Windows used a recovered 30 GiB RAW disk and its UEFI firmware and NVRAM.",
+    "isolation": "The outer QEMU guest had its own kernel, VM registry and packaged service supervisor, with no physical network or shared host filesystem.",
+    "trigger": "Four daily occurrences for the same Windows UUID were dispatched by the packaged scheduler. Only the outer guest's wall clock was advanced. The control VM had a separate fifth occurrence.",
+    "retention": "One successful managed set for the Windows guest."
+  },
+  "observations": [
+    {
+      "case": "Running Windows VM, only the control VM has shutdown permission",
+      "scheduleState": "skipped",
+      "scheduleReason": "the VM must already be fully stopped; this workflow never shuts it down",
+      "result": "No task or backup set. The Windows and control domains retained their running instance IDs, and the Windows guest agent answered."
+    },
+    {
+      "case": "Running Windows VM with its own 180-second permission",
+      "result": "The scheduled task selected guest-agent shutdown and libvirt reported shut off (shutdown) during the disk copy. The full set was published after checksum readback. A new libvirt instance booted Windows and answered guest-get-osinfo. The control domain kept its running instance."
+    },
+    {
+      "case": "Plugin worker killed during pre-publication checksum readback",
+      "fault": "SIGKILL to the identified daemon at backup_verify_and_publish. The packaged supervisor restarted the service.",
+      "result": {
+        "backup": "incomplete",
+        "integrity": "not_established",
+        "restart": "inspect the guest before any manual start",
+        "vm": "shut off"
+      },
+      "taskState": "recovery_required",
+      "code": "INTERRUPTED",
+      "replay": "One existing task for the scheduled occurrence. The guest remained stopped. After a deliberate manual boot, the prior inspection revision was rejected and a fresh acknowledgement closed the task as failed."
+    },
+    {
+      "case": "Abrupt reset of the simulated host during active disk conversion",
+      "fault": "Immediate reset of the outer kernel without shutdown or sync at the fault point, followed by a new outer QEMU boot on the same test disk. The source Windows VM was already stopped when power was cut.",
+      "targetAllocatedBytesObserved": 10891264,
+      "result": {
+        "backup": "incomplete",
+        "integrity": "not_established",
+        "restart": "inspect the guest before any manual start",
+        "vm": "shut off"
+      },
+      "taskState": "recovery_required",
+      "code": "INTERRUPTED",
+      "replay": "The cold host revisited the interrupted schedule minute. It retained the same task at backup_copy_disk_00; the domain remained stopped until an explicit manual start. Windows then answered guest-get-osinfo."
+    },
+    {
+      "case": "Already stopped control VM with no shutdown permission",
+      "result": "Its scheduled stopped-full task succeeded. The disk matched the source byte for byte. The control VM stayed stopped."
+    }
+  ],
+  "recoverySetIntegrity": "After both interruptions, the repository showed one complete Windows set and two incomplete sets. The known-good manifest and completion marker retained their digests. Independent SHA-256 readback of configuration, disk, firmware and NVRAM matched the saved manifest.",
+  "productionChecks": "Before and after the rehearsal, source definition, power state, native snapshot catalogue, source-file metadata, plugin settings, schedule history, jobs and backup inventory matched. The private test pool was removed."
+}

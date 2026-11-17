@@ -1,0 +1,109 @@
+{
+  "release": "2026.11.16o",
+  "packageSHA256": "a4444569cba94fa8967584bb2406e39b6580b102bd7e896ce30059e2a3da8d8e",
+  "result": "passed",
+  "environment": "Nested network-isolated Unraid 7.3.4, private Btrfs pool and libvirt registry; original-UUID Windows restore from a stopped full backup; VirtIO data disks.",
+  "previewConflict": "The pre-release simulator caught the Windows balloon changing live currentMemory and invalidating disk previews. The corrected package preserves the disk revision across a live balloon observation while guarding saved definitions and the remaining live XML.",
+  "method": [
+    "The plugin reviewed and executed attach, detach, reattach and detach in live-and-saved mode for each independent RAW and QCOW2 file.",
+    "Windows identified each new disk by the unique virtual capacity, excluded system/boot disks, initialized GPT, formatted NTFS and wrote and flushed 1 MiB of random data.",
+    "Windows took the disk offline before each detach and confirmed its disappearance. After reattach the guest verified the original SHA-256, GPT disk GUID, size and NTFS label.",
+    "Each job verified active and saved definitions, the QEMU domain ID stayed the same throughout, and the host image inode survived. The guest shut down gracefully at the end."
+  ],
+  "runs": {
+    "baseline": {
+      "releasePackageSHA256": "d70acdce447c461e2ce9a5db133b0198a726b3d62c089dc0eaacc0b223931d8e",
+      "windows": {
+        "name": "Microsoft Windows",
+        "version": "Microsoft Windows 10",
+        "build": "19044"
+      },
+      "verifiedImages": {
+        "raw": {
+          "hash": "EF6107D77D4C1EBABE2429EAD80517682AC1D2674C47E05D68EA216752E5E3E0",
+          "diskGuid": "{843cfe41-511a-4f9e-a495-89f513f46976}",
+          "size": 117440512,
+          "label": "AVM-raw"
+        },
+        "qcow2": {
+          "hash": "85A289C093B5BEE201DA66CA3DEA943C929D07871F9AC656988F8337B699D9C1",
+          "diskGuid": "{924a9c41-b9d3-42ee-9105-89cdbba4f265}",
+          "size": 150994944,
+          "label": "AVM-qcow"
+        }
+      }
+    },
+    "windowsAcceptance": {
+      "releasePackageSHA256": "03e18a78e4def8d836d08d38b0698554b5b0c56b34943c3c13c1e46582de7ea9",
+      "windows": {
+        "name": "Microsoft Windows",
+        "version": "Microsoft Windows 10",
+        "build": "19044"
+      },
+      "verifiedImages": {
+        "raw": {
+          "hash": "E437FF76CE34E3D32E72A4C27DA2EDA4C730314EDEEBA138410342EAAFE77A73",
+          "diskGuid": "{3cd4794f-e437-4714-aecd-0de606616267}",
+          "size": 117440512,
+          "label": "AVM-raw"
+        },
+        "qcow2": {
+          "hash": "A331222E77BBFD03F76A4B7C697783CF0EFCD6EB912C0D933301A3EE4C53295D",
+          "diskGuid": "{ea4869fd-5fad-43c6-a403-c58edb5767d1}",
+          "size": 150994944,
+          "label": "AVM-qcow"
+        }
+      }
+    }
+  },
+  "verifiedPackages": {
+    "windowsPackageSHA256": "03e18a78e4def8d836d08d38b0698554b5b0c56b34943c3c13c1e46582de7ea9",
+    "installedPackageSHA256": "a4444569cba94fa8967584bb2406e39b6580b102bd7e896ce30059e2a3da8d8e",
+    "daemonSHA256": "c90e14a219aa53a9a14b18ce69a56995521a15b88bca1cc6e76291b54b64977d",
+    "appSHA256": "de366bd8c57f4f0ef6b4b79bfb7cd38928a3b3e4c8ab3ad4d41dd816f89dc414",
+    "changedMembersAfterWindowsTest": [
+      "assets/app.js"
+    ],
+    "browserTests": 78
+  },
+  "simulatedHostTelemetry": {
+    "windowsSamples": 23,
+    "cpu": "vCPU time",
+    "memory": "balloon",
+    "disk": "block",
+    "network": "interface",
+    "historyFlushHours": 12
+  },
+  "balloonRevisionObservedInWindowsLab": true,
+  "installedHost": {
+    "version": "2026.11.16o",
+    "runningVMs": 6,
+    "uptimeAvailableForRunningVMs": 6,
+    "metricSourcesObservedInActiveVMs": {
+      "vCPU time": 6,
+      "assigned memory": 6,
+      "network receive": 6,
+      "disk read": 6
+    },
+    "monitoring": true,
+    "samplingSeconds": 60,
+    "historyEnabled": false,
+    "defaultHistoryFlushHours": 12,
+    "protectedVM": "shut off",
+    "nativeSnapshotsCompared": 1,
+    "checks": [
+      "Saved XML digest",
+      "Snapshot catalogue digest and metadata",
+      "Disk chain paths, formats and capacities",
+      "Referenced files: identity, size, allocated blocks and timestamps",
+      "Boot settings digest and timestamps",
+      "Unchanged operation IDs"
+    ]
+  },
+  "checks": [
+    "Go race tests and vet",
+    "TypeScript, English/Dutch catalogs, package and PHP gateway checks",
+    "78 Chromium browser tests",
+    "Accelerated history checks and a retained batch larger than 4 MiB"
+  ]
+}

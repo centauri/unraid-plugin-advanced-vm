@@ -1,0 +1,6088 @@
+import fs from "node:fs";
+import { test, expect, type Page } from "@playwright/test";
+const uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+const definition = {
+  vcpus: 4,
+  maxVcpus: 8,
+  memoryKiB: 8388608,
+  maxMemoryKiB: 8388608,
+  machine: "pc-q35",
+  nvram: "/mnt/cache/test/nvram",
+  tpm: false,
+  balloon: true,
+  hostDevices: 0,
+  disks: [
+    {
+      target: "vda",
+      source: "/mnt/cache/test/disk.qcow2",
+      format: "qcow2",
+      bus: "virtio",
+      readOnly: false,
+      backing: false,
+    },
+  ],
+  nics: [
+    { mac: "52:54:00:12:34:56", bridge: "br0", model: "virtio", link: "up" },
+  ],
+};
+async function mockHostPathPicker(page: Page) {
+  await page.addInitScript(() => {
+    const jq = (node: HTMLElement) => ({
+      stop() {},
+      fileTreeAttach(options: {pickfilter: string}, file: (p:string) => void, folder: (p:string) => void) {
+        const menu = node.nextElementSibling as HTMLElement;
+        node.addEventListener("click", () => {
+          menu.style.display = menu.style.display === "none" ? "block" : "none";
+          if (menu.childElementCount) return;
+          const entries = options.pickfilter === "DIRECTORIES_ONLY" ? ["/mnt/fast/", "/mnt/fast/VM files/"]
+            : options.pickfilter === "iso" ? ["/mnt/fast/installation.iso"] : ["/mnt/ssd/domains/selected.qcow2"];
+          for (const path of entries) {
+            const item = document.createElement("button");
+            item.type = "button";
+            item.textContent = path.endsWith("/") ? path : path.split("/").pop()!;
+            item.onclick = e => { e.preventDefault(); if (path.endsWith("/")) folder(path); else file(path); };
+            menu.append(item);
+          }
+        });
+      }
+    });
+    Object.assign(jq, {fn: {fileTreeAttach:true}});
+    (window as any).jQuery = jq;
+  });
+}
+
+function deviceMenu(page: Page, area: "Storage" | "Network") {
+  return page.getByRole("navigation", {
+    name: area === "Storage" ? "Storage devices" : "Network adapters",
+  });
+}
+function deviceChoice(page: Page, area: "Storage" | "Network", name: string) {
+  return deviceMenu(page, area).getByRole("button", {
+    name: new RegExp("^" + name + "(?: |$)"),
+  });
+}
+function recoveryChoice(
+  page: Page,
+  menu: "Snapshot timeline" | "Backup sets",
+  name: string | RegExp,
+) {
+  return page
+    .getByRole("navigation", { name: menu, exact: true })
+    .getByRole("button", { name, exact: typeof name === "string" });
+}
+test.beforeEach(async ({ page }) => {
+  let settings = {
+    revision: "settings-1",
+    version: 1,
+    enabled: true,
+    allowChanges: false,
+    stateDirectory: "",
+    monitoring: true,
+    sampleSeconds: 60,
+    logging: true,
+    history: false,
+    notifications: false,
+    organization: { [uuid]: { group: "Infrastructure", tags: ["linux"] } },
+  };
+  await page.route("**/api.php*", async (route) => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      const params = new URLSearchParams(req.postData() || "");
+      expect(params.get("csrf_token")).toBe("fixture-token");
+      expect(req.headers()["x-advanced-vm-csrf"]).toBe("fixture-token");
+      const body = JSON.parse(params.get("payload") || "{}");
+      if (body.action === "settings.apply") {
+        expect(body.revision).toBe(settings.revision);
+        settings = { ...body.settings, revision: "settings-2" };
+        return route.fulfill({ json: { changed: true } });
+      }
+      return route.fulfill({
+        status: 409,
+        json: { error: "Mutation disabled in browser fixture" },
+      });
+    }
+    const query = new URL(req.url()).searchParams;
+    const name = query.get("resource");
+    if (name === "disk-growth")
+      return route.fulfill({
+        json: {
+          vmId: query.get("vmId"),
+          target: query.get("target"),
+          revision: "one",
+          available: true,
+          capacity: "8589934592",
+        },
+      });
+    const values: any = {
+      backups: {
+        configured: true,
+        directory: "/mnt/backup",
+        vmId: query.get("vmId") || undefined,
+        sets: [],
+      },
+      snapshots: {
+        vmId: query.get("vmId"),
+        complete: true,
+        writable: true,
+        entries: [],
+        warnings: [],
+      },
+      settings,
+      status: { compatible: true },
+      hosts: [
+        {
+          label: "Local host",
+          status: "online",
+          inventory: {
+            name: "Fixture",
+            os: "7.3.4",
+            plugin: "test",
+            at: new Date().toISOString(),
+            vms: [],
+          },
+        },
+      ],
+      tasks: [],
+      vms: [
+        {
+          uuid,
+          name: "Home services",
+          state: "running",
+          revision: "one",
+          active: definition,
+          saved: definition,
+          capabilities: { "disk.grow": { available: true, modes: ["live"] } },
+        },
+        {
+          uuid: "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee",
+          name: "<img src=x onerror=alert(1)>",
+          state: "shut off",
+          revision: "two",
+          saved: definition,
+          capabilities: {},
+        },
+      ],
+    };
+    await route.fulfill({
+      json: values[name || ""] || { enabled: true, samples: [] },
+    });
+  });
+  await page.goto("/tests/fixtures/preview.html");
+});
+test("inventory, filtering and hostile names stay inert", async ({ page }) => {
+  await expect(
+    page.getByRole("button", { name: "Home services", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator("#avm-root img")).toHaveCount(0);
+  await page.getByRole("searchbox").fill("linux");
+  await expect(
+    page.getByRole("button", { name: "Home services", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: "<img src=x onerror=alert(1)>",
+      exact: true,
+    }),
+  ).toHaveCount(0);
+});
+test("settings are separated and mutations default off", async ({ page }) => {
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Storage", exact: true }).click();
+  await expect(
+    page.getByText("VM changes are disabled in Settings", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(
+    page.getByRole("checkbox", { name: "Enable experimental VM changes" }),
+  ).not.toBeChecked();
+  await page
+    .getByRole("checkbox", { name: "Enable experimental VM changes" })
+    .check();
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Monitoring" })
+    .click();
+  await page
+    .getByRole("checkbox", { name: "Collect local statistics" })
+    .uncheck();
+  await page
+    .getByRole("button", { name: "Apply changes", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText("Settings saved");
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByLabel("Enable experimental VM changes")).toBeChecked();
+});
+test("state and backup destinations persist independently", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Storage" })
+    .click();
+  await page
+    .getByLabel("State directory", { exact: true })
+    .fill("/mnt/fast/avm/state");
+  await page
+    .getByLabel("Default backup directory", { exact: true })
+    .fill("/mnt/bulk/avm/backups");
+  await expect(
+    page.getByText(
+      "Stopped VM backups use this destination. Recovery files use the separate restore directory.",
+      {
+        exact: true,
+      },
+    ),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Apply changes", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText("Settings saved");
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Storage" })
+    .click();
+  await expect(page.getByLabel("State directory", { exact: true })).toHaveValue(
+    "/mnt/fast/avm/state",
+  );
+  await expect(
+    page.getByLabel("Default backup directory", { exact: true }),
+  ).toHaveValue("/mnt/bulk/avm/backups");
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Persistent history" })
+    .click();
+  await expect(
+    page.getByRole("checkbox", {
+      name: "Store metric history on a pool",
+    }),
+  ).not.toBeChecked();
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Storage" })
+    .click();
+  await page.getByLabel("Default backup directory", { exact: true }).fill("");
+  await page
+    .getByRole("button", { name: "Apply changes", exact: true })
+    .click();
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Storage" })
+    .click();
+  await expect(page.getByLabel("State directory", { exact: true })).toHaveValue(
+    "/mnt/fast/avm/state",
+  );
+  await expect(
+    page.getByLabel("Default backup directory", { exact: true }),
+  ).toHaveValue("");
+});
+test("desktop and mobile layout", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await expect(
+    page.getByRole("button", { name: "Home services", exact: true }),
+  ).toBeVisible();
+  await page.screenshot({ path: "dist/interface-desktop.png", fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(
+    page.getByRole("heading", { name: "Advanced VM", exact: true }),
+  ).toBeVisible();
+  await page.screenshot({ path: "dist/interface-mobile.png", fullPage: true });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test("a reviewed change uses one stable submission key over local HTTP", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("checkbox", { name: "Enable experimental VM changes" })
+    .check();
+  await page
+    .getByRole("button", { name: "Apply changes", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText("Settings saved");
+  let submitted = false;
+  await page.route("**/api.php", async (route) => {
+    const params = new URLSearchParams(route.request().postData() || "");
+    const body = JSON.parse(params.get("payload") || "{}");
+    if (body.action === "plan")
+      return route.fulfill({
+        json: {
+          id: "stable-preview-fixture",
+          change: body.change,
+          expires: new Date(Date.now() + 120000).toISOString(),
+          beforeScopes: { live: { value: "8589934592" } },
+          before: { capacity: "8589934592" },
+        },
+      });
+    if (body.action === "submit") {
+      expect(body.key).toBe("stable-preview-fixture");
+      expect(body.planId).toBe(body.key);
+      submitted = true;
+      return route.fulfill({ json: { id: "task-fixture" } });
+    }
+    return route.fallback();
+  });
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Storage", exact: true }).click();
+  await page
+    .getByLabel("New total capacity", { exact: true })
+    .selectOption("17179869184");
+  await page
+    .getByRole("button", { name: "Review change", exact: true })
+    .click();
+  await expect(
+    page.getByText(
+      "Guest partitions and filesystems must be expanded separately.",
+    ),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Apply reviewed change", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText("Task submitted");
+  expect(submitted).toBe(true);
+});
+
+test("a stopped VM reviews capacity and submits an offline grow for its eligible disk", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("checkbox", { name: "Enable experimental VM changes" })
+    .check();
+  await page
+    .getByRole("button", { name: "Apply changes", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText("Settings saved");
+  await page.route("**/api.php?resource=vms", (route) =>
+    route.fulfill({
+      json: [
+        {
+          uuid,
+          name: "Offline fixture",
+          state: "shut off",
+          revision: "offline",
+          saved: {
+            ...definition,
+            disks: [
+              { ...definition.disks[0], offlineGrow: true },
+              { ...definition.disks[0], target: "vdb", readOnly: true },
+            ],
+          },
+          capabilities: {
+            "disk.grow": { available: true, modes: ["offline"] },
+          },
+        },
+      ],
+    }),
+  );
+  await page.route("**/api.php?*resource=disk-growth*", (route) => {
+    const target = new URL(route.request().url()).searchParams.get("target");
+    return route.fulfill({
+      json: {
+        vmId: uuid,
+        revision: "offline",
+        target,
+        available: target === "vda",
+        capacity: "8589934592",
+        reason: target === "vda" ? "" : "Read-only disk",
+      },
+    });
+  });
+  let submitted = false;
+  await page.route("**/api.php", async (route) => {
+    const params = new URLSearchParams(route.request().postData() || "");
+    const body = JSON.parse(params.get("payload") || "{}");
+    if (body.action === "plan") {
+      expect(body.change).toMatchObject({
+        kind: "disk.grow",
+        mode: "offline",
+        target: "vda",
+        value: "17179869184",
+      });
+      return route.fulfill({
+        json: {
+          id: "stable-preview-fixture",
+          change: body.change,
+          expires: new Date(Date.now() + 120000).toISOString(),
+          beforeScopes: { offline: { value: "8589934592" } },
+          before: { capacity: "8589934592" },
+        },
+      });
+    }
+    if (body.action === "submit") {
+      expect(body.key).toBe("stable-preview-fixture");
+      expect(body.planId).toBe(body.key);
+      submitted = true;
+      return route.fulfill({ json: { id: "task-fixture" } });
+    }
+    return route.fallback();
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Offline fixture", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Storage", exact: true }).click();
+  await expect(page.getByLabel("Apply mode", { exact: true })).toHaveValue(
+    "offline",
+  );
+  await expect(
+    deviceMenu(page, "Storage").getByRole("button", { name: /^vd[ab] / }),
+  ).toHaveCount(2);
+  await page
+    .getByLabel("New total capacity", { exact: true })
+    .selectOption("17179869184");
+  await page
+    .getByRole("button", { name: "Review change", exact: true })
+    .click();
+  await expect(page.getByText("Current disk capacity in bytes")).toBeVisible();
+  await expect(
+    page.getByText(
+      "Guest partitions and filesystems must be expanded separately.",
+    ),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Apply reviewed change", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText("Task submitted");
+  expect(submitted).toBe(true);
+});
+
+test("Dutch presentation, English fallback and keyboard access", async ({
+  page,
+}) => {
+  const read = (path: string) =>
+    Object.fromEntries(
+      fs
+        .readFileSync(path, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => {
+          const i = line.indexOf("=");
+          return [line.slice(0, i), line.slice(i + 1)];
+        }),
+    );
+  const en = read("web/locales/en_US.txt"),
+    nl = read("web/locales/nl_NL.txt");
+  const catalog = Object.fromEntries(
+    Object.entries(en).map(([key, source]) => [source, nl[key] || source]),
+  );
+  catalog["Home services"] = "Must never replace a VM name";
+  delete catalog["Local host"];
+  await page.route("**/preview.html", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: fs
+        .readFileSync("tests/fixtures/preview.html", "utf8")
+        .replace("catalog:{}", "catalog:" + JSON.stringify(catalog)),
+    }),
+  );
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Overzicht", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Home services", exact: true }),
+  ).toBeVisible();
+  const settings = page.getByRole("button", {
+    name: "Instellingen",
+    exact: true,
+  });
+  await settings.focus();
+  await page.keyboard.press("Enter");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Monitoring", exact: true })
+    .click();
+  await expect(
+    page.getByRole("checkbox", { name: "Lokale statistieken verzamelen" }),
+  ).toBeVisible();
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Opslag", exact: true })
+    .click();
+  await expect(
+    page.getByLabel("Standaardmap voor back-ups", { exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Blijvende historie", exact: true })
+    .click();
+  await expect(
+    page.getByRole("checkbox", { name: "Meetgeschiedenis op een pool opslaan" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Hosts", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Local host", exact: true }),
+  ).toBeVisible();
+});
+test("dark surface and settings remain usable on a narrow screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addStyleTag({
+    content: "body { background: #1c1c1c; color: #ececec; }",
+  });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Monitoring" })
+    .click();
+  await expect(
+    page.getByRole("checkbox", { name: "Collect local statistics" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({
+    path: "dist/interface-dark-settings.png",
+    fullPage: true,
+  });
+});
+
+test("resource history follows UUID after a rename and ignores reused names", async ({
+  page,
+}) => {
+  await page.route("**/api.php?*resource=metric-range", (route) =>
+    route.fulfill({
+      json: {
+        samples: [
+          {
+            at: "2026-11-14T10:00:00Z",
+            data: {
+              [uuid]: {
+                "cpu.time": 0,
+                "vcpu.current": 4,
+                "balloon.current": 1048576,
+              },
+              "Home services": { "cpu.time": 0, "balloon.current": 999999999 },
+            },
+          },
+          {
+            at: "2026-11-14T10:01:00Z",
+            data: {
+              [uuid]: {
+                "cpu.time": 60000000000,
+                "vcpu.current": 4,
+                "balloon.current": 1048576,
+              },
+              "Home services": { "cpu.time": 0, "balloon.current": 999999999 },
+            },
+          },
+        ],
+      },
+    }),
+  );
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await expect(page.getByText("25.0%", { exact: true })).toBeVisible();
+  await expect(
+    page.locator(".avm-trend-key dd").filter({ hasText: /^1\.0 GiB$/ }),
+  ).toBeVisible();
+});
+
+test("saved history is explicit, paginated and does not start collection", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Storage" })
+    .click();
+  await page
+    .getByLabel("State directory", { exact: true })
+    .fill("/mnt/test/advanced-vm");
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Monitoring" })
+    .click();
+  await page
+    .getByRole("checkbox", { name: "Collect local statistics" })
+    .uncheck();
+  await page
+    .getByRole("button", { name: "Apply changes", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText("Settings saved");
+  let reads = 0;
+  await page.route("**/api.php?*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("resource") !== "history") return route.fallback();
+    expect(url.searchParams.get("vmId")).toBe(uuid);
+    reads++;
+    expect(url.searchParams.get("before")).toBe(
+      reads === 1 ? "" : "2026-11-14T10:00:00Z",
+    );
+    return route.fulfill({
+      json: {
+        samples: [],
+        nextBefore: reads === 1 ? "2026-11-14T10:00:00Z" : undefined,
+      },
+    });
+  });
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Browse saved samples", exact: true })
+    .click();
+  await expect(
+    page.getByText(
+      "Showing saved pool history. Reading history does not enable monitoring.",
+    ),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Older samples", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Older samples", exact: true }),
+  ).toHaveCount(0);
+  expect(reads).toBe(2);
+  await page
+    .getByRole("button", { name: "Back to chart period", exact: true })
+    .click();
+  await expect(
+    page.getByText("Monitoring is disabled.", { exact: true }),
+  ).toBeVisible();
+});
+
+test("CPU counter resets and vCPU transitions produce gaps, not false utilization", async ({
+  page,
+}) => {
+  let scenario = 0;
+  await page.route("**/api.php?*resource=metric-range", (route) =>
+    route.fulfill({
+      json: {
+        samples: [
+          {
+            at: "2026-11-14T10:00:00Z",
+            data: {
+              [uuid]: {
+                "cpu.time": 1000000000,
+                "vcpu.current": 4,
+                "balloon.current": 1048576,
+              },
+            },
+          },
+          {
+            at: "2026-11-14T10:01:00Z",
+            data: {
+              [uuid]: {
+                "cpu.time":
+                  scenario === 0
+                    ? 100
+                    : scenario === 1
+                      ? 2000000000
+                      : undefined,
+                "vcpu.current": scenario === 1 ? 8 : 4,
+                "balloon.current": 1048576,
+              },
+            },
+          },
+        ],
+      },
+    }),
+  );
+  for (scenario = 0; scenario < 3; scenario++) {
+    await page.reload();
+    await page
+      .getByRole("button", { name: "Home services", exact: true })
+      .click();
+    await expect(
+      page
+        .locator(".avm-trend")
+        .filter({
+          has: page.getByRole("heading", { name: "CPU utilization history" }),
+        })
+        .getByText("unavailable", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("0.0%", { exact: true })).toHaveCount(0);
+    await expect(
+      page.locator('svg[aria-label="CPU utilization history"] path'),
+    ).toHaveAttribute("d", "");
+  }
+});
+
+const hardwareFixture = {
+  at: "2026-11-14T10:00:00Z",
+  cpus: [
+    { id: 0, online: true, socket: 0, core: 0, siblings: "0,2" },
+    { id: 1, online: false, socket: 0, core: 1, siblings: "1,3" },
+  ],
+  pci: [
+    {
+      address: "0000:03:00.0",
+      vendor: "0x1234",
+      device: "0x5678",
+      class: "0x030000",
+      driver: "vfio-pci",
+      group: 0,
+    },
+    {
+      address: "0000:03:00.1",
+      vendor: "0x1234",
+      device: "0x5679",
+      class: "0x040300",
+      driver: "snd_hda_intel",
+      group: 0,
+    },
+  ],
+  warnings: [],
+};
+const hardwareVMs = [
+  {
+    uuid,
+    name: "Home services",
+    state: "running",
+    revision: "hardware-one",
+    active: {
+      ...definition,
+      cpuMode: "host-passthrough",
+      topology: { sockets: 1, cores: 2, threads: 2 },
+      vcpuPins: [{ id: 0, cpuSet: "0,2" }],
+      pciDevices: [
+        { address: "0000:03:00.0", managed: true, source: "hostdev" },
+      ],
+    },
+    saved: {
+      ...definition,
+      cpuMode: "custom",
+      cpuModel: "FixtureCPU",
+      topology: { sockets: 1, cores: 4, threads: 2 },
+      vcpuPins: [{ id: 0, cpuSet: "1,3" }],
+      pciDevices: [
+        { address: "0000:03:00.0", managed: true, source: "hostdev" },
+      ],
+    },
+    capabilities: {},
+  },
+  {
+    uuid: "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee",
+    name: "<img src=x onerror=alert(1)>",
+    state: "shut off",
+    revision: "hardware-two",
+    saved: {
+      ...definition,
+      pciDevices: [
+        { address: "0000:03:00.1", managed: true, source: "hostdev" },
+      ],
+    },
+    capabilities: {},
+  },
+];
+test("hardware loads when its section opens and compares active/saved CPU and IOMMU assignments", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Monitoring" })
+    .click();
+  await page
+    .getByRole("checkbox", { name: "Collect local statistics" })
+    .uncheck();
+  await page
+    .getByRole("button", { name: "Apply changes", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText("Settings saved");
+  let reads = 0;
+  await page.route("**/api.php?resource=vms", (r) =>
+    r.fulfill({ json: hardwareVMs }),
+  );
+  await page.route("**/api.php?resource=hardware", (r) => {
+    reads++;
+    return r.fulfill({ json: hardwareFixture });
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Hardware", exact: true }).click();
+  const view = page.locator(".avm-hardware");
+  await expect(view.getByRole("row", { name: /^CPU mode / })).toHaveText(
+    "CPU modehost-passthroughcustom",
+  );
+  await expect(
+    view.getByRole("row").filter({ hasText: "Cores per cluster" }),
+  ).toHaveText("Cores per cluster24");
+  await expect(view.getByText("1,3", { exact: true })).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "Hardware sections" })
+    .getByRole("button", { name: /^PCI devices/ })
+    .click();
+  await expect(
+    view.getByText("Saved assignment in another VM", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    view.getByText("Active assignment in another VM", { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    view.getByText("<img src=x onerror=alert(1)>", { exact: true }),
+  ).toBeVisible();
+  await expect(view.locator("img")).toHaveCount(0);
+  expect(reads).toBe(1);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.screenshot({ path: "dist/hardware-desktop.png", fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addStyleTag({
+    content: "body {background:#1c1c1c;color:#ececec}",
+  });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({
+    path: "dist/hardware-dark-mobile.png",
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Monitoring" })
+    .click();
+  await expect(
+    page.getByRole("checkbox", { name: "Collect local statistics" }),
+  ).not.toBeChecked();
+});
+test("unknown PCI identity is not reported clear of conflicts", async ({
+  page,
+}) => {
+  const vms = structuredClone(hardwareVMs);
+  vms[0].saved.pciDevices[0].address = "";
+  vms[0].active!.pciDevices[0].address = "";
+  await page.route("**/api.php?resource=vms", (r) => r.fulfill({ json: vms }));
+  await page.route("**/api.php?resource=hardware", (r) =>
+    r.fulfill({
+      json: {
+        at: hardwareFixture.at,
+        cpus: [],
+        pci: [],
+        warnings: ["PCI inventory is unavailable."],
+      },
+    }),
+  );
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Hardware", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Hardware sections" })
+    .getByRole("button", { name: /^PCI devices/ })
+    .click();
+  await expect(
+    page.getByText("Conflict checks are unavailable for this assignment.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "Some VM assignments are unavailable. Conflict checks are incomplete.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText("PCI inventory is unavailable.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("No overlap found among the available assignments.", {
+      exact: true,
+    }),
+  ).toHaveCount(0);
+});
+test("hardware catalog is complete in Dutch with no dynamic identifier translation", async ({
+  page,
+}) => {
+  const read = (path: string) =>
+    Object.fromEntries(
+      fs
+        .readFileSync(path, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => {
+          const i = line.indexOf("=");
+          return [line.slice(0, i), line.slice(i + 1)];
+        }),
+    );
+  const en = read("web/locales/en_US.txt"),
+    nl = read("web/locales/nl_NL.txt");
+  expect(Object.keys(en).filter((key) => !nl[key])).toEqual([]);
+  const catalog = Object.fromEntries(
+    Object.entries(en).map(([key, source]) => [source, nl[key]]),
+  );
+  catalog["vfio-pci"] = "Must not translate driver";
+  await page.route("**/preview.html", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: fs
+        .readFileSync("tests/fixtures/preview.html", "utf8")
+        .replace("catalog:{}", "catalog:" + JSON.stringify(catalog)),
+    }),
+  );
+  await page.route("**/api.php?resource=vms", (r) =>
+    r.fulfill({ json: hardwareVMs }),
+  );
+  await page.route("**/api.php?resource=hardware", (r) =>
+    r.fulfill({ json: hardwareFixture }),
+  );
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Hardware", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "CPU-configuratie", exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "Hardwaresecties" })
+    .getByRole("button", { name: /^PCI-apparaten/ })
+    .click();
+  await expect(
+    page.getByText("Opgeslagen toewijzing in een andere VM", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Must not translate driver", { exact: true }),
+  ).toHaveCount(0);
+  await page.screenshot({ path: "dist/hardware-dutch.png", fullPage: true });
+});
+
+async function enableChanges(page: any) {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("checkbox", { name: "Enable experimental VM changes" })
+    .check();
+  await page
+    .getByRole("button", { name: "Apply changes", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText("Settings saved");
+}
+async function tuningVM(page: any) {
+  const active = {
+    ...definition,
+    ioThreads: [7],
+    cpuQuota: 50000,
+    cpuPeriod: 100000,
+  };
+  const saved = {
+    ...definition,
+    vcpus: 2,
+    ioThreads: [9],
+    cpuQuota: 25000,
+    cpuPeriod: 100000,
+    disks: [
+      { ...definition.disks[0], source: "/mnt/cache/next/disk.qcow2" },
+      { ...definition.disks[0], target: "vdb" },
+    ],
+  };
+  const capabilities = Object.fromEntries(
+    [
+      "cpu.pin",
+      "cpu.iothreadpin",
+      "cpu.quota",
+      "disk.throttle",
+      "nic.link",
+    ].map((k) => [k, { available: true, modes: ["live", "both", "config"] }]),
+  );
+  await page.route("**/api.php?resource=vms", (r) =>
+    r.fulfill({
+      json: [
+        {
+          uuid,
+          name: "Home services",
+          state: "running",
+          revision: "tune-one",
+          active,
+          saved,
+          capabilities,
+        },
+      ],
+    }),
+  );
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+}
+test("targets follow saved or live scope and both requires a shared identity", async ({
+  page,
+}) => {
+  await enableChanges(page);
+  await tuningVM(page);
+  await page.getByRole("button", { name: "Hardware", exact: true }).click();
+  await expect(
+    page.getByLabel("Target", { exact: true }).locator("option"),
+  ).toHaveCount(4);
+  await page.getByLabel("Apply mode", { exact: true }).selectOption("config");
+  await expect(
+    page.getByLabel("Target", { exact: true }).locator("option"),
+  ).toHaveCount(2);
+  await page
+    .getByLabel("Operation", { exact: true })
+    .selectOption("cpu.iothreadpin");
+  await expect(page.getByLabel("Target", { exact: true })).toHaveValue("7");
+  await page.getByLabel("Apply mode", { exact: true }).selectOption("config");
+  await expect(page.getByLabel("Target", { exact: true })).toHaveValue("9");
+  await page.getByLabel("Apply mode", { exact: true }).selectOption("both");
+  await expect(
+    page.getByRole("button", { name: "Review change", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByText(
+      "No compatible target exists in every selected configuration.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Storage", exact: true }).click();
+  await page
+    .getByText("Active and saved configuration", { exact: true })
+    .click();
+  await expect(
+    page.getByRole("cell", { name: "/mnt/cache/next/disk.qcow2", exact: true }),
+  ).toBeVisible();
+  const throttle = page.getByRole("region", {
+    name: "Disk I/O limit",
+    exact: true,
+  });
+  await throttle.getByLabel("Apply mode", { exact: true }).selectOption("both");
+  await expect(
+    throttle.getByRole("button", { name: "Review change", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    throttle.getByText(
+      "The selected device must have a matching identity in both the active and saved configurations.",
+    ),
+  ).toBeVisible();
+  await throttle
+    .getByLabel("Apply mode", { exact: true })
+    .selectOption("config");
+  await expect(
+    throttle.getByRole("button", { name: "Review change", exact: true }),
+  ).toBeEnabled();
+  await deviceChoice(page, "Storage", "vdb").click();
+  await expect(
+    page.getByRole("heading", { name: "vdb", exact: true }),
+  ).toBeVisible();
+  await expect(throttle.getByLabel("Apply mode", { exact: true })).toHaveValue(
+    "config",
+  );
+  await page.screenshot({
+    path: "dist/storage-comparison.png",
+    fullPage: true,
+  });
+});
+test("editing during and after review invalidates approval, with no stale submission", async ({
+  page,
+}) => {
+  await enableChanges(page);
+  await tuningVM(page);
+  await page.getByRole("button", { name: "Hardware", exact: true }).click();
+  await page.getByLabel("Operation", { exact: true }).selectOption("cpu.quota");
+  await expect(page.getByLabel("Target", { exact: true })).toBeHidden();
+  let release: (() => void) | undefined;
+  let requests = 0,
+    submits = 0;
+  let expired = false;
+  await page.route("**/api.php", async (route) => {
+    const body = JSON.parse(
+      new URLSearchParams(route.request().postData() || "").get("payload") ||
+        "{}",
+    );
+    if (body.action === "submit") {
+      submits++;
+      return route.fulfill({ json: { id: "unexpected" } });
+    }
+    if (body.action !== "plan") return route.fallback();
+    requests++;
+    if (requests === 1)
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    return route.fulfill({
+      json: {
+        id: "quota-preview-fixture",
+        change: body.change,
+        expires: new Date(
+          Date.now() + (expired ? -1000 : 120000),
+        ).toISOString(),
+        beforeScopes: {
+          live: { value: "50000", extra: "100000" },
+          config: { value: "25000", extra: "100000" },
+        },
+      },
+    });
+  });
+  await page.getByLabel("Apply mode", { exact: true }).selectOption("both");
+  await page
+    .getByLabel("CPU quota in microseconds", { exact: true })
+    .fill("60000");
+  await page
+    .getByRole("button", { name: "Review change", exact: true })
+    .click();
+  await expect.poll(() => requests).toBe(1);
+  await page
+    .getByLabel("CPU quota in microseconds", { exact: true })
+    .fill("70000");
+  const firstResponse = page.waitForResponse(
+    (r) => r.request().method() === "POST",
+  );
+  release!();
+  await firstResponse;
+  await expect.poll(() => page.locator(".avm-preview").textContent()).toBe("");
+  await page
+    .getByRole("button", { name: "Review change", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Apply reviewed change", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".avm-preview")).toContainText("70000");
+  await expect(page.locator(".avm-preview")).toContainText("25000 / 100000");
+  await page.screenshot({ path: "dist/tuning-review.png", fullPage: true });
+  await page
+    .getByLabel("CPU period in microseconds", { exact: true })
+    .fill("200000");
+  await expect(
+    page.getByRole("button", { name: "Apply reviewed change", exact: true }),
+  ).toHaveCount(0);
+  expired = true;
+  await page
+    .getByRole("button", { name: "Review change", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Apply reviewed change", exact: true })
+    .click();
+  await expect(
+    page.getByText("Review expired. Review the change again.", { exact: true }),
+  ).toBeVisible();
+  expect(submits).toBe(0);
+});
+test("switching operation while a review is pending discards its response", async ({
+  page,
+}) => {
+  await enableChanges(page);
+  await tuningVM(page);
+  await page.getByRole("button", { name: "Hardware", exact: true }).click();
+  let release: (() => void) | undefined;
+  let started = false;
+  await page.route("**/api.php", async (route) => {
+    const body = JSON.parse(
+      new URLSearchParams(route.request().postData() || "").get("payload") ||
+        "{}",
+    );
+    if (body.action !== "plan") return route.fallback();
+    started = true;
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return route.fulfill({
+      json: {
+        id: "pin-preview-fixture",
+        change: body.change,
+        expires: new Date(Date.now() + 120000).toISOString(),
+        beforeScopes: { live: { value: "0-3" } },
+      },
+    });
+  });
+  await page.getByLabel("Host CPU set", { exact: true }).fill("0-1");
+  await page
+    .getByRole("button", { name: "Review change", exact: true })
+    .click();
+  await expect.poll(() => started).toBe(true);
+  await page.getByLabel("Operation", { exact: true }).selectOption("cpu.quota");
+  const response = page.waitForResponse((r) => r.request().method() === "POST");
+  release!();
+  await response;
+  await expect(
+    page.getByLabel("CPU quota in microseconds", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Apply reviewed change", exact: true }),
+  ).toHaveCount(0);
+});
+
+async function networkVM(
+  page: Page,
+  options: {
+    direct?: boolean;
+    activeSlots?: string[];
+    savedSlots?: string[];
+  } = {},
+) {
+  const card = {
+    mac: "02:11:22:33:44:55",
+    type: "bridge",
+    bridge: "br0",
+    model: "virtio",
+    link: "down",
+    address: "0000:01:00.0",
+    detachable: true,
+  };
+  const active = {
+    ...definition,
+    nicSlots: options.activeSlots ?? ["0000:02:00.0", "0000:03:00.0"],
+    nics: [
+      card,
+      { ...card, mac: "02:11:22:33:44:56", type: "direct", detachable: false },
+    ],
+  };
+  const saved = {
+    ...definition,
+    nicSlots: options.savedSlots ?? ["0000:03:00.0", "0000:04:00.0"],
+    nics: [
+      card,
+      { ...card, mac: "02:11:22:33:44:57", address: "0000:05:00.0" },
+    ],
+  };
+  const directNIC = {
+    ...card,
+    type: "direct",
+    bridge: "",
+    hostDevice: "bond0",
+    detachable: false,
+  };
+  if (options.direct) {
+    active.nics = [directNIC];
+    saved.nics = [directNIC];
+  }
+  await page.route("**/api.php?resource=vms", (r) =>
+    r.fulfill({
+      json: [
+        {
+          uuid,
+          name: "Home services",
+          state: "running",
+          revision: "network-one",
+          active,
+          saved,
+          capabilities: {
+            "nic.bridge": {
+              available: false,
+              modes: null,
+              reason:
+                "This adapter requires a full stop/start to change its network.",
+            },
+            "nic.source": { available: true, modes: ["config"] },
+            ...Object.fromEntries(
+              ["nic.attach", "nic.detach", "nic.link"].map((k) => [
+                k,
+                { available: true, modes: ["live", "both", "config"] },
+              ]),
+            ),
+          },
+        },
+      ],
+    }),
+  );
+  await page.route("**/api.php?resource=networks", (r) =>
+    r.fulfill({
+      json: {
+        interfaces: [
+          { name: "br0", index: 5, bridge: true, accessVLAN: true },
+          {
+            name: "bond0.23",
+            index: 9,
+            direct: true,
+            vlan: 23,
+            parent: "bond0",
+          },
+          { name: "eth0", index: 6, bridge: false },
+        ],
+      },
+    }),
+  );
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Network", exact: true }).click();
+}
+test("network adapters require a real bridge and common prepared slots, with immutable review", async ({
+  page,
+}) => {
+  await enableChanges(page);
+  await networkVM(page);
+  await deviceChoice(page, "Network", "Add network adapter").click();
+  const review = page.getByRole("button", {
+    name: "Review adapter change",
+    exact: true,
+  });
+  await expect(review).toBeDisabled();
+  const dest = page.getByLabel("Destination network", { exact: true });
+  await expect(dest.locator("option")).toHaveText([
+    "Select a destination network",
+    "br0 · Bridge",
+    "bond0.23 · VLAN 23 · bond0",
+  ]);
+  await dest.selectOption("br0");
+  await page
+    .getByLabel("Adapter apply mode", { exact: true })
+    .selectOption("both");
+  await expect(
+    page.getByLabel("Guest PCI address", { exact: true }).locator("option"),
+  ).toHaveCount(1);
+  await expect(
+    page.getByLabel("Guest PCI address", { exact: true }),
+  ).toHaveValue("0000:03:00.0");
+  await page
+    .getByRole("button", { name: "Generate MAC address", exact: true })
+    .click();
+  await expect(page.getByLabel("MAC address", { exact: true })).toHaveValue(
+    /^02(:[0-9a-f]{2}){5}$/,
+  );
+  await page
+    .getByLabel("MAC address", { exact: true })
+    .fill("02:22:33:44:55:66");
+  let submitted: any;
+  let change: any;
+  let expired = false;
+  let mismatch = false;
+  await page.route("**/api.php", async (r) => {
+    const body = JSON.parse(
+      new URLSearchParams(r.request().postData() || "").get("payload") || "{}",
+    );
+    if (body.action === "submit") {
+      submitted = body;
+      return r.fulfill({ json: { id: "network-task" } });
+    }
+    if (body.action !== "plan") return r.fallback();
+    change = body.change;
+    return r.fulfill({
+      json: {
+        id: "network-preview",
+        change: mismatch ? { ...change, target: "02:00:00:00:00:99" } : change,
+        expires: new Date(
+          Date.now() + (expired ? -1000 : 120000),
+        ).toISOString(),
+        beforeScopes: {
+          live: { value: "absent" },
+          config: { value: "absent" },
+        },
+      },
+    });
+  });
+  await review.click();
+  const apply = page.getByRole("button", {
+    name: "Apply reviewed adapter change",
+    exact: true,
+  });
+  await expect(apply).toBeVisible();
+  expect(change).toEqual({
+    vmId: uuid,
+    kind: "nic.attach",
+    mode: "both",
+    target: "02:22:33:44:55:66",
+    value: "br0",
+    extra: "0000:03:00.0",
+  });
+  await expect(
+    page.locator(".avm-preview").filter({ hasText: "Reviewed change" }),
+  ).toContainText("Link statedown");
+  await page.screenshot({
+    path: "dist/network-adapter-review.png",
+    fullPage: true,
+  });
+  await page
+    .getByLabel("MAC address", { exact: true })
+    .fill("02:22:33:44:55:67");
+  await expect(apply).toHaveCount(0);
+  expired = true;
+  await review.click();
+  await apply.click();
+  await expect(
+    page.getByText("Review expired. Review the change again.", { exact: true }),
+  ).toBeVisible();
+  expect(submitted).toBeUndefined();
+  expired = false;
+  mismatch = true;
+  await review.click();
+  await expect(page.getByRole("status")).toContainText("does not match");
+  await expect(apply).toHaveCount(0);
+  mismatch = false;
+  await review.click();
+  await apply.click();
+  expect(submitted).toEqual({
+    action: "submit",
+    planId: "network-preview",
+    key: "network-preview",
+  });
+  await expect(page.getByRole("status")).toContainText("Task submitted");
+});
+test("network removal excludes unsupported devices and follows active versus saved scope", async ({
+  page,
+}) => {
+  await enableChanges(page);
+  await networkVM(page);
+  await deviceChoice(page, "Network", "02:11:22:33:44:56").click();
+  await expect(
+    page.getByRole("button", { name: "Review adapter change", exact: true }),
+  ).toBeDisabled();
+  await deviceChoice(page, "Network", "02:11:22:33:44:57").click();
+  await expect(
+    page.getByLabel("Adapter apply mode", { exact: true }),
+  ).toHaveValue("config");
+  await expect(
+    page.getByRole("button", { name: "Review adapter change", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.getByLabel("Adapter apply mode").locator("option"),
+  ).toHaveCount(1);
+  await deviceChoice(page, "Network", "02:11:22:33:44:55").click();
+  await page
+    .getByLabel("Adapter apply mode", { exact: true })
+    .selectOption("both");
+  let release: () => void;
+  let requested = false;
+  await page.route("**/api.php", async (r) => {
+    const body = JSON.parse(
+      new URLSearchParams(r.request().postData() || "").get("payload") || "{}",
+    );
+    if (body.action !== "plan") return r.fallback();
+    expect(body.change).toEqual({
+      vmId: uuid,
+      kind: "nic.detach",
+      networkType: "bridge",
+      mode: "both",
+      target: "02:11:22:33:44:55",
+      value: "br0",
+      extra: "0000:01:00.0",
+    });
+    requested = true;
+    await new Promise<void>((resolve) => (release = resolve));
+    return r.fulfill({
+      json: {
+        id: "remove-network-preview",
+        change: body.change,
+        expires: new Date(Date.now() + 120000).toISOString(),
+        beforeScopes: {
+          live: { value: "present" },
+          config: { value: "present" },
+        },
+      },
+    });
+  });
+  await page
+    .getByRole("button", { name: "Review adapter change", exact: true })
+    .click();
+  await expect.poll(() => requested).toBe(true);
+  await deviceChoice(page, "Network", "Add network adapter").click();
+  const response = page.waitForResponse((r) => r.request().method() === "POST");
+  release!();
+  await response;
+  await expect(
+    page.getByRole("button", {
+      name: "Apply reviewed adapter change",
+      exact: true,
+    }),
+  ).toHaveCount(0);
+});
+
+async function diskVM(page: any) {
+  const disk = {
+    target: "vdb",
+    source: "/mnt/ssd/domains/data.img",
+    format: "raw",
+    bus: "virtio",
+    address: "0000:01:00.0",
+    detachable: true,
+    readOnly: false,
+    backing: false,
+  };
+  await page.route("**/api.php?resource=disk-device", async (r) => {
+    const change = JSON.parse(
+      new URLSearchParams(r.request().postData() || "").get("payload") || "{}",
+    );
+    return r.fulfill({ json: { change, revision: "disk-1", available: true } });
+  });
+  await page.route("**/api.php?resource=vms", (r) =>
+    r.fulfill({
+      json: [
+        {
+          uuid,
+          name: "Storage test VM",
+          state: "running",
+          revision: "full-1",
+          diskDeviceRevision: "disk-1",
+          active: {
+            ...definition,
+            memoryKiB: 4 * 1024 * 1024,
+            diskSlots: ["0000:02:00.0", "0000:03:00.0"],
+            diskTargets: ["vdc", "vdd"],
+            disks: [definition.disks[0], disk],
+          },
+          saved: {
+            ...definition,
+            diskSlots: ["0000:03:00.0", "0000:00:05.0"],
+            diskTargets: ["vdd", "vde"],
+            disks: [
+              definition.disks[0],
+              disk,
+              {
+                ...disk,
+                target: "vdc",
+                source: "/mnt/ssd/domains/saved.img",
+                address: "0000:02:00.0",
+              },
+            ],
+          },
+          capabilities: {
+            "disk.attach": {
+              available: true,
+              modes: ["live", "both", "config"],
+            },
+            "disk.detach": {
+              available: true,
+              modes: ["live", "both", "config"],
+            },
+          },
+        },
+      ],
+    }),
+  );
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Storage test VM", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Storage", exact: true }).click();
+}
+test("disk review checks shared target and slot and retains immutable image details", async ({
+  page,
+}) => {
+  await enableChanges(page);
+  await diskVM(page);
+  await deviceChoice(page, "Storage", "Attach virtual disk").click();
+  await page
+    .getByLabel("Disk apply mode", { exact: true })
+    .selectOption("both");
+  await expect(
+    page.getByLabel("Disk target", { exact: true }).locator("option"),
+  ).toHaveCount(3);
+  await expect(page.getByLabel("Disk target", { exact: true })).toHaveValue(
+    "vdd",
+  );
+  await expect(
+    page.getByLabel("Disk PCI address", { exact: true }),
+  ).toHaveValue("0000:03:00.0");
+  await page
+    .getByLabel("Image path", { exact: true })
+    .fill("/mnt/ssd/domains/new & data.img");
+  let change: any, submitted: any;
+  let expire = false,
+    mismatch = false;
+  await page.route("**/api.php", async (r) => {
+    const body = JSON.parse(
+      new URLSearchParams(r.request().postData() || "").get("payload") || "{}",
+    );
+    if (body.action === "submit") {
+      submitted = body;
+      return r.fulfill({ json: { id: "disk-job" } });
+    }
+    if (body.action !== "plan") return r.fallback();
+    change = body.change;
+    return r.fulfill({
+      json: {
+        id: "disk-preview",
+        change: mismatch ? { ...change, format: "qcow2" } : change,
+        expires: new Date(Date.now() + (expire ? -1000 : 120000)).toISOString(),
+        beforeScopes: {
+          live: { value: "absent" },
+          config: { value: "absent" },
+        },
+      },
+    });
+  });
+  const review = page.getByRole("button", {
+      name: "Review disk change",
+      exact: true,
+    }),
+    apply = page.getByRole("button", {
+      name: "Apply reviewed disk change",
+      exact: true,
+    });
+  await review.click();
+  await expect(apply).toBeVisible();
+  expect(change).toEqual({
+    vmId: uuid,
+    kind: "disk.attach",
+    mode: "both",
+    target: "vdd",
+    value: "/mnt/ssd/domains/new & data.img",
+    format: "raw",
+    extra: "0000:03:00.0",
+  });
+  await page.screenshot({
+    path: "dist/disk-device-review.png",
+    fullPage: true,
+  });
+  await page
+    .getByLabel("Image path", { exact: true })
+    .fill("/mnt/ssd/domains/new.img");
+  await expect(apply).toHaveCount(0);
+  expire = true;
+  await review.click();
+  await apply.click();
+  expect(submitted).toBeUndefined();
+  await expect(
+    page.getByText("Review expired. Review the change again.", { exact: true }),
+  ).toBeVisible();
+  expire = false;
+  mismatch = true;
+  await review.click();
+  await expect(page.getByRole("status")).toContainText("does not match");
+  await expect(apply).toHaveCount(0);
+  mismatch = false;
+  await review.click();
+  await apply.click();
+  expect(submitted).toEqual({
+    action: "submit",
+    planId: "disk-preview",
+    key: "disk-preview",
+  });
+});
+test("disk removal preserves saved scope differences and discards delayed review", async ({
+  page,
+}) => {
+  await enableChanges(page);
+  await diskVM(page);
+  await deviceChoice(page, "Storage", "vda").click();
+  await expect(
+    page.getByRole("button", { name: "Review disk change", exact: true }),
+  ).toBeDisabled();
+  await deviceChoice(page, "Storage", "vdc").click();
+  await expect(page.getByLabel("Disk apply mode", { exact: true })).toHaveValue(
+    "config",
+  );
+  await expect(
+    page.getByRole("button", { name: "Review disk change", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.getByLabel("Disk apply mode", { exact: true }).locator("option"),
+  ).toHaveCount(1);
+  await expect(
+    page.getByText(/This disk is absent from the running VM/),
+  ).toBeVisible();
+  await deviceChoice(page, "Storage", "vdb").click();
+  await page
+    .getByLabel("Disk apply mode", { exact: true })
+    .selectOption("both");
+  let release: () => void;
+  let requested = false;
+  await page.route("**/api.php", async (r) => {
+    const body = JSON.parse(
+      new URLSearchParams(r.request().postData() || "").get("payload") || "{}",
+    );
+    if (body.action !== "plan") return r.fallback();
+    expect(body.change).toEqual({
+      vmId: uuid,
+      kind: "disk.detach",
+      mode: "both",
+      target: "vdb",
+      value: "/mnt/ssd/domains/data.img",
+      format: "raw",
+      extra: "0000:01:00.0",
+    });
+    requested = true;
+    await new Promise<void>((resolve) => (release = resolve));
+    return r.fulfill({
+      json: {
+        id: "remove-disk",
+        change: body.change,
+        expires: new Date(Date.now() + 120000).toISOString(),
+        beforeScopes: {
+          live: { value: "present" },
+          config: { value: "present" },
+        },
+      },
+    });
+  });
+  await page
+    .getByRole("button", { name: "Review disk change", exact: true })
+    .click();
+  await expect.poll(() => requested).toBe(true);
+  await deviceChoice(page, "Storage", "Attach virtual disk").click();
+  const response = page.waitForResponse((r) => r.request().method() === "POST");
+  release!();
+  await response;
+  await expect(
+    page.getByRole("button", {
+      name: "Apply reviewed disk change",
+      exact: true,
+    }),
+  ).toHaveCount(0);
+});
+
+test("a fixed disk slot offers only the next start and rejects a referenced image before review", async ({
+  page,
+}) => {
+  await enableChanges(page);
+  await diskVM(page);
+  await deviceChoice(page, "Storage", "Attach virtual disk").click();
+  await page
+    .getByLabel("Disk PCI address", { exact: true })
+    .selectOption("0000:00:05.0");
+  const mode = page.getByLabel("Disk apply mode", { exact: true });
+  await expect(mode).toHaveValue("config");
+  await expect(mode.locator("option")).toHaveCount(1);
+  await expect(
+    page.getByText(
+      /This target or PCI slot is unavailable for live attachment/,
+    ),
+  ).toContainText("full stop and start");
+  await page.route("**/api.php?resource=disk-device", (r) => {
+    const change = JSON.parse(
+      new URLSearchParams(r.request().postData() || "").get("payload")!,
+    );
+    return r.fulfill({
+      json: {
+        change,
+        available: false,
+        reason:
+          "the image is referenced by another disk or recovery point: nightly",
+      },
+    });
+  });
+  await page
+    .getByLabel("Image path", { exact: true })
+    .fill("/mnt/ssd/domains/held.qcow2");
+  await expect(page.getByText(/recovery point: nightly/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Review disk change", exact: true }),
+  ).toBeDisabled();
+});
+
+test("choosing a QCOW2 file fills its format and drops an older storage check", async ({
+  page,
+}) => {
+  await mockHostPathPicker(page);
+  await enableChanges(page);
+  await diskVM(page);
+  await deviceChoice(page, "Storage", "Attach virtual disk").click();
+  let complete: () => void;
+  let started = false;
+  await page.route("**/api.php?resource=disk-device", async (route) => {
+    const change = JSON.parse(
+      new URLSearchParams(route.request().postData() || "").get("payload")!,
+    );
+    if (change.value.endsWith("selected.qcow2")) {
+      started = true;
+      await new Promise<void>((resolve) => (complete = resolve));
+      return route.fulfill({
+        json: { change, revision: "disk-1", available: true },
+      });
+    }
+    return route.fulfill({
+      json: { change, available: false, reason: "Image unavailable" },
+    });
+  });
+  await page.getByLabel("Image path", {exact: true}).click();
+  await page.getByRole("button", { name: "selected.qcow2" }).click();
+  await expect(page.getByLabel("Image format", { exact: true })).toHaveValue(
+    "qcow2",
+  );
+  const path = page.getByLabel("Image path", { exact: true });
+  await expect(path).toHaveValue("/mnt/ssd/domains/selected.qcow2");
+  await expect.poll(() => started).toBe(true);
+  await path.fill("/mnt/ssd/domains/missing.qcow2");
+  await expect(
+    page.getByText("Image unavailable", { exact: true }),
+  ).toBeVisible();
+  const response = page.waitForResponse((r) =>
+    r.url().endsWith("resource=disk-device"),
+  );
+  complete!();
+  await response;
+  await expect(
+    page.getByRole("button", { name: "Review disk change", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByText("Image unavailable", { exact: true }),
+  ).toBeVisible();
+});
+
+test("snapshot timeline is explicit, read-only and keeps unknown records visible", async ({
+  page,
+}) => {
+  let reads = 0,
+    mutations = 0;
+  await page.route("**/api.php*", async (route) => {
+    if (route.request().method() === "POST") {
+      mutations++;
+      return route.fallback();
+    }
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("resource") !== "snapshots")
+      return route.fallback();
+    reads++;
+    expect(url.searchParams.get("vmId")).toBe(uuid);
+    return route.fulfill({
+      json: {
+        vmId: uuid,
+        vmRevision: "one",
+        revision: "catalogue",
+        observedAt: "2026-11-14T12:00:00Z",
+        complete: false,
+        warnings: [
+          "Native catalogue identity is based on the VM name. Verify it before recovery.",
+        ],
+        entries: [
+          {
+            id: "one",
+            name: "Before update <img src=x>",
+            description: "Known disk checkpoint",
+            parent: "Base",
+            source: "native",
+            identity: "name",
+            created: "2026-11-12T10:00:00Z",
+            state: "disk-snapshot",
+            capture: "disk_only",
+            recognized: true,
+            warnings: ["Some referenced files are unavailable."],
+            files: [
+              {
+                path: "/mnt/pool/top.qcow2",
+                target: "vda",
+                role: "overlay",
+                format: "qcow2",
+                available: true,
+                allocatedBytes: 4096,
+                usedByVM: ["config"],
+              },
+              {
+                path: "/mnt/pool/base.raw",
+                target: "vda",
+                role: "backing",
+                available: false,
+                usedByVM: [],
+              },
+            ],
+          },
+          {
+            id: "two",
+            name: "Future storage snapshot",
+            description: "",
+            source: "libvirt",
+            identity: "uuid",
+            capture: "unknown",
+            recognized: false,
+            warnings: ["Snapshot metadata uses an unsupported format."],
+            files: [],
+          },
+        ],
+      },
+    });
+  });
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  expect(reads).toBe(0);
+  await page.getByRole("button", { name: "Snapshots", exact: true }).click();
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Snapshot inventory is incomplete" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", {
+      name: "Before update <img src=x>",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page
+    .getByText("Snapshot files and consistency", { exact: true })
+    .click();
+  await expect(
+    page.getByText("/mnt/pool/base.raw", { exact: true }),
+  ).toBeVisible();
+  await recoveryChoice(
+    page,
+    "Snapshot timeline",
+    /^Future storage snapshot/,
+  ).click();
+  await expect(
+    page.getByRole("heading", { name: "Future storage snapshot", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByText("Unknown snapshot format. Recovery actions remain disabled.", {
+        exact: true,
+      })
+      .first(),
+  ).toBeVisible();
+  await expect(
+    page.getByText("/mnt/pool/base.raw", { exact: true }),
+  ).toHaveCount(0);
+  await expect(page.locator("#avm-root img")).toHaveCount(0);
+  expect(mutations).toBe(0);
+  expect(reads).toBe(1);
+  await page.screenshot({ path: "dist/snapshot-timeline.png", fullPage: true });
+});
+
+test("snapshot response for another VM is discarded", async ({ page }) => {
+  await page.route("**/api.php?*resource=snapshots*", (route) =>
+    route.fulfill({
+      json: { vmId: "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee", entries: [] },
+    }),
+  );
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Snapshots", exact: true }).click();
+  await expect(
+    page.getByText("Snapshot response belongs to another VM.", { exact: true }),
+  ).toBeVisible();
+});
+
+test("backup inventory loads explicitly and separates completion from integrity", async ({
+  page,
+}) => {
+  let reads = 0,
+    mutations = 0;
+  await page.route("**/api.php*", async (route) => {
+    if (route.request().method() === "POST") {
+      mutations++;
+      return route.fallback();
+    }
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("resource") !== "backups") return route.fallback();
+    reads++;
+    expect(url.searchParams.has("vmId")).toBe(false);
+    return route.fulfill({
+      json: {
+        configured: true,
+        directory: "/mnt/data-pool/backups",
+        observedAt: "2026-11-15T10:00:00Z",
+        sets: [
+          {
+            id: "a".repeat(32),
+            vmId: uuid,
+            vmName: "Linux test <img src=x>",
+            status: "completed",
+            created: "2026-11-15T09:00:00Z",
+            mode: "stopped-full",
+            consistency: "shutdown",
+            storedBytes: 2048,
+          },
+          {
+            id: "b".repeat(32),
+            vmId: uuid,
+            vmName: "Interrupted test",
+            status: "incomplete",
+            mode: "live-disks",
+            consistency: "crash",
+            storedBytes: 4096,
+          },
+          { id: "c".repeat(32), status: "invalid", storedBytes: 0 },
+        ],
+      },
+    });
+  });
+  expect(reads).toBe(0);
+  await page
+    .getByRole("navigation", { name: "Advanced VM navigation" })
+    .getByRole("button", { name: "Backups", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Linux test <img src=x>", exact: true }),
+  ).toBeVisible();
+  for (const [name, status] of [
+    [/^Linux test/, "Completed set"],
+    [/^Interrupted test/, "Incomplete set"],
+    [/^cccc/, "Invalid metadata"],
+  ] as const) {
+    await recoveryChoice(page, "Backup sets", name).click();
+    await expect(page.getByRole("article")).toContainText(status);
+    await page
+      .getByText("Backup contents and verification", { exact: true })
+      .click();
+    await expect(
+      page.getByText("Not checked in this view", { exact: true }),
+    ).toBeVisible();
+  }
+  await expect(page.locator("#avm-root img")).toHaveCount(0);
+  expect(mutations).toBe(0);
+  expect(reads).toBe(1);
+  await page.screenshot({ path: "dist/backup-inventory.png", fullPage: true });
+});
+test("VM backup inventory validates identity and handles unconfigured storage", async ({
+  page,
+}) => {
+  let mismatch = false;
+  await page.route("**/api.php?*resource=backups*", (route) => {
+    expect(new URL(route.request().url()).searchParams.get("vmId")).toBe(uuid);
+    return route.fulfill({
+      json: {
+        configured: false,
+        directory: "",
+        vmId: mismatch ? "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee" : uuid,
+        sets: [],
+      },
+    });
+  });
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Backups", exact: true })
+    .last()
+    .click();
+  await expect(
+    page.getByText("Select a backup directory in Storage settings.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  mismatch = true;
+  await page
+    .getByRole("button", { name: "Refresh backup sets", exact: true })
+    .click();
+  await expect(
+    page.getByText("Backup response belongs to another selection.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+});
+
+test("backup integrity review submits one background task without enabling VM changes", async ({
+  page,
+}) => {
+  const setId = "a".repeat(32),
+    planId = "b".repeat(32);
+  let reviewCount = 0,
+    submitCount = 0;
+  const tasks: any[] = [];
+  await page.route("**/api.php*", async (route) => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      const params = new URLSearchParams(req.postData() || "");
+      expect(params.get("csrf_token")).toBe("fixture-token");
+      const body = JSON.parse(params.get("payload") || "{}");
+      if (body.action === "backup.verify.plan") {
+        reviewCount++;
+        expect(body.change).toEqual({
+          kind: "backup.verify",
+          mode: "verify",
+          vmId: uuid,
+          target: setId,
+          value: "",
+        });
+        return route.fulfill({
+          json: {
+            id: planId,
+            change: body.change,
+            expires: new Date(Date.now() + 120000).toISOString(),
+          },
+        });
+      }
+      if (body.action === "backup.verify.submit") {
+        submitCount++;
+        expect(body.planId).toBe(planId);
+        expect(body.key).toBe(planId);
+        tasks.push({
+          id: "job-check",
+          state: "succeeded",
+          stage: "integrity_checked",
+          code: "INTEGRITY_CHECKED",
+          plan: { change: { kind: "backup.verify", vmId: uuid } },
+        });
+        return route.fulfill({ json: tasks[0] });
+      }
+      throw new Error("Unexpected mutation " + body.action);
+    }
+    const resource = new URL(req.url()).searchParams.get("resource");
+    if (resource === "tasks") return route.fulfill({ json: tasks });
+    if (resource === "backups")
+      return route.fulfill({
+        json: {
+          configured: true,
+          directory: "/mnt/pool/backups",
+          observedAt: new Date().toISOString(),
+          sets: [
+            {
+              id: setId,
+              vmId: uuid,
+              vmName: "Synthetic backup",
+              status: "completed",
+              storedBytes: 17,
+            },
+          ],
+        },
+      });
+    return route.fallback();
+  });
+  await page.route("**/api.php?resource=settings", (r) =>
+    r.fulfill({
+      json: {
+        enabled: true,
+        allowChanges: false,
+        stateDirectory: "/mnt/fast/state",
+        organization: {},
+      },
+    }),
+  );
+  await page.reload();
+  await page
+    .getByRole("navigation", { name: "Advanced VM navigation" })
+    .getByRole("button", { name: "Backups", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Start integrity check", exact: true }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Review integrity check", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Start integrity check", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Backup integrity check", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "All declared backup sizes and checksums matched. VM restore has not been tested.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  expect(reviewCount).toBe(1);
+  expect(submitCount).toBe(1);
+});
+test("integrity review for a different set cannot be submitted", async ({
+  page,
+}) => {
+  await page.route("**/api.php*", async (route) => {
+    if (route.request().method() === "POST") {
+      const body = JSON.parse(
+        new URLSearchParams(route.request().postData() || "").get("payload") ||
+          "{}",
+      );
+      expect(body.action).toBe("backup.verify.plan");
+      return route.fulfill({
+        json: {
+          id: "b".repeat(32),
+          expires: new Date(Date.now() + 120000).toISOString(),
+          change: { ...body.change, target: "c".repeat(32) },
+        },
+      });
+    }
+    if (
+      new URL(route.request().url()).searchParams.get("resource") === "backups"
+    )
+      return route.fulfill({
+        json: {
+          configured: true,
+          directory: "/mnt/pool/backups",
+          observedAt: new Date().toISOString(),
+          sets: [
+            {
+              id: "a".repeat(32),
+              vmId: uuid,
+              status: "completed",
+              storedBytes: 17,
+            },
+          ],
+        },
+      });
+    return route.fallback();
+  });
+  await page.route("**/api.php?resource=settings", (r) =>
+    r.fulfill({
+      json: {
+        enabled: true,
+        allowChanges: false,
+        stateDirectory: "/mnt/fast/state",
+        organization: {},
+      },
+    }),
+  );
+  await page.reload();
+  await page
+    .getByRole("navigation", { name: "Advanced VM navigation" })
+    .getByRole("button", { name: "Backups", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Review integrity check", exact: true })
+    .click();
+  await expect(
+    page.getByText("Integrity review does not match the selected set.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Start integrity check", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("stopped backup review binds VM destination and one task", async ({
+  page,
+}) => {
+  const planId = "c".repeat(32);
+  const tasks: any[] = [];
+  let creates = 0;
+  await page.route("**/api.php*", async (route) => {
+    const req = route.request();
+    const resource = new URL(req.url()).searchParams.get("resource");
+    if (req.method() === "POST") {
+      const form = new URLSearchParams(req.postData() || "");
+      expect(form.get("csrf_token")).toBe("fixture-token");
+      const b = JSON.parse(form.get("payload") || "{}");
+      if (b.action === "plan") {
+        expect(b.change).toEqual({
+          kind: "backup.complete",
+          mode: "stopped-full",
+          vmId: uuid,
+          target: "",
+          value: "",
+        });
+        return route.fulfill({
+          json: {
+            id: planId,
+            change: b.change,
+            before: { repository: "/mnt/bulk/backups", bytes: "32214362624" },
+            expires: new Date(Date.now() + 120000).toISOString(),
+          },
+        });
+      }
+      if (b.action === "submit") {
+        expect(b.planId).toBe(planId);
+        expect(b.key).toBe(planId);
+        creates++;
+        tasks.push({
+          id: "backup-job",
+          state: "running",
+          stage: "backup_copy_disk_00",
+          plan: { id: planId, change: { kind: "backup.complete", vmId: uuid } },
+        });
+        return route.fulfill({ json: tasks[0] });
+      }
+      throw new Error("Unexpected backup request " + b.action);
+    }
+    if (resource === "settings")
+      return route.fulfill({
+        json: {
+          enabled: true,
+          allowChanges: true,
+          stateDirectory: "/mnt/fast/state",
+          backupDirectory: "/mnt/bulk/backups",
+          organization: {},
+        },
+      });
+    if (resource === "vms")
+      return route.fulfill({
+        json: [
+          {
+            uuid,
+            name: "Stopped fixture",
+            state: "shut off",
+            revision: "fixture",
+            saved: definition,
+            capabilities: {},
+          },
+        ],
+      });
+    if (resource === "tasks") return route.fulfill({ json: tasks });
+    return route.fallback();
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Stopped fixture", exact: true })
+    .click();
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Backups", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Create stopped VM backup", exact: true }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Review stopped VM backup", exact: true })
+    .click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "/mnt/bulk/backups" }),
+  ).toContainText("32214362624");
+  await page
+    .getByRole("button", { name: "Create stopped VM backup", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Stopped VM backup", exact: true }),
+  ).toBeVisible();
+  expect(creates).toBe(1);
+});
+test("running VM and disabled changes cannot begin stopped backup", async ({
+  page,
+}) => {
+  await page.route("**/api.php?resource=settings", (r) =>
+    r.fulfill({
+      json: {
+        enabled: true,
+        allowChanges: false,
+        backupDirectory: "/mnt/bulk/backups",
+        stateDirectory: "/mnt/fast/state",
+        organization: {},
+      },
+    }),
+  );
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Backups", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Review stopped VM backup", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Review live backup", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByText(
+      "Enable experimental changes in Settings to run this operation.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+});
+
+for (const [mode, original] of [
+  ["stopped-full", false],
+  ["live-disks", false],
+  ["stopped-full", true],
+] as const)
+  test(
+    mode +
+      (original ? " original" : " isolated") +
+      " recovery staging review preserves backup identity and destination",
+    async ({ page }) => {
+      const setId = "e".repeat(32),
+        planId = "f".repeat(32);
+      let submitted = false;
+      const tasks: any[] = [];
+      await page.route("**/api.php*", async (route) => {
+        const req = route.request();
+        const resource = new URL(req.url()).searchParams.get("resource");
+        if (req.method() === "POST") {
+          const form = new URLSearchParams(req.postData() || "");
+          expect(form.get("csrf_token")).toBe("fixture-token");
+          const b = JSON.parse(form.get("payload") || "{}");
+          if (b.action === "plan") {
+            expect(b.change).toEqual({
+              kind: "restore.stage",
+              mode: original ? "original-identity" : "isolated-validation",
+              vmId: uuid,
+              target: setId,
+              value: "",
+            });
+            return route.fulfill({
+              json: {
+                id: planId,
+                change: b.change,
+                before: {
+                  directory: "/mnt/fast/restore/restore-" + planId,
+                  newVM: original
+                    ? uuid
+                    : "11111111-2222-4333-8444-555555555555",
+                },
+                expires: new Date(Date.now() + 120000).toISOString(),
+              },
+            });
+          }
+          if (b.action === "submit") {
+            expect(b.planId).toBe(planId);
+            expect(b.key).toBe(planId);
+            submitted = true;
+            tasks.push({
+              id: "restore-job",
+              state: "succeeded",
+              stage: "complete",
+              code: "RESTORE_STAGED",
+              plan: { change: { kind: "restore.stage", vmId: uuid } },
+            });
+            return route.fulfill({ json: tasks[0] });
+          }
+          throw new Error("Unexpected restore request");
+        }
+        if (resource === "settings")
+          return route.fulfill({
+            json: {
+              enabled: true,
+              allowChanges: true,
+              stateDirectory: "/mnt/fast/state",
+              backupDirectory: "/mnt/bulk/backup",
+              restoreDirectory: "/mnt/fast/restore",
+              organization: {},
+            },
+          });
+        if (resource === "tasks") return route.fulfill({ json: tasks });
+        if (resource === "backups")
+          return route.fulfill({
+            json: {
+              configured: true,
+              directory: "/mnt/bulk/backup",
+              observedAt: new Date().toISOString(),
+              sets: [
+                {
+                  id: setId,
+                  vmId: uuid,
+                  vmName: "Recovery fixture",
+                  status: "completed",
+                  mode,
+                  storedBytes: 1024,
+                },
+              ],
+            },
+          });
+        return route.fallback();
+      });
+      await page.reload();
+      await page
+        .getByRole("navigation", { name: "Advanced VM navigation" })
+        .getByRole("button", { name: "Backups", exact: true })
+        .click();
+      if (mode === "live-disks")
+        await expect(
+          page.getByText(/Isolated recovery from a live backup requires/),
+        ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Stage recovery files", exact: true }),
+      ).toHaveCount(0);
+      await page
+        .getByRole("button", {
+          name: original
+            ? "Review restore with original UUID"
+            : "Review recovery file staging",
+          exact: true,
+        })
+        .click();
+      await expect(
+        page.getByRole("status").filter({ hasText: "/mnt/fast/restore/" }),
+      ).toContainText(
+        original ? "switch the original VM" : "No VM is defined or started.",
+      );
+      await page
+        .getByRole("button", { name: "Stage recovery files", exact: true })
+        .click();
+      await expect(
+        page.getByRole("heading", {
+          name: "Recovery file staging",
+          exact: true,
+        }),
+      ).toBeVisible();
+      expect(submitted).toBe(true);
+    },
+  );
+
+for (const original of [false, true])
+  test(
+    (original ? "Original" : "Isolated") +
+      " recovery definition requires review and preserves staged identity",
+    async ({ page }) => {
+      const stageId = "a".repeat(32),
+        planId = "b".repeat(32);
+      let submitted = false;
+      const tasks: any[] = [
+        {
+          id: "staged",
+          state: "succeeded",
+          code: "RESTORE_STAGED",
+          stage: "complete",
+          plan: {
+            id: stageId,
+            change: {
+              kind: "restore.stage",
+              vmId: uuid,
+              mode: original ? "original-identity" : undefined,
+            },
+          },
+        },
+      ];
+      await page.route("**/api.php*", async (route) => {
+        const req = route.request(),
+          resource = new URL(req.url()).searchParams.get("resource");
+        if (req.method() === "POST") {
+          const form = new URLSearchParams(req.postData() || "");
+          expect(form.get("csrf_token")).toBe("fixture-token");
+          const body = JSON.parse(form.get("payload") || "{}");
+          if (body.action === "plan") {
+            expect(body.change).toEqual({
+              kind: "restore.define",
+              mode: original ? "original-identity" : "isolated-validation",
+              vmId: uuid,
+              target: stageId,
+              value: "",
+            });
+            return route.fulfill({
+              json: {
+                id: planId,
+                change: body.change,
+                before: {
+                  newVM: original
+                    ? uuid
+                    : "11111111-2222-4333-8444-555555555555",
+                  priorState: original ? "stopped" : undefined,
+                },
+                expires: new Date(Date.now() + 120000).toISOString(),
+              },
+            });
+          }
+          if (body.action === "submit") {
+            expect(body.planId).toBe(planId);
+            expect(body.key).toBe(planId);
+            submitted = true;
+            tasks.push({
+              id: "defined",
+              state: "succeeded",
+              code: "RESTORE_DEFINED",
+              stage: "complete",
+              plan: {
+                id: planId,
+                change: { kind: "restore.define", vmId: uuid },
+              },
+            });
+            return route.fulfill({ json: tasks[1] });
+          }
+          throw Error("Unexpected definition request");
+        }
+        if (resource === "vms")
+          return route.fulfill({
+            json: [
+              {
+                uuid,
+                name: "Recovery source",
+                state: "shut off",
+                saved: definition,
+                capabilities: {},
+              },
+            ],
+          });
+        if (resource === "tasks") return route.fulfill({ json: tasks });
+        if (resource === "settings")
+          return route.fulfill({
+            json: {
+              enabled: true,
+              allowChanges: true,
+              stateDirectory: "/mnt/fast/state",
+              organization: {},
+            },
+          });
+        return route.fallback();
+      });
+      await page.reload();
+      await page
+        .getByRole("navigation", { name: "Advanced VM navigation" })
+        .getByRole("button", { name: "Tasks", exact: true })
+        .click();
+      await expect(
+        page.getByRole("button", {
+          name: original
+            ? "Restore original VM registration"
+            : "Define stopped recovery VM",
+          exact: true,
+        }),
+      ).toHaveCount(0);
+      await page
+        .getByRole("button", {
+          name: "Review defining recovery VM",
+          exact: true,
+        })
+        .click();
+      await expect(
+        page.getByRole("status").filter({
+          hasText: original ? uuid : "11111111-2222-4333-8444-555555555555",
+        }),
+      ).toContainText(
+        original
+          ? "Replace the existing stopped registration"
+          : "autostart stays disabled",
+      );
+      await page
+        .getByRole("button", {
+          name: original
+            ? "Restore original VM registration"
+            : "Define stopped recovery VM",
+          exact: true,
+        })
+        .click();
+      await expect(
+        page.getByRole("heading", { name: "Define recovery VM", exact: true }),
+      ).toBeVisible();
+      expect(submitted).toBe(true);
+    },
+  );
+
+test("backup schedule edits preserve other settings and use explicit Apply", async ({
+  page,
+}) => {
+  let writes = 0;
+  let settings: any = {
+    revision: "s1",
+    version: 1,
+    enabled: true,
+    allowChanges: false,
+    stateDirectory: "/mnt/fast/state",
+    backupDirectory: "/mnt/bulk/backup",
+    monitoring: false,
+    sampleSeconds: 60,
+    logging: false,
+    history: false,
+    organization: {},
+    backupSchedules: [
+      {
+        vmId: uuid,
+        enabled: false,
+        time: "03:00",
+        timezone: "Europe/Amsterdam",
+        weekdays: [1, 2, 3, 4, 5],
+      },
+      {
+        vmId: "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee",
+        enabled: false,
+        time: "04:00",
+        timezone: "UTC",
+        weekdays: [0],
+      },
+    ],
+  };
+  await page.route("**/api.php*", async (route) => {
+    const req = route.request(),
+      resource = new URL(req.url()).searchParams.get("resource");
+    if (req.method() === "POST") {
+      const form = new URLSearchParams(req.postData() || "");
+      expect(form.get("csrf_token")).toBe("fixture-token");
+      const body = JSON.parse(form.get("payload") || "{}");
+      expect(body.action).toBe("settings.apply");
+      expect(body.revision).toBe(settings.revision);
+      expect(body.settings.allowChanges).toBe(false);
+      expect(body.settings.monitoring).toBe(false);
+      expect(body.settings.logging).toBe(false);
+      expect(body.settings.backupSchedules[1]).toEqual(
+        settings.backupSchedules[1],
+      );
+      expect(body.settings.backupSchedules[0]).toEqual({
+        vmId: uuid,
+        enabled: true,
+        time: "02:30",
+        timezone: "Europe/Amsterdam",
+        weekdays: [1, 2, 3, 4, 5],
+      });
+      settings = { ...body.settings, revision: "s2" };
+      writes++;
+      return route.fulfill({ json: { changed: true } });
+    }
+    if (resource === "settings") return route.fulfill({ json: settings });
+    if (resource === "schedules")
+      return route.fulfill({
+        json: {
+          initialized: true,
+          states: [{ vmId: uuid, next: "2026-11-16T01:30:00Z" }],
+          runs: [
+            {
+              vmId: uuid,
+              due: "2026-11-14T01:30:00Z",
+              state: "skipped",
+              reason: "VM must already be stopped",
+            },
+          ],
+          paused: "Experimental VM changes are disabled.",
+        },
+      });
+    return route.fallback();
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Automation", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", {
+      name: "Scheduled backup",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.getByLabel("Enable this backup schedule", { exact: true }).check();
+  await page.getByLabel("Backup time", { exact: true }).fill("02:30");
+  expect(writes).toBe(0);
+  await expect(
+    page.getByText(
+      "Schedules are paused while the service or experimental VM changes are disabled.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Save backup schedule", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText("Settings saved");
+  expect(writes).toBe(1);
+  await expect(
+    page.getByText("VM must already be stopped", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Next scheduled backup:", { exact: false }),
+  ).toContainText("2026-11-16T01:30:00Z");
+  await page.screenshot({
+    path: test.info().outputPath("schedule-editor.png"),
+    fullPage: true,
+  });
+});
+
+test("empty backup weekdays are rejected without saving", async ({ page }) => {
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Automation", exact: true })
+    .click();
+  for (const day of [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+  ])
+    await page.getByLabel(day, { exact: true }).uncheck();
+  await page
+    .getByRole("button", { name: "Save backup schedule", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText(
+    "Select a time, timezone and at least one weekday.",
+  );
+});
+
+test("retention is opt-in per VM, editable and reversible", async ({
+  page,
+}) => {
+  const other = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee";
+  let settings: any = {
+    revision: "r1",
+    version: 1,
+    enabled: true,
+    allowChanges: false,
+    stateDirectory: "/mnt/fast/test",
+    backupDirectory: "/mnt/bulk/test",
+    organization: {},
+    retainBackups: { [other]: 4 },
+  };
+  const writes: any[] = [];
+  await page.route("**/api.php*", async (route) => {
+    if (
+      route.request().method() === "GET" &&
+      new URL(route.request().url()).searchParams.get("resource") === "settings"
+    )
+      return route.fulfill({ json: settings });
+    if (route.request().method() === "POST") {
+      const payload = JSON.parse(
+        new URLSearchParams(route.request().postData()!).get("payload")!,
+      );
+      expect(payload.action).toBe("settings.apply");
+      expect(payload.revision).toBe(settings.revision);
+      writes.push(payload.settings.retainBackups);
+      settings = { ...payload.settings, revision: "r" + (writes.length + 1) };
+      return route.fulfill({ json: { changed: true } });
+    }
+    return route.fallback();
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Backups", exact: true })
+    .click();
+  await recoveryChoice(page, "Backup sets", "VM backup policy").click();
+  const toggle = page.getByLabel("Automatically remove older backups"),
+    keep = page.getByLabel("Successful backups to keep"),
+    save = page.getByRole("button", { name: "Save retention policy" });
+  await expect(toggle).not.toBeChecked();
+  await expect(keep).toBeDisabled();
+  await expect(keep).toHaveValue("7");
+  await toggle.check();
+  await keep.fill("101");
+  await save.click();
+  await expect(page.locator(".avm-message[role=status]")).toContainText(
+    "Choose a number",
+  );
+  expect(writes).toEqual([]);
+  await keep.fill("2");
+  await save.click();
+  await expect(page.locator(".avm-message[role=status]")).toContainText(
+    "Settings saved",
+  );
+  expect(writes).toEqual([{ [other]: 4, [uuid]: 2 }]);
+  await page.screenshot({
+    path: test.info().outputPath("retention-settings.png"),
+    fullPage: true,
+  });
+  await toggle.uncheck();
+  await save.click();
+  await expect(keep).toBeDisabled();
+  expect(writes).toEqual([{ [other]: 4, [uuid]: 2 }, { [other]: 4 }]);
+});
+test("console link resolves the UUID and optical controls show live and saved media", async ({
+  page,
+}) => {
+  const drive = { target: "sda", bus: "sata", supported: true };
+  await page.route("**/api.php?resource=vms", (route) =>
+    route.fulfill({
+      json: [
+        {
+          uuid,
+          name: "Media fixture",
+          state: "running",
+          active: {
+            ...definition,
+            consoleProtocol: "vnc",
+            optical: [{ ...drive, source: "/mnt/fast/A.iso" }],
+          },
+          saved: {
+            ...definition,
+            optical: [{ ...drive, source: "/mnt/fast/B.iso" }],
+          },
+          capabilities: { "media.eject": { available: true, modes: ["both"] } },
+        },
+      ],
+    }),
+  );
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Media fixture", exact: true })
+    .click();
+  await page.getByText("Console",{exact:true}).click();
+  const console = page.getByRole("link", { name: "VNC · New window" });
+  await expect(console).toHaveAttribute(
+    "href",
+    "/plugins/unraid-advanced-vm/api.php?resource=console&vmId=" + uuid + "&view=browser",
+  );
+  await expect(console).toHaveAttribute("rel", "noopener noreferrer");
+  await page.getByRole("button", { name: "Storage", exact: true }).click();
+  await deviceChoice(page, "Storage", "sda").click();
+  await expect(
+    page.getByRole("cell", { name: "/mnt/fast/A.iso", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("cell", { name: "/mnt/fast/B.iso", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Unmount the medium inside the guest before ejecting it."),
+  ).toBeVisible();
+});
+for (const kind of [
+  "backup.live",
+  "snapshot.create",
+  "snapshot.prune",
+  "snapshot.restore",
+]) {
+  test(
+    "review and submit " + kind + " for the selected VM",
+    async ({ page }) => {
+      let reviews = 0,
+        submissions = 0;
+      await page.route("**/api.php*", async (route) => {
+        const req = route.request(),
+          resource = new URL(req.url()).searchParams.get("resource");
+        if (resource === "vms" && kind === "snapshot.restore") {
+          return route.fulfill({
+            json: [
+              {
+                uuid,
+                name: "Home services",
+                state: "shut off",
+                saved: definition,
+                capabilities: {},
+              },
+            ],
+          });
+        }
+        if (resource === "settings")
+          return route.fulfill({
+            json: {
+              version: 1,
+              revision: "one",
+              enabled: true,
+              allowChanges: true,
+              organization: {},
+              backupDirectory: "/mnt/bulk/backups",
+              stateDirectory: "/mnt/ssd/avm",
+            },
+          });
+        if (resource === "snapshots")
+          return route.fulfill({
+            json: {
+              vmId: uuid,
+              complete: true,
+              writable: true,
+              ownedName: kind === "snapshot.prune" ? "RestorePoint" : "",
+              managedNames: kind === "snapshot.restore" ? ["RestorePoint"] : [],
+              entries:
+                kind === "snapshot.prune" || kind === "snapshot.restore"
+                  ? [
+                      {
+                        name: "RestorePoint",
+                        source: "native",
+                        description: "",
+                        warnings: [],
+                        files: [],
+                        recognized: true,
+                      },
+                    ]
+                  : [],
+              warnings: [],
+              observedAt: new Date().toISOString(),
+            },
+          });
+        if (req.method() !== "POST") return route.fallback();
+        const form = new URLSearchParams(req.postData()!);
+        expect(form.get("csrf_token")).toBe("fixture-token");
+        const payload = JSON.parse(form.get("payload")!);
+        if (payload.action === "plan") {
+          reviews++;
+          expect(payload.change.kind).toBe(kind);
+          expect(payload.change.vmId).toBe(uuid);
+          if (kind === "backup.live")
+            expect(payload.change.value).toBe(
+              reviews === 1 ? "filesystem" : "crash",
+            );
+          if (kind.startsWith("snapshot."))
+            expect(payload.change.target).toBe("RestorePoint");
+          return route.fulfill({
+            json: {
+              id: "review-for-selected-vm",
+              before: {
+                disks: "2",
+                safetyPoint: "BeforeRestore-1234567890ab",
+                name: "RestorePoint",
+                repository: "/mnt/data/backup",
+                bytes: "1234567",
+              },
+              change: payload.change,
+              expires: new Date(Date.now() + 60000).toISOString(),
+            },
+          });
+        }
+        expect(payload).toEqual({
+          action: "submit",
+          planId: "review-for-selected-vm",
+          key: "review-for-selected-vm",
+        });
+        submissions++;
+        return route.fulfill({ json: { id: "durable-task" } });
+      });
+      await page.reload();
+      await page
+        .getByRole("button", { name: "Home services", exact: true })
+        .click();
+      const live = kind === "backup.live",
+        create = kind === "snapshot.create";
+      await page
+        .getByRole("main")
+        .getByRole("button", {
+          name: live ? "Backups" : "Snapshots",
+          exact: true,
+        })
+        .click();
+      if (live)
+        await recoveryChoice(page, "Backup sets", "Create backup").click();
+      if (create)
+        await recoveryChoice(
+          page,
+          "Snapshot timeline",
+          "Create disk snapshot",
+        ).click();
+      if (create)
+        await page
+          .getByLabel("Snapshot name", { exact: true })
+          .fill("RestorePoint");
+      const review = page.getByRole("button", {
+        name: live
+          ? "Review live backup"
+          : create
+            ? "Review snapshot creation"
+            : kind === "snapshot.restore"
+              ? "Review snapshot restore"
+              : "Review snapshot removal",
+        exact: true,
+      });
+      const submit = page.locator(".avm-section-body").getByRole("button", {
+        name: live
+          ? "Start live backup"
+          : create
+            ? "Create disk snapshot"
+            : kind === "snapshot.restore"
+              ? "Restore selected snapshot"
+              : "Merge and remove snapshot",
+        exact: true,
+      });
+      await expect(submit).toHaveCount(0);
+      await review.click();
+      await expect(submit).toBeEnabled();
+      if (kind === "snapshot.restore")
+        await expect(
+          page.getByText(
+            /Pre-restore recovery point.*BeforeRestore-1234567890ab/,
+          ),
+        ).toBeVisible();
+      if (live) {
+        await page
+          .getByLabel("Consistency", { exact: true })
+          .selectOption("crash");
+        await expect(submit).toHaveCount(0);
+        await review.click();
+      }
+      expect(submissions).toBe(0);
+      await submit.click();
+      await expect.poll(() => submissions).toBe(1);
+    },
+  );
+}
+
+test("snapshot policy saves per VM and only the oldest managed point offers removal", async ({
+  page,
+}) => {
+  const other = {
+    vmId: "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee",
+    capture: "snapshot",
+    enabled: true,
+    time: "04:30",
+    timezone: "UTC",
+    weekdays: [2],
+    keep: 5,
+  };
+  const backup = {
+    vmId: uuid,
+    enabled: true,
+    time: "03:00",
+    timezone: "UTC",
+    weekdays: [1],
+  };
+  let settings: any = {
+    revision: "start",
+    version: 1,
+    enabled: true,
+    allowChanges: true,
+    stateDirectory: "/mnt/fast/state",
+    backupDirectory: "/mnt/slow/backup",
+    organization: {},
+    monitoring: false,
+    sampleSeconds: 60,
+    logging: false,
+    history: false,
+    snapshotSchedules: [other],
+    backupSchedules: [backup],
+  };
+  const writes: any[] = [];
+  await page.route("**/api.php*", async (route) => {
+    const req = route.request(),
+      resource = new URL(req.url()).searchParams.get("resource");
+    if (req.method() === "POST") {
+      const form = new URLSearchParams(req.postData() || "");
+      expect(form.get("csrf_token")).toBe("fixture-token");
+      const body = JSON.parse(form.get("payload") || "{}");
+      expect(body.action).toBe("settings.apply");
+      expect(body.revision).toBe(settings.revision);
+      expect(body.settings.snapshotSchedules[0]).toEqual(other);
+      expect(body.settings.backupSchedules).toEqual([backup]);
+      writes.push(body.settings);
+      settings = { ...body.settings, revision: String(writes.length) };
+      return route.fulfill({ json: { changed: true } });
+    }
+    if (resource === "settings") return route.fulfill({ json: settings });
+    if (resource === "snapshots")
+      return route.fulfill({
+        json: {
+          vmId: uuid,
+          writable: true,
+          complete: true,
+          warnings: [],
+          observedAt: "2026-11-15T08:00:00Z",
+          ownedName: "First",
+          managedNames: ["First", "Second"],
+          entries: ["First", "Second", "Native"].map((name) => ({
+            name,
+            parent: name === "Second" ? "First" : "Base",
+            description: "",
+            source: "native",
+            recognized: true,
+            files: [],
+            warnings: [],
+            capture: "disk_only",
+          })),
+        },
+      });
+    return route.fallback();
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Snapshots", exact: true })
+    .click();
+  await recoveryChoice(
+    page,
+    "Snapshot timeline",
+    "Create disk snapshot",
+  ).click();
+  await expect(
+    page.getByRole("button", { name: "Review snapshot creation" }),
+  ).toBeVisible();
+  await recoveryChoice(page, "Snapshot timeline", /^First /).click();
+  await expect(
+    page
+      .getByRole("article")
+      .getByRole("button", { name: "Review snapshot removal" }),
+  ).toBeEnabled();
+  await recoveryChoice(page, "Snapshot timeline", /^Second /).click();
+  await expect(
+    page.getByText(
+      "Only the oldest managed snapshot can be merged into its base.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Review snapshot removal" }),
+  ).toHaveCount(0);
+  await recoveryChoice(
+    page,
+    "Snapshot timeline",
+    "Snapshot schedule and retention",
+  ).click();
+  await page.addStyleTag({
+    content: "button {white-space:nowrap; height:34px}",
+  });
+  const menu = page.getByRole("navigation", { name: "Snapshot timeline" });
+  await expect(menu).toBeVisible();
+  expect(
+    await menu.evaluate((el) =>
+      [el, ...el.querySelectorAll("button")].every(
+        (n) =>
+          n.scrollWidth <= n.clientWidth + 1 &&
+          n.scrollHeight <= n.clientHeight + 1,
+      ),
+    ),
+  ).toBe(true);
+  const keep = page.getByLabel("Managed snapshots to keep");
+  const timer = page.getByLabel("Enable this snapshot schedule");
+  const save = page.getByRole("button", {
+    name: "Save snapshot policy",
+    exact: true,
+  });
+  await expect(keep).toHaveValue("3");
+  await expect(timer).not.toBeChecked();
+  for (const value of ["0", "63"]) {
+    await keep.fill(value);
+    await save.click();
+    await expect(
+      page.getByText("Choose a retention count between 1 and 62.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+  }
+  await keep.fill("2");
+  await page.getByLabel("Snapshot time", { exact: true }).fill("05:45");
+  await page.getByLabel("IANA timezone").fill("Europe/Amsterdam");
+  await page.getByLabel("Sunday", { exact: true }).uncheck();
+  await timer.check();
+  expect(writes).toHaveLength(0);
+  await save.click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0].snapshotSchedules[1]).toEqual({
+    vmId: uuid,
+    enabled: true,
+    keep: 2,
+    capture: "snapshot",
+    time: "05:45",
+    timezone: "Europe/Amsterdam",
+    weekdays: [1, 2, 3, 4, 5, 6],
+  });
+  await expect(
+    page.getByRole("button", { name: "Remove snapshot policy" }),
+  ).toBeVisible();
+  await timer.uncheck();
+  await save.click();
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[1].snapshotSchedules[1]).toMatchObject({
+    keep: 2,
+    enabled: false,
+  });
+  await expect(timer).not.toBeChecked();
+  await page.getByRole("button", { name: "Remove snapshot policy" }).click();
+  await expect.poll(() => writes.length).toBe(3);
+  expect(writes[2].snapshotSchedules).toEqual([other]);
+});
+
+test("native notifications require Apply and expose delivery status independently", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Notifications" })
+    .click();
+  const toggle = page.getByLabel("Enable native task notifications");
+  await expect(toggle).not.toBeChecked();
+  await expect(
+    page.getByText("No notification delivery recorded since startup."),
+  ).toBeVisible();
+  await toggle.check();
+  await page
+    .getByRole("button", { name: "Apply changes", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText("Settings saved");
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Notifications" })
+    .click();
+  await expect(toggle).toBeChecked();
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Monitoring" })
+    .click();
+  await expect(page.getByLabel("Collect local statistics")).toBeChecked();
+});
+test("interrupted rollback offers only the revision-bound recovery action", async ({
+  page,
+}) => {
+  const calls: string[] = [];
+  await page.route("**/api.php*", async (route) => {
+    const req = route.request(),
+      resource = new URL(req.url()).searchParams.get("resource");
+    if (resource === "tasks")
+      return route.fulfill({
+        json: [
+          {
+            id: "task1",
+            state: "recovery_required",
+            stage: "rollback_publish_point",
+            plan: { change: { kind: "snapshot.restore", vmId: uuid } },
+          },
+        ],
+      });
+    if (resource === "settings") {
+      return route.fulfill({
+        json: { enabled: true, allowChanges: true, organization: {} },
+      });
+    }
+    if (req.method() === "POST") {
+      const body = JSON.parse(
+        new URLSearchParams(req.postData() || "").get("payload") || "{}",
+      );
+      calls.push(body.action);
+      if (body.action === "inspect")
+        return route.fulfill({
+          json: {
+            outcomes: { definition: "restored_disk_mapping" },
+            rollbackAction: "finish",
+            canResolve: false,
+            revision: "inspected-v1",
+          },
+        });
+      expect(body).toEqual({
+        action: "rollback.reconcile",
+        jobId: "task1",
+        revision: "inspected-v1",
+      });
+      return route.fulfill({ json: {} });
+    }
+    return route.fallback();
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Acknowledge inspected outcome" }),
+  ).toHaveCount(0);
+  expect(calls).toEqual(["inspect"]);
+  await page
+    .getByRole("button", { name: "Finish verified snapshot registration" })
+    .click();
+  await expect.poll(() => calls).toEqual(["inspect", "rollback.reconcile"]);
+});
+
+test("template provisioning binds the reviewed name and submits only on confirmation", async ({
+  page,
+}) => {
+  const source = "c".repeat(32),
+    id = "a".repeat(32);
+  const posts: string[] = [];
+  await page.route("**/api.php*", async (route) => {
+    const resource = new URL(route.request().url()).searchParams.get(
+      "resource",
+    );
+    if (resource === "settings")
+      return route.fulfill({
+        json: {
+          enabled: true,
+          allowChanges: true,
+          organization: {},
+          monitoring: false,
+          stateDirectory: "/mnt/test/state",
+          backupDirectory: "/mnt/test/backups",
+          instanceDirectory: "/mnt/test/instances",
+          templateDirectory: "/mnt/test/templates",
+        },
+      });
+    if (resource === "templates" || resource === "backups")
+      return route.fulfill({
+        json: {
+          configured: true,
+          directory:
+            resource === "templates"
+              ? "/mnt/test/templates"
+              : "/mnt/test/backups",
+          sets: [
+            {
+              id: source,
+              vmId: uuid,
+              vmName: "Base image",
+              mode: resource === "templates" ? "template" : "stopped-full",
+              status: "completed",
+            },
+          ],
+        },
+      });
+    if (route.request().method() === "POST") {
+      const body = JSON.parse(
+        new URLSearchParams(route.request().postData()!).get("payload")!,
+      );
+      posts.push(body.action);
+      expect(body.action === "plan" || body.action === "submit").toBeTruthy();
+      if (body.action === "plan")
+        return route.fulfill({
+          json: {
+            id,
+            change: body.change,
+            expires: new Date(Date.now() + 60000).toISOString(),
+            before: {
+              repository: "/mnt/test/templates",
+              destination: "/mnt/test/instances",
+              directory: "/mnt/test/instances/new",
+              newVM: uuid,
+              newName: body.change.value,
+              bytes: "4096",
+            },
+          },
+        });
+      expect(body.planId).toBe(id);
+      return route.fulfill({ json: { id } });
+    }
+    return route.fallback();
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Templates", exact: true }).click();
+  await page.getByRole("button", { name: /Base image Source backup/ }).click();
+  await expect(
+    page.getByRole("button", { name: "Review template creation" }),
+  ).toBeDisabled();
+  await expect(
+    page.getByText("Confirm that the source guest was generalized."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /Base image Template/ }).click();
+  await page.getByLabel("New VM name", { exact: true }).fill("First");
+  await page
+    .getByRole("button", { name: "Review template deployment" })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Define new VM" }),
+  ).toBeVisible();
+  await page.getByLabel("New VM name", { exact: true }).fill("Second");
+  await expect(page.getByRole("button", { name: "Define new VM" })).toHaveCount(
+    0,
+  );
+  await page.getByLabel("Add a NoCloud seed for first boot").check();
+  await expect(page.getByLabel("Ed25519 public SSH key")).toBeVisible();
+  await page.getByLabel("Add a NoCloud seed for first boot").uncheck();
+  await page
+    .getByRole("button", { name: "Review template deployment" })
+    .click();
+  expect(posts).toEqual(["plan", "plan"]);
+  await page.getByRole("button", { name: "Define new VM" }).click();
+  await expect(page.getByRole("status")).toContainText("Task submitted");
+  expect(posts).toEqual(["plan", "plan", "submit"]);
+});
+
+test("editing a startup rule invalidates its power action", async ({
+  page,
+}) => {
+  await page.route("**/api.php?resource=settings", (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        allowChanges: true,
+        organization: {},
+        stateDirectory: "/mnt/test/state",
+        startupRules: { [uuid]: { after: [], ready: "running", timeout: 30 } },
+      },
+    }),
+  );
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Automation", exact: true })
+    .click();
+  await page
+    .getByRole("navigation", { name: "Automation items" })
+    .getByRole("button", { name: /^Startup dependencies/ })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Review dependency startup" }),
+  ).toBeVisible();
+  await page.getByLabel("Readiness check", { exact: true }).selectOption("tcp");
+  await expect(page.getByLabel("Guest address")).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Review dependency startup" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText(
+      "Save the edited startup policy before reviewing the order.",
+    ),
+  ).toBeVisible();
+});
+
+test("an unavailable backup pool leaves deployment from a published template available", async ({
+  page,
+}) => {
+  await page.route("**/api.php?resource=settings", (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        allowChanges: true,
+        stateDirectory: "/mnt/test/state",
+        organization: {},
+        templateDirectory: "/mnt/t/library",
+        instanceDirectory: "/mnt/t/instances",
+      },
+    }),
+  );
+  await page.route("**/api.php?resource=backups", (route) =>
+    route.fulfill({ status: 409, json: { error: "Backup pool offline" } }),
+  );
+  await page.route("**/api.php?resource=templates", (route) =>
+    route.fulfill({
+      json: {
+        configured: true,
+        directory: "/mnt/t/library",
+        sets: [
+          {
+            id: "a".repeat(32),
+            vmId: uuid,
+            vmName: "Immutable source",
+            mode: "template",
+            status: "completed",
+          },
+        ],
+      },
+    }),
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "Templates", exact: true }).click();
+  await page.getByLabel("New VM name", { exact: true }).fill("Fresh");
+  await expect(page.getByText(/Backup pool offline/).first()).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Review template deployment" }),
+  ).toBeEnabled();
+});
+
+test("transfer review binds the source, hardware and destination before submission", async ({
+  page,
+}) => {
+  const directory = "/mnt/test/transfer",
+    dst = "/mnt/test/instances";
+  await page.route("**/api.php?resource=settings", (r) =>
+    r.fulfill({
+      json: {
+        enabled: true,
+        allowChanges: true,
+        stateDirectory: "/mnt/test/state",
+        organization: {},
+        transferDirectory: directory,
+        instanceDirectory: dst,
+      },
+    }),
+  );
+  await page.route("**/api.php?resource=transfers", (r) =>
+    r.fulfill({
+      json: {
+        directory,
+        entries: [
+          { name: "debian.raw", format: "raw", label: "debian.raw" },
+          { name: "appliance.ovf", format: "ovf", label: "appliance.ovf" },
+        ],
+      },
+    }),
+  );
+  const submitted: string[] = [];
+  await page.route("**/api.php", async (r) => {
+    const body = JSON.parse(
+      new URLSearchParams(r.request().postData() || "").get("payload")!,
+    );
+    submitted.push(body.action);
+    if (body.action === "submit")
+      return r.fulfill({ json: { id: "import-job" } });
+    const change = body.change;
+    return r.fulfill({
+      json: {
+        id: "a".repeat(32),
+        expires: new Date(Date.now() + 90000).toISOString(),
+        change,
+        before: {
+          newName: change.value,
+          newVM: uuid,
+          directory: dst + "/import-a",
+          destination: dst,
+          repository: directory,
+          bytes: "8000000",
+          hardware: "2 vCPU",
+          notes: "Omitted optional hardware resource 35",
+        },
+      },
+    });
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Import / Export", exact: true })
+    .click();
+  await page.getByRole("button", { name: /Source VM.*shut off/ }).click();
+  await page.getByRole("button", { name: "Review export" }).click();
+  await expect(
+    page.getByRole("button", { name: "Export VM", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /debian.raw RAW/ }).click();
+  await expect(
+    page.getByRole("button", { name: "Export VM", exact: true }),
+  ).toHaveCount(0);
+  await page.getByLabel("New VM name", { exact: true }).fill("Imported");
+  await page.getByRole("button", { name: "Review import" }).click();
+  await expect(
+    page.getByRole("button", { name: "Import VM", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /appliance.ovf OVF/ }).click();
+  await page.getByLabel("New VM name", { exact: true }).fill("Appliance");
+  await expect(
+    page.getByRole("button", { name: "Import VM", exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByLabel("Memory (MiB)", { exact: true })).toBeHidden();
+  await page.getByRole("button", { name: "Review import" }).click();
+  await expect(
+    page.getByText(/Omitted optional hardware resource 35/),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Import VM", exact: true }).click();
+  expect(submitted).toEqual(["plan", "plan", "plan", "submit"]);
+});
+
+test("per-VM preparation and disk relocation review follow the selected VM", async ({
+  page,
+}) => {
+  const h = {
+    agent: true,
+    platform: true,
+    limitKiB: 0,
+    slots: 0,
+    used: 0,
+    cpuReason: "Reserve more maximum vCPUs while the VM is stopped.",
+    memoryReason:
+      "Reserve a memory ceiling, DIMM slots and one NUMA node while the VM is stopped.",
+  };
+  const d = {
+    ...definition,
+    maxVcpus: 4,
+    hotplug: h,
+    disks: definition.disks.map((d) => ({ ...d, chainKnown: true })),
+  };
+  const caps = {
+    "cpu.hotplug": { available: false, reason: h.cpuReason },
+    "memory.hotplug": { available: false, reason: h.memoryReason },
+  };
+  const vm = { ...hardwareVMs[0], active: d, saved: d, capabilities: caps };
+  await page.route("**/api.php?resource=vms", (r) => r.fulfill({ json: [vm] }));
+  await page.route("**/api.php?*resource=guest-capacity", route => {
+    expect(new URL(route.request().url()).searchParams.get("vmId")).toBe(vm.uuid);
+    return route.fulfill({json:{cpu:"4 CPUs online",memory:"4096 MiB online"}});
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Hardware", exact: true }).click();
+  await expect(page.getByText(h.cpuReason, { exact: true })).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "Hardware sections" })
+    .getByRole("button", { name: /^Memory/ })
+    .click();
+  await expect(page.getByText(h.memoryReason, { exact: true })).toBeVisible();
+  await expect(page.getByText("4 CPUs online · 4096 MiB online")).toBeVisible();
+  await page.getByRole("button", { name: "Storage", exact: true }).click();
+  await expect(deviceChoice(page, "Storage", "vda")).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await expect(
+    page.getByRole("button", { name: "Review live relocation" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByLabel("Enable experimental VM changes").check();
+  await page
+    .getByRole("button", { name: "Apply changes", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText("Settings saved");
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Storage", exact: true }).click();
+  let reviews = 0;
+  await page.route("**/api.php", async (r) => {
+    const body = JSON.parse(
+      new URLSearchParams(r.request().postData() || "").get("payload") || "{}",
+    );
+    expect(body.action).toBe("plan");
+    expect(body.change.kind).toBe("disk.relocate");
+    expect(body.change.vmId).toBe(uuid);
+    reviews++;
+    return r.fulfill({
+      json: {
+        id: "review",
+        expires: new Date(Date.now() + 60000).toISOString(),
+        change: body.change,
+        before: {
+          source: d.disks[0].source,
+          destination: body.change.value + "/move-abc/vda.raw",
+          bytes: "4096",
+        },
+      },
+    });
+  });
+  await page
+    .getByLabel("Destination directory on a pool", {exact:true})
+    .fill("/mnt/ssd/moves");
+  await page.getByRole("button", { name: "Review live relocation" }).click();
+  await expect(
+    page.getByRole("button", { name: "Move reviewed disk" }),
+  ).toBeVisible();
+  await page
+    .getByLabel("Destination directory on a pool", {exact:true})
+    .fill("/mnt/other/moves");
+  await expect(
+    page.getByRole("button", { name: "Move reviewed disk" }),
+  ).toHaveCount(0);
+  expect(reviews).toBe(1);
+});
+
+test("host overview isolates peer failures and reads only when opened or refreshed", async ({
+  page,
+}) => {
+  let reads = 0;
+  await page.route("**/api.php?resource=hosts", (r) => {
+    reads++;
+    const snap = {
+      hostId: "a".repeat(64),
+      name: "Alpha",
+      os: "7.3.4",
+      plugin: "test",
+      at: new Date().toISOString(),
+      vms: [
+        {
+          uuid,
+          name: "Shared VM name",
+          state: "running",
+          vcpus: 2,
+          memoryKiB: 2048,
+        },
+      ],
+    };
+    return r.fulfill({
+      json: [
+        { label: "Local host", status: "online", inventory: snap },
+        {
+          label: "Lab",
+          endpoint: "lab:22",
+          status: "online",
+          inventory: { ...snap, name: "Beta", hostId: "b".repeat(64) },
+        },
+        { label: "Offline", endpoint: "offline:22", status: "unreachable" },
+      ],
+    });
+  });
+  await page.getByRole("button", { name: "Hosts", exact: true }).click();
+  await expect(page.getByRole("cell", { name: "Shared VM name" })).toHaveCount(
+    2,
+  );
+  await expect(
+    page.getByText("Host is unreachable.", { exact: true }),
+  ).toBeVisible();
+  expect(reads).toBe(1);
+  await page.getByRole("button", {name:"Overview",exact:true}).click();
+  await page.getByRole("button", {name:"Hosts",exact:true}).click();
+  await expect.poll(() => reads).toBe(2);
+});
+test("host connection settings use explicit Apply and a separate pairing action", async ({
+  page,
+}) => {
+  let creates = 0;
+  await page.route("**/api.php?resource=host-pairing", (r) =>
+    r.fulfill({ json: { hostKey: "ssh-ed25519 test" } }),
+  );
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Hosts & Connections" })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Create inventory pairing key" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Add remote host" }).click();
+  await page.getByLabel("Host label", { exact: true }).fill("Lab");
+  await page.getByLabel("Hostname or IP address").fill("lab.example");
+  await page
+    .getByLabel("Pinned Ed25519 host public key")
+    .fill("ssh-ed25519 fixture");
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Storage" })
+    .click();
+  await page
+    .getByLabel("State directory", { exact: true })
+    .fill("/mnt/test/state");
+  await page
+    .getByRole("button", { name: "Apply changes", exact: true })
+    .click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Settings saved" }),
+  ).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Hosts & Connections" })
+    .click();
+  await expect(page.getByLabel("Host label", { exact: true })).toHaveValue(
+    "Lab",
+  );
+  await page.route("**/api.php", (r) => {
+    const body = JSON.parse(
+      new URLSearchParams(r.request().postData() || "").get("payload") || "{}",
+    );
+    expect(body.action).toBe("hosts.identity");
+    creates++;
+    return r.fulfill({ json: { authorizedKey: "restricted-public-line" } });
+  });
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Hosts & Connections" })
+    .click();
+  expect(creates).toBe(0);
+  await page
+    .getByRole("button", { name: "Create inventory pairing key" })
+    .click();
+  await expect(page.getByText("restricted-public-line")).toBeVisible();
+  expect(creates).toBe(1);
+});
+
+test("offline move review expires when the destination mapping changes", async ({
+  page,
+}) => {
+  await page.route("**/api.php?resource=settings", (r) =>
+    r.fulfill({
+      json: {
+        enabled: true,
+        allowChanges: true,
+        stateDirectory: "/mnt/test/state",
+        organization: {},
+        transferDirectory: "/mnt/test/export",
+        hosts: [{ label: "Other host" }],
+      },
+    }),
+  );
+  let submits = 0;
+  await page.route("**/api.php", (r) => {
+    const body = JSON.parse(
+      new URLSearchParams(r.request().postData() || "").get("payload")!,
+    );
+    if (body.action === "submit") {
+      submits++;
+      return r.fulfill({ json: { id: body.planId } });
+    }
+    expect(body.change.kind).toBe("vm.relocate");
+    expect(body.change.mode).toBe("offline");
+    expect(body.change.target).toBe("Other host");
+    return r.fulfill({
+      json: {
+        id: "a".repeat(32),
+        expires: new Date(Date.now() + 90000).toISOString(),
+        change: body.change,
+        before: {
+          name: "<img src=x onerror=alert(1)>",
+          destinationHost: "b".repeat(64),
+          destinationDirectory: "/mnt/dest/moved",
+          bytes: "1048576",
+          sourceAutostart: "true",
+        },
+      },
+    });
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Import / Export", exact: true })
+    .click();
+  await page.getByRole("button", { name: /Source VM.*shut off/ }).click();
+  await page.getByRole("button", { name: "Review offline move" }).click();
+  await expect(
+    page.getByRole("button", { name: "Move VM", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Destination bridge override").fill("br1");
+  await expect(
+    page.getByRole("button", { name: "Move VM", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Review offline move" }).click();
+  await page.getByRole("button", { name: "Move VM", exact: true }).click();
+  expect(submits).toBe(1);
+});
+
+test("downtime consent belongs to one VM and requires explicit Apply", async ({
+  page,
+}) => {
+  const other = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee";
+  let settings: any = {
+    revision: "first",
+    enabled: true,
+    allowChanges: true,
+    backupDirectory: "/mnt/bulk/backup",
+    stateDirectory: "/mnt/fast/state",
+    organization: {},
+    backupShutdownSeconds: { [other]: 45 },
+  };
+  let writes = 0;
+  await page.route("**/api.php*", async (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      const form = new URLSearchParams(request.postData() || "");
+      expect(form.get("csrf_token")).toBe("fixture-token");
+      const body = JSON.parse(form.get("payload") || "{}");
+      expect(body.action).toBe("settings.apply");
+      expect(body.revision).toBe(settings.revision);
+      expect(body.settings.backupShutdownSeconds[other]).toBe(45);
+      settings = { ...body.settings, revision: String(++writes) };
+      return route.fulfill({ json: { changed: true } });
+    }
+    if (new URL(request.url()).searchParams.get("resource") === "settings")
+      return route.fulfill({ json: settings });
+    return route.fallback();
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Backups", exact: true })
+    .click();
+  await recoveryChoice(page, "Backup sets", "VM backup policy").click();
+  const consent = page.getByLabel(
+    "Allow this VM to shut down for full backups",
+    { exact: true },
+  );
+  const review = page.getByRole("button", {
+    name: "Review backup with shutdown",
+  });
+  await expect(consent).not.toBeChecked();
+  await expect(review).toHaveCount(0);
+  await consent.check();
+  await page.getByLabel("Graceful shutdown timeout in seconds").fill("90");
+  expect(writes).toBe(0);
+  await page.getByRole("button", { name: "Save downtime policy" }).click();
+  await recoveryChoice(page, "Backup sets", "Create backup").click();
+  await expect(review).toBeEnabled();
+  expect(settings.backupShutdownSeconds[uuid]).toBe(90);
+  await recoveryChoice(page, "Backup sets", "VM backup policy").click();
+  await consent.uncheck();
+  await page.getByRole("button", { name: "Save downtime policy" }).click();
+  await recoveryChoice(page, "Backup sets", "Create backup").click();
+  await expect(review).toHaveCount(0);
+  expect(settings.backupShutdownSeconds).toEqual({ [other]: 45 });
+  expect(writes).toBe(2);
+});
+
+test("disk selection shows named blockers without review and rejects late or unverified results", async ({
+  page,
+}) => {
+  const disks = ["hdc", "hdd", "hde"].map((target) => ({
+    ...definition.disks[0],
+    target,
+    offlineGrow: true,
+  }));
+  const vm = {
+    uuid,
+    name: "Selection fixture",
+    state: "shut off",
+    revision: "selected",
+    saved: { ...definition, disks },
+    capabilities: { "disk.grow": { available: true, modes: ["offline"] } },
+  };
+  await page.route("**/api.php?resource=vms", (r) => r.fulfill({ json: [vm] }));
+  let requests = 0;
+  await enableChanges(page);
+  await page.route("**/api.php", (r) => {
+    requests++;
+    return r.fulfill({ status: 409, json: { error: "unexpected mutation" } });
+  });
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let fail = true;
+  await page.route("**/api.php?*resource=disk-growth*", async (r) => {
+    const target = new URL(r.request().url()).searchParams.get("target");
+    if (target === "hde" && fail) {
+      fail = false;
+      return r.fulfill({ status: 503, json: { error: "Unavailable" } });
+    }
+    if (target === "hdd") await delayed;
+    return r.fulfill({
+      json: {
+        vmId: uuid,
+        revision: "selected",
+        target,
+        available: target !== "hdc",
+        capacity: "8589934592",
+        snapshots: target === "hdc" ? ["recover to begin", "<img src=x>"] : [],
+      },
+    });
+  });
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Selection fixture", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Storage", exact: true }).click();
+  const notice = page
+    .getByRole("region", { name: "Grow disk", exact: true })
+    .locator(".avm-guidance");
+  const review = page.getByRole("button", {
+    name: "Review change",
+    exact: true,
+  });
+  await expect(
+    notice.getByText("recover to begin", { exact: true }),
+  ).toBeVisible();
+  await expect(notice.locator("img")).toHaveCount(0);
+  await expect(review).toBeDisabled();
+  await deviceChoice(page, "Storage", "hdd").click();
+  await expect(notice).toContainText("Checking disk");
+  await deviceChoice(page, "Storage", "hdc").click();
+  await expect(notice).toContainText("recover to begin");
+  release();
+  await expect(review).toBeDisabled();
+  await deviceChoice(page, "Storage", "hde").click();
+  await expect(notice).toContainText("Disk eligibility could not be verified");
+  await expect(review).toBeDisabled();
+  await notice.getByRole("button", { name: "Check again" }).click();
+  await expect(review).toBeEnabled();
+  await expect(notice).not.toContainText("recover to begin");
+  expect(requests).toBe(0);
+});
+
+test("hardware sections use the native width and show help where the user edits", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await enableChanges(page);
+  await tuningVM(page);
+  await page.getByRole("button", { name: "Hardware", exact: true }).click();
+  const sections = page.getByRole("navigation", { name: "Hardware sections" });
+  await expect(
+    sections.getByRole("button", { name: /Processor/ }),
+  ).toHaveAttribute("aria-current", "true");
+  await expect(page.locator("#avm-root")).toHaveJSProperty(
+    "clientWidth",
+    await page
+      .locator("#avm-root")
+      .evaluate((e) => e.parentElement!.clientWidth),
+  );
+  await page.setViewportSize({ width: 1270, height: 720 });
+  await page.addStyleTag({
+    content: "html {font-size:10px} td, th {white-space:nowrap}",
+  });
+  expect(
+    await page
+      .locator(".avm-hardware .avm-card")
+      .evaluateAll((cards) =>
+        cards.every((card) => card.scrollWidth <= card.clientWidth + 1),
+      ),
+  ).toBe(true);
+  await page.addStyleTag({
+    content: "select {height:34px; appearance:none}",
+  });
+  const mode = page.getByLabel("Apply mode", { exact: true }).first();
+  const metrics = await mode.evaluate((control) => {
+    const css = getComputedStyle(control);
+    return {
+      arrow: css.appearance,
+      contentHeight:
+        control.clientHeight -
+        parseFloat(css.paddingTop) -
+        parseFloat(css.paddingBottom),
+      requiredHeight: 1.5 * parseFloat(css.fontSize),
+    };
+  });
+  expect(metrics.arrow).toBe("auto");
+  expect(metrics.contentHeight + 1).toBeGreaterThanOrEqual(
+    metrics.requiredHeight,
+  );
+  const cpu = page.getByLabel("Host CPU set", { exact: true });
+  await cpu.focus();
+  await expect(
+    page.getByText(
+      "Enter online host CPU numbers, for example 0-3,6. The selected thread will run on those CPUs.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await sections.getByRole("button", { name: /^Memory/ }).click();
+  await expect(cpu).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "Memory hotplug" }),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test("adapter settings and reviews stay with the selected MAC and its scope", async ({
+  page,
+}) => {
+  await enableChanges(page);
+  await networkVM(page);
+  const original = "02:11:22:33:44:55",
+    direct = "02:11:22:33:44:56",
+    saved = "02:11:22:33:44:57";
+  const bw = page.getByRole("region", {
+    name: "Network bandwidth",
+    exact: true,
+  });
+  const link = page.getByRole("region", { name: "Network link", exact: true });
+  await page.route("**/api.php?resource=vms", async (route) => {
+    const adapter = {
+      ...definition.nics[0],
+      mac: original,
+      type: "bridge",
+      detachable: true,
+    };
+    const liveOnly = {
+      ...adapter,
+      mac: direct,
+      type: "direct",
+      bridge: "",
+      hostDevice: "eth3",
+      detachable: false,
+      detachReason:
+        "Only non-boot bridge VirtIO adapters on supported PCI slots can be removed",
+    };
+    const stored = { ...adapter, mac: saved };
+    const caps = Object.fromEntries(
+      ["nic.link", "nic.bandwidth", "nic.detach"].map((k) => [
+        k,
+        { available: true, modes: ["live", "both", "config"] },
+      ]),
+    );
+    return route.fulfill({
+      json: [
+        {
+          uuid,
+          name: "Network scope fixture",
+          revision: "net",
+          state: "running",
+          saved: { ...definition, nics: [adapter, stored] },
+          active: { ...definition, nics: [adapter, liveOnly] },
+          capabilities: caps,
+        },
+      ],
+    });
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Network scope fixture", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Network", exact: true }).click();
+  let plans = 0,
+    submits = 0;
+  await page.route("**/api.php", async (route) => {
+    const body = JSON.parse(
+      new URLSearchParams(route.request().postData() || "").get("payload") ||
+        "{}",
+    );
+    if (body.action === "submit") submits++;
+    expect(body.action).toBe("plan");
+    expect(body.change).toMatchObject({
+      target: saved,
+      mode: "config",
+      kind: "nic.link",
+      value: "down",
+    });
+    plans++;
+    return route.fulfill({
+      json: {
+        id: "saved-link",
+        change: body.change,
+        beforeScopes: { config: { value: "up" } },
+        expires: new Date(Date.now() + 60000).toISOString(),
+      },
+    });
+  });
+  const nav = deviceMenu(page, "Network");
+  await deviceChoice(page, "Network", direct).focus();
+  await page.keyboard.press("Enter");
+  await expect(deviceChoice(page, "Network", direct)).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await expect(
+    bw.getByText(
+      "Traffic limits require a bridge interface. Select a bridged adapter.",
+    ),
+  ).toBeVisible();
+  await expect(
+    bw.getByRole("button", { name: "Review change" }),
+  ).toBeDisabled();
+  await expect(nav.getByText("Active only", { exact: false })).toBeVisible();
+  await page
+    .getByText("Active and saved configuration", { exact: true })
+    .click();
+  await expect(
+    page.getByRole("row", { name: /Host interface eth3 Absent/ }),
+  ).toBeVisible();
+  await deviceChoice(page, "Network", saved).click();
+  await expect(link.getByLabel("Apply mode")).toHaveValue("config");
+  await expect(bw.getByRole("button", { name: "Review change" })).toBeEnabled();
+  expect(plans).toBe(0);
+  await link.getByLabel("Link state", { exact: true }).selectOption("down");
+  await link.getByRole("button", { name: "Review change" }).click();
+  await expect(
+    link.getByRole("button", { name: "Apply reviewed change" }),
+  ).toBeVisible();
+  await deviceChoice(page, "Network", original).click();
+  await expect(
+    page.getByRole("button", { name: "Apply reviewed change" }),
+  ).toHaveCount(0);
+  expect(plans).toBe(1);
+  expect(submits).toBe(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+test("empty device lists keep separate disk and adapter attachment workflows", async ({
+  page,
+}) => {
+  await page.route("**/api.php?resource=vms", (r) =>
+    r.fulfill({
+      json: [
+        {
+          uuid,
+          name: "Empty VM",
+          state: "shut off",
+          revision: "empty",
+          saved: { ...definition, disks: [], nics: [] },
+          capabilities: {},
+        },
+      ],
+    }),
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "Empty VM", exact: true }).click();
+  for (const [area, entry, reason] of [
+    [
+      "Storage",
+      "Attach virtual disk",
+      "No virtual disks or optical drives in this VM.",
+    ],
+    ["Network", "Add network adapter", "No network adapters in this VM."],
+  ] as const) {
+    await page.getByRole("button", { name: area, exact: true }).click();
+    await expect(deviceMenu(page, area).getByRole("button")).toHaveCount(area==="Storage"?4:1);
+    await expect(deviceChoice(page, area, entry)).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    await expect(page.getByText(reason, { exact: true })).toBeVisible();
+  }
+});
+
+test("switching backup sets keeps restore and cleanup guidance with the chosen set and discards pending reviews", async ({
+  page,
+}) => {
+  const first = "a".repeat(32),
+    second = "b".repeat(32);
+  let release!: () => void;
+  const delayed = new Promise<void>((done) => (release = done));
+  const posts: string[] = [];
+  let snapshotReads = 0;
+  await page.route("**/api.php*", async (route) => {
+    const req = route.request(),
+      resource = new URL(req.url()).searchParams.get("resource");
+    if (resource === "settings")
+      return route.fulfill({
+        json: {
+          enabled: true,
+          allowChanges: true,
+          stateDirectory: "/mnt/a/state",
+          restoreDirectory: "/mnt/a/restore",
+          backupDirectory: "/mnt/b/backup",
+          organization: {},
+        },
+      });
+    if (resource === "backups")
+      return route.fulfill({
+        json: {
+          configured: true,
+          vmId: uuid,
+          directory: "/mnt/b/backup",
+          sets: [
+            {
+              id: first,
+              vmId: uuid,
+              vmName: "Home services",
+              created: "2026-11-15T09:00:00Z",
+              status: "completed",
+              mode: "stopped-full",
+              cleanup: "restore_hold",
+              diskTargets: ["hdc"],
+              recoveryRoles: ["config", "firmware", "tpm"],
+              storedBytes: 5,
+            },
+            {
+              id: second,
+              vmId: uuid,
+              vmName: "Home services",
+              created: "2026-11-14T09:00:00Z",
+              status: "completed",
+              mode: "live-disks",
+              cleanup: "over_limit",
+              keep: 1,
+              storedBytes: 4,
+            },
+          ],
+        },
+      });
+    if (resource === "snapshots") {
+      snapshotReads++;
+      return route.fulfill({
+        json: {
+          vmId: uuid,
+          complete: true,
+          entries: [{ name: "Native recovery point" }],
+        },
+      });
+    }
+    if (req.method() === "POST") {
+      const body = JSON.parse(
+        new URLSearchParams(req.postData()!).get("payload")!,
+      );
+      posts.push(body.action);
+      expect(body.action).toBe("plan");
+      expect(body.change).toMatchObject({
+        vmId: uuid,
+        target: first,
+        mode: "original-identity",
+      });
+      await delayed;
+      return route.fulfill({
+        json: {
+          change: body.change,
+          id: "review-A",
+          expires: new Date(Date.now() + 60000).toISOString(),
+          before: { directory: "/mnt/a/restore/A", newVM: uuid },
+        },
+      });
+    }
+    return route.fallback();
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page
+    .getByRole("navigation", { name: "VM sections" })
+    .getByRole("button", { name: "Backups" })
+    .click();
+  const tab = page.getByRole("article");
+  await expect(
+    tab.getByText(/Registration is blocked by existing snapshots/),
+  ).toContainText("Native recovery point");
+  await expect(tab.getByText(/A restore uses this backup/)).toBeVisible();
+  await tab
+    .getByText("Backup contents and verification", { exact: true })
+    .click();
+  await expect(tab.getByText("hdc", { exact: true })).toBeVisible();
+  await expect(tab.getByText(/Software TPM/)).toBeVisible();
+  await tab
+    .getByRole("button", { name: "Review restore with original UUID" })
+    .click();
+  await expect.poll(() => posts.length).toBe(1);
+  await recoveryChoice(page, "Backup sets", /bbbbbbbb/).click();
+  release();
+  await expect(
+    tab.getByText(/This backup is outside the keep count/),
+  ).toBeVisible();
+  await expect(
+    tab.getByText(/Original UUID recovery requires a stopped full backup/),
+  ).toBeVisible();
+  await expect(
+    tab.getByRole("button", { name: "Stage recovery files" }),
+  ).toHaveCount(0);
+  await expect(tab.getByText(/Native recovery point/)).toHaveCount(0);
+  await recoveryChoice(page, "Backup sets", /aaaaaaaa/).click();
+  await expect(tab.getByText(/Native recovery point/)).toBeVisible();
+  await expect(
+    tab.getByRole("button", { name: "Stage recovery files" }),
+  ).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  expect(snapshotReads).toBe(1);
+  expect(posts).toEqual(["plan"]);
+});
+
+test("automation scopes schedule runs, prerequisites and task links to the selected item", async ({
+  page,
+}) => {
+  const parent = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee",
+    job = "snap-job-123";
+  const requests: string[] = [];
+  const schedule = {
+    vmId: uuid,
+    enabled: true,
+    timezone: "UTC",
+    time: "04:00",
+    weekdays: [1],
+  };
+  const state = {
+    enabled: true,
+    allowChanges: true,
+    stateDirectory: "/mnt/ssd/state",
+    backupDirectory: "/mnt/data/backups",
+    organization: {},
+    backupSchedules: [schedule],
+    snapshotSchedules: [{ ...schedule, capture: "snapshot", keep: 3 }],
+    startupRules: {
+      [uuid]: { ready: "running", after: [parent], timeout: 60 },
+      [parent]: {
+        ready: "tcp",
+        address: "192.0.2.10:443",
+        after: [],
+        timeout: 36,
+      },
+    },
+  };
+  await page.route("**/api.php*", async (r) => {
+    if (r.request().method() === "POST") {
+      requests.push(r.request().postData()!);
+      return r.fulfill({ status: 409, json: { error: "Unexpected mutation" } });
+    }
+    const q = new URL(r.request().url()).searchParams.get("resource");
+    if (q === "settings") return r.fulfill({ json: state });
+    if (q === "vms")
+      return r.fulfill({
+        json: [
+          {
+            uuid,
+            name: "Selected VM",
+            state: "shut off",
+            nativeAutostart: false,
+            saved: definition,
+            capabilities: {},
+          },
+          {
+            uuid: parent,
+            name: "Database VM",
+            state: "running",
+            nativeAutostart: true,
+            saved: definition,
+            capabilities: {},
+          },
+        ],
+      });
+    if (q === "schedules")
+      return r.fulfill({
+        json: {
+          initialized: true,
+          states: [
+            { vmId: uuid, next: "2026-11-23T03:00:00Z" },
+            { vmId: uuid, kind: "snapshot", next: "2026-11-23T04:00:00Z" },
+          ],
+          runs: [
+            {
+              vmId: uuid,
+              key: "schedule:" + uuid + ":day",
+              state: "skipped",
+              reason: "Backup pool offline",
+              due: "previous",
+            },
+            {
+              vmId: uuid,
+              key: "schedule:snapshot:" + uuid + ":day",
+              state: "submitted",
+              reason: "Selected snapshot run",
+              due: "previous",
+              jobId: job,
+            },
+            {
+              vmId: parent,
+              key: "schedule:snapshot:" + parent + ":day",
+              state: "skipped",
+              reason: "Foreign run",
+              due: "previous",
+            },
+          ],
+        },
+      });
+    if (q === "tasks")
+      return r.fulfill({
+        json: [
+          {
+            id: "foreign",
+            stage: "complete",
+            state: "succeeded",
+            plan: { change: { vmId: parent, kind: "disk.grow" } },
+          },
+          {
+            id: job,
+            stage: "complete",
+            state: "succeeded",
+            plan: { change: { vmId: uuid, kind: "snapshot.create" } },
+          },
+        ],
+      });
+    return r.fallback();
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Selected VM", exact: true }).click();
+  const tabs = page.getByRole("navigation", { name: "VM sections" }),
+    menu = page.getByRole("navigation", { name: "Automation items" });
+  await tabs.getByRole("button", { name: "Automation" }).click();
+  await expect(
+    page.getByText("Backup pool offline", { exact: true }),
+  ).toBeVisible();
+  await menu.getByRole("button", { name: /^Snapshot schedule/ }).click();
+  await expect(
+    page.getByText("Selected snapshot run", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Backup pool offline", { exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByText("Foreign run", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Open task", exact: true }).click();
+  await expect(
+    page
+      .getByRole("navigation", { name: "VM tasks" })
+      .getByRole("button", { name: /Create disk snapshot/ }),
+  ).toHaveAttribute("aria-current", "true");
+  await expect(page.getByRole("article")).toContainText(job);
+  await tabs.getByRole("button", { name: "Automation" }).click();
+  await menu.getByRole("button", { name: /^Startup dependencies/ }).click();
+  await expect(
+    page.getByRole("button", { name: "Review dependency startup" }),
+  ).toBeDisabled();
+  await expect(
+    page.locator(".avm-guidance").filter({ hasText: "native autostart" }),
+  ).toContainText("Database VM");
+  await menu.getByRole("button", { name: /^Database VM/ }).click();
+  await expect(page.getByText("192.0.2.10:443", { exact: true })).toBeVisible();
+  await expect(page.getByText("36", { exact: true })).toBeVisible();
+  await page
+    .getByRole("button", { name: "Open prerequisite startup settings" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Database VM", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Guest address", { exact: true })).toHaveValue(
+    "192.0.2.10:443",
+  );
+  await expect(page.getByLabel(/Selected VM.*already depends/)).toBeDisabled();
+  expect(requests).toEqual([]);
+});
+
+test("activity keeps inspections with their task across polling and selection changes", async ({
+  page,
+}) => {
+  const second = "22222222",
+    first = "11111111",
+    other = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const a = {
+    id: first,
+    state: "recovery_required",
+    stage: "interrupted",
+    plan: { change: { vmId: uuid, kind: "disk.grow" } },
+  };
+  const b = {
+    id: second,
+    state: "queued",
+    stage: "waiting",
+    plan: { change: { vmId: uuid, kind: "disk.grow" } },
+  };
+  const foreign = {
+    id: "not-in-this-VM",
+    state: "succeeded",
+    stage: "complete",
+    plan: { change: { vmId: other, kind: "disk.grow" } },
+  };
+  const posts: string[] = [];
+  let reads = 0,
+    delay = false,
+    resolve!: () => void;
+  await page.clock.install();
+  await page.route("**/api.php*", async (r) => {
+    if (r.request().method() === "POST") {
+      const body = JSON.parse(
+        new URLSearchParams(r.request().postData()!).get("payload")!,
+      );
+      posts.push(body.action + ":" + body.jobId);
+      expect(body.action).toBe("inspect");
+      if (delay) await new Promise<void>((done) => (resolve = done));
+      return r.fulfill({
+        json: { revision: "rev-A", outcomes: { live: "verified" } },
+      });
+    }
+    if (new URL(r.request().url()).searchParams.get("resource") === "tasks") {
+      reads++;
+      return r.fulfill({ json: [a, b, foreign] });
+    }
+    return r.fallback();
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page
+    .getByRole("navigation", { name: "VM sections" })
+    .getByRole("button", { name: "Activity" })
+    .click();
+  const menu = page.getByRole("navigation", { name: "VM tasks" }),
+    panel = page.getByRole("article");
+  await expect(menu.getByRole("button")).toHaveCount(2);
+  await expect(
+    panel.getByRole("button", { name: "Acknowledge inspected outcome" }),
+  ).toBeVisible();
+  let before = reads;
+  b.stage = "changed";
+  await page.clock.runFor(3250);
+  await expect.poll(() => reads).toBeGreaterThan(before);
+  await expect(
+    panel.getByRole("button", { name: "Acknowledge inspected outcome" }),
+  ).toBeVisible();
+  await menu.getByRole("button", { name: new RegExp(second) }).click();
+  await expect(
+    panel.getByRole("button", { name: "Cancel queued task" }),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("button", { name: "Acknowledge inspected outcome" }),
+  ).toHaveCount(0);
+  delay = true;
+  await menu.getByRole("button", { name: new RegExp(first) }).click();
+  await expect.poll(() => posts.length).toBe(2);
+  await menu.getByRole("button", { name: new RegExp(second) }).click();
+  resolve();
+  await expect(panel).toContainText(second);
+  b.state = "running";
+  b.stage = "applying";
+  before = reads;
+  await page.clock.runFor(3500);
+  await expect.poll(() => reads).toBeGreaterThan(before);
+  await expect(panel).toContainText(
+    "Cancellation is only available while a task is queued.",
+  );
+  await expect(
+    panel.getByRole("button", { name: "Cancel queued task" }),
+  ).toHaveCount(0);
+  await expect(
+    panel.getByRole("button", { name: "Acknowledge inspected outcome" }),
+  ).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  expect(posts).toEqual(["inspect:" + first, "inspect:" + first]);
+});
+
+test("global categories retain drafts and show saved values until explicit Apply", async ({
+  page,
+}) => {
+  let posts = 0;
+  page.on("request", (r) => {
+    if (r.url().includes("/api.php") && r.method() === "POST") posts++;
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const nav = page.getByRole("navigation", { name: "Settings sections" }),
+    facts = page.getByRole("region", { name: "Saved values" }),
+    apply = page.getByRole("button", { name: "Apply changes", exact: true });
+  const choose = (name: string) =>
+    nav.getByRole("button", { name, exact: true }).click();
+  for (const category of [
+    "General",
+    "Storage",
+    "Monitoring",
+    "Persistent history",
+    "Logging & Diagnostics",
+    "Backups & Snapshots",
+    "Templates & Provisioning",
+    "Notifications",
+    "Hosts & Connections",
+  ]) {
+    await choose(category);
+    await expect(
+      nav.getByRole("button", { name: category, exact: true }),
+    ).toHaveAttribute("aria-current", "true");
+    await expect(
+      page.getByRole("heading", { name: category, exact: true }),
+    ).toBeVisible();
+    await expect(facts).toBeVisible();
+    await expect(apply).toBeDisabled();
+  }
+  expect(
+    (await page.locator("form.avm-settings").boundingBox())!.width,
+  ).toBeGreaterThan(1160);
+  await choose("Persistent history");
+  await expect(
+    page.getByLabel("Store metric history on a pool"),
+  ).toBeEnabled();
+  await expect(
+    page.getByText(
+      "Choose a telemetry pool here or set a state directory in Storage.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await choose("Storage");
+  await page
+    .getByLabel("State directory", { exact: true })
+    .fill("/mnt/ssd-pool/avm/state");
+  await expect(facts).not.toContainText("/mnt/ssd-pool/avm/state");
+  await choose("Persistent history");
+  await page.getByLabel("Store metric history on a pool").check();
+  await expect(facts).toContainText("Disabled");
+  await expect(
+    page.getByText("Unsaved changes · Storage, Persistent history", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  expect(posts).toBe(0);
+  await apply.click();
+  await expect(page.getByRole("status")).toContainText("Settings saved");
+  await expect(facts).toContainText("/mnt/ssd-pool/avm/state");
+  await expect(facts).toContainText("Enabled");
+  await expect(apply).toBeDisabled();
+  expect(posts).toBe(1);
+});
+
+test("storage restrictions refer to the affected saved path and preserve unrelated edits", async ({
+  page,
+}) => {
+  const stored = {
+    version: 1,
+    revision: "revA",
+    stateDirectory: "/mnt/fast/avm/state",
+    backupDirectory: "/mnt/bulk/avm/backup",
+    monitoring: true,
+    sampleSeconds: 60,
+    enabled: true,
+    allowChanges: true,
+    history: false,
+    logging: true,
+    notifications: false,
+    organization: {},
+  };
+  await page.route("**/api.php?resource=settings", (r) =>
+    r.fulfill({ json: stored }),
+  );
+  let reads = 0;
+  await page.route("**/api.php?resource=settings-storage", (r) => {
+    reads++;
+    return r.fulfill({
+      json: {
+        revision: stored.revision,
+        failures: { backupDirectory: "pool is read-only" },
+        stateChangeBlocked: "recovery_pending",
+      },
+    });
+  });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const nav = page.getByRole("navigation", { name: "Settings sections" }),
+    facts = page.getByRole("region", { name: "Saved values" }),
+    apply = page.getByRole("button", { name: "Apply changes", exact: true });
+  await nav.getByRole("button", { name: "Storage", exact: true }).click();
+  await expect(facts).toContainText(
+    "Default backup directory · pool is read-only",
+  );
+  await expect(facts).toContainText(
+    "Resolve unfinished tasks and retire managed snapshots",
+  );
+  await page
+    .getByLabel("State directory", { exact: true })
+    .fill("/mnt/ssd/other");
+  await expect(apply).toBeDisabled();
+  await page
+    .getByLabel("State directory", { exact: true })
+    .fill(stored.stateDirectory);
+  await nav.getByRole("button", { name: "Monitoring", exact: true }).click();
+  await page.getByLabel("Sample interval in seconds").fill("15");
+  await expect(apply).toBeEnabled();
+  await expect(facts).toContainText("60");
+  expect(reads).toBe(1);
+  await nav
+    .getByRole("button", { name: "Templates & Provisioning", exact: true })
+    .click();
+  await page
+    .getByLabel("Template directory", { exact: true })
+    .fill(stored.backupDirectory + "/templates");
+  await expect(
+    page.getByText(
+      /Default backup directory \/ Template directory|Template directory \/ Default backup directory/,
+    ),
+  ).toContainText("separate directories");
+  await expect(apply).toBeDisabled();
+  await page
+    .getByLabel("Template directory", { exact: true })
+    .fill("/boot/plugins/templates");
+  await expect(
+    page.getByText(/Template directory · Use a directory inside/),
+  ).toBeVisible();
+  await page
+    .getByLabel("Template directory", { exact: true })
+    .fill("/mnt/bulk/templates");
+  await expect(apply).toBeEnabled();
+  await page.getByRole("button", { name: "Discard edits and reload" }).click();
+  await expect(
+    page.getByLabel("Template directory", { exact: true }),
+  ).toHaveValue("");
+  await nav.getByRole("button", { name: "Monitoring", exact: true }).click();
+  await expect(page.getByLabel("Sample interval in seconds")).toHaveValue("60");
+});
+
+test("global settings keep invalid hidden fields and rejected writes reviewable", async ({
+  page,
+}) => {
+  let posts = 0;
+  await page.route("**/api.php", (r) => {
+    posts++;
+    return r.fulfill({
+      status: 409,
+      json: { error: "settings changed; refresh before applying" },
+    });
+  });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const nav = page.getByRole("navigation", { name: "Settings sections" }),
+    apply = page.getByRole("button", { name: "Apply changes", exact: true });
+  await nav.getByRole("button", { name: "Monitoring", exact: true }).click();
+  await page.getByLabel("Sample interval in seconds").fill("8");
+  await nav.getByRole("button", { name: "General", exact: true }).click();
+  await expect(
+    page.getByText(
+      "Monitoring · Enter a whole interval from 10 to 3600 seconds.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(apply).toBeDisabled();
+  await nav.getByRole("button", { name: "Monitoring", exact: true }).click();
+  await page.getByLabel("Sample interval in seconds").fill("30");
+  await apply.click();
+  await expect(
+    page.getByText("settings changed; refresh before applying", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Sample interval in seconds")).toHaveValue("30");
+  await expect(
+    page.getByRole("region", { name: "Saved values" }),
+  ).toContainText("60");
+  await page.getByRole("button", { name: "Discard edits and reload" }).click();
+  await expect(page.getByLabel("Sample interval in seconds")).toHaveValue("60");
+  expect(posts).toBe(1);
+});
+
+test("debug and pairing use saved settings and never start on category selection", async ({
+  page,
+}) => {
+  let writes = 0;
+  await page.route("**/api.php?resource=settings", (r) =>
+    r.fulfill({
+      json: {
+        revision: "r1",
+        version: 1,
+        enabled: true,
+        allowChanges: false,
+        logging: false,
+        stateDirectory: "",
+        monitoring: false,
+        history: false,
+        sampleSeconds: 90,
+        notifications: true,
+        organization: {},
+      },
+    }),
+  );
+  await page.route("**/api.php?resource=status", (r) =>
+    r.fulfill({
+      json: { compatible: true, notificationStatus: "storage_blocked" },
+    }),
+  );
+  page.on("request", (r) => {
+    if (r.url().includes("/api.php") && r.method() === "POST") writes++;
+  });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  await nav
+    .getByRole("button", { name: "Logging & Diagnostics", exact: true })
+    .click();
+  await page.getByLabel("Record ordinary logs").check();
+  await expect(
+    page.getByRole("button", { name: "Enable debug for 15 minutes" }),
+  ).toBeDisabled();
+  await expect(
+    page.getByText(
+      "Enable ordinary logging and apply the change before starting debug logging.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await nav
+    .getByRole("button", { name: "Hosts & Connections", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Prepare offline relocation key" }),
+  ).toBeDisabled();
+  await nav.getByRole("button", { name: "Notifications", exact: true }).click();
+  await expect(
+    page.getByRole("region", { name: "Saved values" }),
+  ).toContainText("Delivery blocked. Select RAM or a direct pool");
+  expect(writes).toBe(0);
+});
+
+test("edit a running VM's saved RAM, CPU and VLAN through review and explicit save", async ({
+  page,
+}) => {
+  const mac = "52:54:00:12:34:56";
+  const d = {
+    ...definition,
+    memoryKiB: 2097152,
+    maxMemoryKiB: 6291456,
+    nics: [
+      {
+        mac,
+        type: "direct",
+        hostDevice: "bond0",
+        model: "virtio-net",
+        link: "up",
+      },
+    ],
+  };
+  const vm = {
+    uuid,
+    name: "Hardware fixture",
+    state: "running",
+    saved: d,
+    active: d,
+    revision: "x",
+    capabilities: Object.fromEntries(
+      ["cpu.assign", "memory.assign", "nic.source"].map((k) => [
+        k,
+        { available: true, modes: ["config"] },
+      ]),
+    ),
+  };
+  await page.route("**/api.php?resource=settings", (r) =>
+    r.fulfill({
+      json: {
+        enabled: true,
+        allowChanges: true,
+        stateDirectory: "/mnt/test/state",
+        organization: {},
+      },
+    }),
+  );
+  await page.route("**/api.php?resource=vms", (r) => r.fulfill({ json: [vm] }));
+  await page.route("**/api.php?resource=networks", (r) =>
+    r.fulfill({
+      json: {
+        interfaces: [
+          { name: "br0", bridge: true },
+          { name: "bond0", direct: true },
+          { name: "bond0.23", direct: true, parent: "bond0", vlan: 23 },
+          { name: "tap0" },
+        ],
+      },
+    }),
+  );
+  const changes: any[] = [];
+  const submitted: string[] = [];
+  await page.route("**/api.php", (r) => {
+    const b = JSON.parse(
+      new URLSearchParams(r.request().postData() || "").get("payload")!,
+    );
+    if (b.action === "submit") {
+      submitted.push(b.planId);
+      return r.fulfill({ json: { id: "job" } });
+    }
+    expect(b.action).toBe("plan");
+    changes.push(b.change);
+    return r.fulfill({
+      json: {
+        id: "p" + changes.length,
+        expires: new Date(Date.now() + 60000).toISOString(),
+        change: b.change,
+        before: { change: "Saved definition reviewed" },
+      },
+    });
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Hardware fixture", exact: true })
+    .click();
+  await expect(
+    page.getByRole("link", { name: "Edit full VM configuration in Unraid" }),
+  ).toHaveAttribute("href", "/VMs/UpdateVM?uuid=" + uuid);
+  await page.getByRole("button", { name: "Hardware", exact: true }).click();
+  await page.getByLabel("Assigned vCPUs").fill("6");
+  await page.getByRole("button", { name: "Review processor change" }).click();
+  await expect(
+    page.getByRole("button", { name: "Save processor settings" }),
+  ).toBeEnabled();
+  await page
+    .getByRole("navigation", { name: "Hardware sections" })
+    .getByRole("button", { name: /Memory/ })
+    .click();
+  const start = page.getByLabel("Startup memory", { exact: true }),
+    maximum = page.getByLabel("Maximum memory", { exact: true });
+  await expect(start).toHaveValue("2048");
+  await expect(maximum).toHaveValue("6144");
+  await start.selectOption("custom");
+  await page.getByLabel("Startup memory · Unit",{exact:true}).selectOption("MiB");
+  await page.getByLabel("Startup memory · Custom size",{exact:true}).fill("7200");
+  await expect(
+    page.getByRole("button", { name: "Review memory change" }),
+  ).toBeDisabled();
+  await maximum.selectOption("8192");
+  await page.getByRole("button", { name: "Review memory change" }).click();
+  await expect(
+    page.getByRole("button", { name: "Save memory settings" }),
+  ).toBeVisible();
+  await start.selectOption("4096");
+  await expect(
+    page.getByRole("button", { name: "Save memory settings" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Network", exact: true }).click();
+  const network = page.getByLabel("Destination network", { exact: true });
+  await expect(network).toHaveValue("direct:bond0");
+  await expect(network.locator("option")).toHaveText([
+    "bond0 · Direct interface · Saved",
+    "br0 · Bridge",
+    "bond0.23 · VLAN 23 · bond0",
+  ]);
+  await network.selectOption("bridge:br0");
+  await page.getByRole("button", { name: "Review network change" }).click();
+  await expect(
+    page.getByRole("button", { name: "Save network connection" }),
+  ).toBeVisible();
+  await network.selectOption("direct:bond0.23");
+  await expect(
+    page.getByRole("button", { name: "Save network connection" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Review network change" }).click();
+  expect(submitted).toEqual([]);
+  await page.getByRole("button", { name: "Save network connection" }).click();
+  await expect.poll(() => submitted).toEqual(["p4"]);
+  expect(
+    changes.map((c) => [c.kind, c.mode, c.value, c.extra || "", c.target]),
+  ).toEqual([
+    ["cpu.assign", "config", "6", "", ""],
+    ["memory.assign", "config", "7200", "8192", ""],
+    ["nic.source", "config", "br0", "bridge", mac],
+    ["nic.source", "config", "bond0.23", "direct", mac],
+  ]);
+});
+
+test("blocked files and TPM templates report their own reasons and cannot submit", async ({
+  page,
+}) => {
+  const id = "b".repeat(32);
+  await page.route("**/api.php?resource=settings", (r) =>
+    r.fulfill({
+      json: {
+        enabled: true,
+        allowChanges: true,
+        organization: {},
+        templateDirectory: "/mnt/test/library",
+        instanceDirectory: "/mnt/test/new",
+        stateDirectory: "/mnt/test/state",
+        transferDirectory: "/mnt/test/transfer",
+        backupDirectory: "/mnt/test/backups",
+      },
+    }),
+  );
+  await page.route("**/api.php?resource=backups", (r) =>
+    r.fulfill({
+      json: {
+        directory: "/mnt/test/backups",
+        sets: [
+          {
+            id,
+            vmId: uuid,
+            vmName: "Protected guest",
+            mode: "stopped-full",
+            status: "completed",
+            recoveryRoles: ["nvram", "swtpm"],
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api.php?resource=templates", (r) =>
+    r.fulfill({ json: { directory: "/mnt/test/library", sets: [] } }),
+  );
+  await page.route("**/api.php?resource=transfers", (r) =>
+    r.fulfill({
+      json: {
+        directory: "/mnt/test/transfer",
+        entries: [],
+        unavailable: [
+          {
+            name: "legacy.ova",
+            format: "ova",
+            fileBytes: 4096,
+            modified: "2026-11-14T12:00:00Z",
+            blocked:
+              "Unpack the OVA into the transfer directory and select its OVF descriptor.",
+          },
+        ],
+      },
+    }),
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "Templates", exact: true }).click();
+  await page
+    .getByRole("button", { name: /Protected guest Source backup/ })
+    .click();
+  await expect(
+    page.getByText(/This set contains additional recovery state.*nvram, swtpm/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Review template creation" }),
+  ).toBeDisabled();
+  await page
+    .getByRole("button", { name: "Import / Export", exact: true })
+    .click();
+  await page.getByRole("button", { name: /legacy.ova/ }).click();
+  await expect(
+    page.getByRole("button", { name: "Review import" }),
+  ).toBeDisabled();
+  await expect(page.getByText(/Unpack the OVA/)).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 800 });
+  expect(
+    await page
+      .locator(".avm-library-record")
+      .evaluate((n) => n.scrollWidth <= n.clientWidth + 1),
+  ).toBeTruthy();
+});
+
+test("live bridge and access VLAN reviews follow the selected NIC, destination and scope", async ({
+  page,
+}) => {
+  const mac = "52:54:00:42:00:17";
+  const nic = {
+    mac,
+    type: "bridge",
+    bridge: "br-test",
+    model: "virtio",
+    link: "up",
+    bridgePort: { vlan: 23 },
+  };
+  const vm = {
+    uuid,
+    name: "Switch lab",
+    state: "running",
+    revision: "one",
+    saved: { ...definition, nics: [nic] },
+    active: {
+      ...definition,
+      nics: [{ ...nic, bridgePort: { vlan: 23, tap: "vnet4" } }],
+    },
+    capabilities: {
+      "nic.bridge": { available: true, modes: ["config", "live", "both"] },
+      "nic.source": { available: true, modes: ["config"] },
+    },
+  };
+  await page.route("**/api.php?resource=settings", (r) =>
+    r.fulfill({
+      json: {
+        enabled: true,
+        allowChanges: true,
+        stateDirectory: "/mnt/test/state",
+        organization: {},
+      },
+    }),
+  );
+  await page.route("**/api.php?resource=vms", (r) => r.fulfill({ json: [vm] }));
+  await page.route("**/api.php?resource=networks", (r) =>
+    r.fulfill({
+      json: {
+        interfaces: [
+          { name: "br-test", bridge: true, accessVLAN: true },
+          { name: "br-flat", bridge: true },
+          { name: "bond0.23", direct: true, vlan: 23, parent: "bond0" },
+          { name: "vnet4", master: "br-test" },
+        ],
+      },
+    }),
+  );
+  const changes: any[] = [];
+  const submissions: string[] = [];
+  await page.route("**/api.php", (r) => {
+    const b = JSON.parse(
+      new URLSearchParams(r.request().postData() || "").get("payload")!,
+    );
+    if (b.action === "submit") {
+      submissions.push(b.planId);
+      return r.fulfill({ json: { id: "job" } });
+    }
+    expect(b.action).toBe("plan");
+    changes.push(b.change);
+    return r.fulfill({
+      json: {
+        id: "plan" + changes.length,
+        expires: new Date(Date.now() + 60000).toISOString(),
+        change: b.change,
+        before: {
+          change:
+            b.change.mode +
+            " · br-test · VLAN 23 → " +
+            b.change.value +
+            (b.change.extra ? " · VLAN " + b.change.extra : ""),
+        },
+      },
+    });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Switch lab", exact: true }).click();
+  await page.getByRole("button", { name: "Network", exact: true }).click();
+  const source = page.getByLabel("Destination network", { exact: true }),
+    scope = page.getByLabel("Apply network change", { exact: true }),
+    tag = page.getByLabel("Access VLAN (optional)", { exact: true }),
+    review = page.getByRole("button", { name: "Review network change" });
+  await expect(scope.locator("option")).toHaveText([
+    "Save for next full stop/start",
+    "Apply live",
+    "Apply live and save",
+  ]);
+  await expect(tag).toHaveValue("23");
+  await expect(review).toBeDisabled();
+  await scope.selectOption("live");
+  await tag.fill("4095");
+  await expect(review).toBeDisabled();
+  await tag.fill("77");
+  await review.click();
+  await expect(
+    page.getByRole("button", { name: "Switch live network", exact: true }),
+  ).toBeVisible();
+  await page
+    .locator("section.avm-card")
+    .filter({ has: tag })
+    .screenshot({ path: "dist/live-network-review.png" });
+  await source.selectOption("direct:bond0.23");
+  await expect(
+    page.getByRole("button", { name: "Switch live network", exact: true }),
+  ).toHaveCount(0);
+  await expect(scope.locator("option")).toHaveText([
+    "Save for next full stop/start",
+  ]);
+  await expect(tag).toBeHidden();
+  await expect(
+    page.getByText(/Changing a direct or macvtap connection requires/),
+  ).toBeVisible();
+  await source.selectOption("bridge:br-flat");
+  await expect(tag).toBeHidden();
+  await scope.selectOption("both");
+  await review.click();
+  await page
+    .getByRole("button", { name: "Switch live network and save", exact: true })
+    .click();
+  await expect.poll(() => submissions).toEqual(["plan2"]);
+  expect(changes).toEqual([
+    {
+      kind: "nic.bridge",
+      vmId: uuid,
+      mode: "live",
+      target: mac,
+      value: "br-test",
+      extra: "77",
+    },
+    {
+      kind: "nic.bridge",
+      vmId: uuid,
+      mode: "both",
+      target: mac,
+      value: "br-flat",
+      extra: "",
+    },
+  ]);
+});
+
+test("running direct adapter renders Network with null live modes and supports a new VLAN adapter", async ({
+  page,
+}) => {
+  await enableChanges(page);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await networkVM(page, { direct: true });
+  await expect(
+    page.getByRole("heading", { name: "Edit network connection" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Changing a direct or macvtap connection requires/),
+  ).toBeVisible();
+  await deviceChoice(page, "Network", "Add network adapter").click();
+  const dest = page.getByLabel("Destination network", { exact: true }),
+    tag = page.getByLabel("Access VLAN (optional)", { exact: true }),
+    mode = page.getByLabel("Adapter apply mode", { exact: true }),
+    review = page.getByRole("button", { name: "Review adapter change" });
+  await dest.selectOption("br0");
+  await expect(mode).toHaveValue("both");
+  await tag.fill("4095");
+  await expect(review).toBeDisabled();
+  await tag.fill("23");
+  const changes: any[] = [];
+  await page.route("**/api.php", async (r) => {
+    const payload = JSON.parse(
+      new URLSearchParams(r.request().postData() || "").get("payload")!,
+    );
+    expect(payload.action).toBe("plan");
+    changes.push(payload.change);
+    await r.fulfill({
+      json: {
+        change: payload.change,
+        id: "p" + changes.length,
+        beforeScopes: { live: { value: "absent" } },
+        expires: new Date(Date.now() + 120000).toISOString(),
+      },
+    });
+  });
+  await review.click();
+  const apply = page.getByRole("button", {
+    name: "Apply reviewed adapter change",
+  });
+  await expect(apply).toBeVisible();
+  expect(changes[0].accessVLAN).toBe(23);
+  await dest.selectOption("bond0.23");
+  await expect(tag).toBeHidden();
+  await expect(apply).toHaveCount(0);
+  await mode.selectOption("live");
+  await expect(
+    page.getByText(/This VM has a prepared slot for live attachment/),
+  ).toBeVisible();
+  await review.click();
+  await expect(apply).toBeVisible();
+  expect(changes[1]).toMatchObject({
+    networkType: "direct",
+    value: "bond0.23",
+    mode: "live",
+  });
+  expect(changes[1].accessVLAN).toBeUndefined();
+  await page
+    .getByRole("region", { name: "Add network adapter" })
+    .screenshot({ path: "dist/attach-network-vlan.png" });
+  await page.getByRole("button", { name: "Refresh network choices" }).click();
+  await expect(apply).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("adding a NIC explains next-start-only slots and recovers from a host network read failure", async ({
+  page,
+}) => {
+  await enableChanges(page);
+  await networkVM(page, { direct: true, activeSlots: [] });
+  await page.route(
+    "**/api.php?resource=networks",
+    (route) => route.fulfill({ status: 503, json: { error: "unavailable" } }),
+    { times: 1 },
+  );
+  await deviceChoice(page, "Network", "Add network adapter").click();
+  await expect(
+    page.getByText(/Host networks could not be loaded/),
+  ).toBeVisible();
+  const review = page.getByRole("button", { name: "Review adapter change" });
+  await expect(review).toBeDisabled();
+  await page.getByRole("button", { name: "Refresh network choices" }).click();
+  await page
+    .getByLabel("Destination network", { exact: true })
+    .selectOption("bond0.23");
+  await expect(
+    page.getByLabel("Adapter apply mode").locator("option"),
+  ).toHaveText(["Save for next full stop/start"]);
+  await expect(
+    page.getByText(/Live attachment requires a free prepared PCI slot/),
+  ).toBeVisible();
+  await expect(review).toBeEnabled();
+});
+
+test("adding a NIC without a prepared slot keeps Network visible and explains the block", async ({
+  page,
+}) => {
+  await enableChanges(page);
+  await networkVM(page, { direct: true, activeSlots: [], savedSlots: [] });
+  await deviceChoice(page, "Network", "Add network adapter").click();
+  await page
+    .getByLabel("Destination network", { exact: true })
+    .selectOption("bond0.23");
+  await expect(
+    page.getByText(/Prepare a free guest PCI slot in Unraid/),
+  ).toBeVisible();
+  await expect(
+    page.getByLabel("Adapter apply mode").locator("option"),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Review adapter change" }),
+  ).toBeDisabled();
+});
+
+async function removalVM(page: Page, fixed: boolean) {
+  const nic = {
+    mac: "02:11:22:33:44:55",
+    type: "direct",
+    bridge: "",
+    hostDevice: "uplink.23",
+    address: "0000:01:00.0",
+    model: "virtio",
+    detachable: true,
+    link: "up",
+  };
+  const tagged = {
+    ...nic,
+    mac: "02:11:22:33:44:56",
+    type: "bridge",
+    bridge: "br-vlan",
+    hostDevice: "",
+    address: "0000:02:00.0",
+    bridgePort: { vlan: 23 },
+  };
+  await page.route("**/api.php?resource=vms", (r) =>
+    r.fulfill({
+      json: [
+        {
+          uuid,
+          name: "Removal lab",
+          state: "running",
+          revision: "1",
+          saved: { ...definition, nics: fixed ? [nic] : [nic, tagged] },
+          active: {
+            ...definition,
+            nics: fixed
+              ? [
+                  {
+                    ...nic,
+                    detachable: false,
+                    detachReason:
+                      "This PCI slot does not support live removal in Advanced VM.",
+                  },
+                ]
+              : [nic, tagged],
+          },
+          capabilities: {
+            "nic.detach": {
+              available: true,
+              modes: fixed ? ["config"] : ["live", "both", "config"],
+            },
+          },
+        },
+      ],
+    }),
+  );
+  await page.route("**/api.php?resource=networks", (r) =>
+    r.fulfill({
+      json: {
+        interfaces: [
+          { name: "uplink.23", vlan: 23, parent: "uplink", direct: true },
+        ],
+      },
+    }),
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "Removal lab", exact: true }).click();
+  await page.getByRole("button", { name: "Network", exact: true }).click();
+  return page.getByRole("region", {
+    name: "Remove network adapter",
+    exact: true,
+  });
+}
+test("removing a direct or bridged VLAN adapter binds the reviewed network and scope", async ({
+  page,
+}) => {
+  await enableChanges(page);
+  const card = await removalVM(page, false);
+  const mode = card.getByLabel("Adapter apply mode");
+  await expect(card).toContainText("uplink.23 · VLAN 23 · uplink");
+  await expect(card).toContainText("Live removal is available");
+  await expect(mode).toHaveValue("config");
+  const plans: any[] = [];
+  const submissions: any[] = [];
+  await page.route("**/api.php", async (r) => {
+    const b = JSON.parse(
+      new URLSearchParams(r.request().postData() || "").get("payload")!,
+    );
+    if (b.action === "submit") {
+      submissions.push(b.planId);
+      return r.fulfill({ json: { id: "task" } });
+    }
+    if (b.action !== "plan") return r.fallback();
+    plans.push(b.change);
+    return r.fulfill({
+      json: {
+        id: "review-" + plans.length,
+        change: b.change,
+        expires: new Date(Date.now() + 120000).toISOString(),
+        beforeScopes: {
+          live: { value: "present" },
+          config: { value: "present" },
+        },
+      },
+    });
+  });
+  const apply = card.getByRole("button", {
+    name: "Apply reviewed adapter change",
+  });
+  await mode.selectOption("both");
+  await card.getByRole("button", { name: "Review adapter change" }).click();
+  await expect(apply).toBeVisible();
+  expect(plans[0]).toMatchObject({
+    kind: "nic.detach",
+    mode: "both",
+    networkType: "direct",
+    value: "uplink.23",
+    target: "02:11:22:33:44:55",
+    extra: "0000:01:00.0",
+  });
+  await card.screenshot({ path: "dist/remove-network-vlan.png" });
+  await mode.selectOption("live");
+  await expect(apply).toHaveCount(0);
+  await expect(card).toContainText("The saved adapter returns");
+  await deviceChoice(page, "Network", "02:11:22:33:44:56").click();
+  await expect(card).toContainText("br-vlan · VLAN 23");
+  await card.getByRole("button", { name: "Review adapter change" }).click();
+  await apply.click();
+  expect(plans[1]).toMatchObject({
+    kind: "nic.detach",
+    mode: "config",
+    networkType: "bridge",
+    accessVLAN: 23,
+    value: "br-vlan",
+    target: "02:11:22:33:44:56",
+  });
+  expect(submissions).toEqual(["review-2"]);
+});
+test("a fixed PCI slot on the last VLAN adapter explains next-start removal", async ({
+  page,
+}) => {
+  await enableChanges(page);
+  const card = await removalVM(page, true);
+  await expect(
+    card.getByLabel("Adapter apply mode").locator("option"),
+  ).toHaveText(["Remove from the saved configuration"]);
+  await expect(card).toContainText(
+    "This PCI slot does not support live removal",
+  );
+  await expect(card).toContainText(
+    "The running VM keeps its connection until a full stop and start.",
+  );
+  await expect(card).toContainText("last network adapter");
+  await expect(
+    card.getByRole("button", { name: "Review adapter change" }),
+  ).toBeEnabled();
+});
+
+test("VM charts distinguish vCPU time, memory, traffic and replaced disks", async ({
+  page,
+}) => {
+  await page.route("**/api.php?*resource=metric-range", (r) => {
+    const epoch = Date.parse("2026-11-16T12:00:00Z");
+    const data = [0, 1].map((i) => ({
+      at: new Date(epoch + i * 60000).toISOString(),
+      data: {
+        [uuid]: {
+          "cpu.time": i * 120e9,
+          "vcpu.time.sum": i * 60e9,
+          "vcpu.current": 4,
+          "balloon.available": 2097152,
+          "balloon.usable": 524288,
+          "balloon.current": 2097152,
+          "balloon.rss": 1048576,
+          "balloon.last-update": epoch / 1000 + i * 60,
+          "net.0.identity": 17,
+          "net.0.rx.bytes": i * 61440,
+          "net.0.tx.bytes": i * 122880,
+          "block.0.identity": 10 + i,
+          "block.0.rd.bytes": i * 120000,
+          "block.0.wr.bytes": i * 240000,
+        },
+      },
+    }));
+    return r.fulfill({ json: { samples: data } });
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  const section = (name: string) =>
+    page
+      .locator(".avm-trend")
+      .filter({ has: page.getByRole("heading", { name, exact: true }) });
+  await expect(section("CPU utilization history").locator("dd")).toHaveText(
+    "25.0%",
+  );
+  await expect(section("Memory usage").locator("dd")).toHaveText([
+    "2.0 GiB",
+    "1.5 GiB",
+    "1.0 GiB",
+  ]);
+  await expect(section("Network traffic").locator("dd")).toHaveText([
+    "1 KiB/s",
+    "2 KiB/s",
+  ]);
+  await expect(section("Disk I/O").locator("dd")).toHaveText([
+    "unavailable",
+    "unavailable",
+  ]);
+  const slider = page.getByRole("slider", { name: "Inspect sample" });
+  await slider.focus();
+  await slider.press("Home");
+  await expect(section("CPU utilization history").locator("dd")).toHaveText(
+    "unavailable",
+  );
+  await slider.press("End");
+  await expect(section("Network traffic").locator("dd")).toHaveText([
+    "1 KiB/s",
+    "2 KiB/s",
+  ]);
+});
+
+test("VM notes survive navigation and pool writes have an independent twelve-hour default", async ({
+  page,
+}) => {
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page
+    .getByLabel("VM notes", { exact: true })
+    .fill("Test maintenance on Sunday");
+  await page.getByRole("button", { name: "Save organization" }).click();
+  await expect(page.getByRole("status")).toContainText("Settings saved");
+  await page.getByRole("button", { name: "Back to overview" }).click();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await expect(page.getByLabel("VM notes")).toHaveValue(
+    "Test maintenance on Sunday",
+  );
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Persistent history" })
+    .click();
+  const hours = page.getByLabel("Pool write interval (minutes)");
+  await expect(hours).toHaveValue("720");
+  await hours.fill("0");
+  await expect(
+    page.getByRole("button", { name: "Apply changes", exact: true }),
+  ).toBeDisabled();
+  await hours.fill("18");
+  await page
+    .getByRole("button", { name: "Apply changes", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText("Settings saved");
+  await expect(
+    page.getByLabel("Store metric history on a pool"),
+  ).not.toBeChecked();
+});
+
+test("a changing balloon is shown separately from saved VM memory", async ({ page }) => {
+  await diskVM(page);
+  await page.getByRole("navigation", {name: "VM sections"}).getByRole("button", {name: "Overview", exact: true}).click();
+  const resources = page.locator(".avm-card").filter({has: page.getByRole("heading", {name: "Configured resources", exact: true})});
+  await expect(resources.locator("dt").filter({hasText: "Configured memory"}).locator("+ dd")).toHaveText("8,192 MiB");
+  await expect(resources.locator("dt").filter({hasText: "Assigned memory"}).locator("+ dd")).toHaveText("4,096 MiB");
+  await expect(resources.getByText("At next full start")).toHaveCount(0);
+});
+
+test("the three chart windows read stored data with collection off", async ({page}) => {
+  const periods = new Map([["1h", 1], ["24h", 24], ["7d", 168]]);
+  const windows: string[] = [];
+  await page.route("**/api.php?resource=settings", route => route.fulfill({json: {
+    enabled:true, monitoring:false, stateDirectory:"/mnt/test/state",
+    sampleSeconds:60, history:false, organization:{},
+  }}));
+  await page.route("**/api.php?*resource=metric-range", route => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get("source")).toBe("all");
+    expect(query.get("vmId")).toBe(uuid);
+    const window = query.get("window")!;
+    const hours = periods.get(window)!;
+    windows.push(window);
+    const end = Date.parse("2026-11-16T12:00:00Z");
+    const at = end - hours * 1800000;
+    const counters = (time: number) => ({[uuid]: {"vcpu.current": 2, "cpu.time":time}});
+    return route.fulfill({json:{start:new Date(end-hours*3600000).toISOString(), end:new Date(end).toISOString(),
+      bucketSeconds:hours*10,samples:[{at:new Date(at).toISOString(),data:counters(60e9),
+        prior:{at:new Date(at-60000).toISOString(),data:counters(0)}}]}});
+  });
+  await page.reload();
+  await page.getByRole("button",{name:"Home services",exact:true}).click();
+  for (const [i,label] of ["Last hour","Last 24 hours","Last 7 days"].entries()) {
+    const control=page.getByRole("button",{name:label,exact:true});
+    if (i) await control.click();
+    await expect(control).toHaveAttribute("aria-pressed","true");
+    await expect(page.getByText("50.0%",{exact:true})).toBeVisible();
+    await expect(page.locator(".avm-trend svg")).toHaveCount(4);
+  }
+  expect(windows).toEqual(["1h","24h","7d"]);
+});
+
+test("guest information loads on opening and refreshes while its VM is visible", async ({page}) => {
+  await page.route("**/api.php?resource=vms", route => route.fulfill({json:[{
+    uuid,name:"Agent fixture",state:"running",revision:"one",
+    saved:definition,active:{...definition,hotplug:{agent:true}},capabilities:{},
+  }]}));
+  await page.clock.install();
+  let reads=0;
+  await page.route("**/api.php?*resource=guest-details", route => {
+    expect(new URL(route.request().url()).searchParams.get("vmId")).toBe(uuid);
+    return route.fulfill({json:++reads===1 ? {reported:["hostname","os","interface"],
+      hostname:"host-fixture",os:"Test guest",kernel:"6.1",interfaces:[{name:"Ethernet",addresses:["192.0.2.20/24","2001:db8::20/64"]}]} : {reported:[]}});
+  });
+  await page.reload();
+  await page.getByRole("button",{name:"Agent fixture",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Read guest details",exact:true})).toHaveCount(0);
+  await expect(page.getByText("192.0.2.20/24, 2001:db8::20/64")).toBeVisible();
+  await expect(page.getByText("host-fixture")).toBeVisible();
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", {configurable:true,value:true});
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.fastForward(125000);
+  expect(reads).toBe(1);
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.getByText(/The guest agent did not respond/)).toBeVisible();
+  await expect(page.getByText("host-fixture")).toHaveCount(0);
+  await page.getByRole("button",{name:"Hardware",exact:true}).click();
+  await page.clock.fastForward(125000);
+  expect(reads).toBe(2);
+
+});
+
+test("fresh history preference can be saved before a state pool is selected", async ({ page }) => {
+  let saved = {version: 1, revision: "new", enabled: true, allowChanges: false,
+    stateDirectory: "", monitoring: true, sampleSeconds: 60, history: true,
+    historyFlushHours: 12, logging: true, notifications: false, organization: {}};
+  await page.route("**/api.php*", async route => {
+    const request = route.request();
+    if (request.method() === "GET" && new URL(request.url()).searchParams.get("resource") === "settings")
+      return route.fulfill({json: saved});
+    if (request.method() === "POST") {
+      const body = JSON.parse(new URLSearchParams(request.postData() || "").get("payload") || "{}");
+      if (body.action === "settings.apply") {
+        expect(body.revision).toBe(saved.revision);
+        expect(body.settings.stateDirectory).toBe("");
+        saved = {...body.settings, revision: "saved"};
+        return route.fulfill({json: {changed: true}});
+      }
+    }
+    return route.fallback();
+  });
+  await page.reload();
+  await page.getByRole("button", {name:"Settings",exact:true}).click();
+  await page.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:"Persistent history"}).click();
+  const preference=page.getByLabel("Store metric history on a pool");
+  await expect(preference).toBeChecked();
+  await expect(page.getByLabel("Pool write interval (minutes)")).toHaveValue("720");
+  await expect(page.getByText("Waiting for a telemetry destination",{exact:true})).toBeVisible();
+  await preference.uncheck();
+  await page.getByRole("button",{name:"Apply changes",exact:true}).click();
+  await expect(page.getByRole("status")).toContainText("Settings saved");
+  expect(saved.history).toBe(false);
+});
+
+test("history status shows a committed write, a future round and an editable SSD recommendation", async ({page}) => {
+  let saves=0;
+  let settings={revision:"pool-1",version:1,enabled:true,allowChanges:false,stateDirectory:"/mnt/test/state",
+    monitoring:true,history:true,historyFlushHours:12,sampleSeconds:60,logging:false,notifications:false,organization:{}};
+  const last="2026-11-16T12:00:00Z", next="2026-11-16T12:15:00Z";
+  await page.route("**/api.php*",async route=>{
+    const req=route.request(), resource=new URL(req.url()).searchParams.get("resource");
+    if(resource==="settings")return route.fulfill({json:settings});
+    if(resource==="history-status")return route.fulfill({json:{revision:settings.revision,lastWrite:last,next,advice:{medium:"ssd",minutes:15}}});
+    if(req.method()==="POST"){
+      const body=JSON.parse(new URLSearchParams(req.postData()||"").get("payload")||"{}");
+      if(body.action==="settings.apply"){
+        expect(body.settings.historyFlushHours).toBe(.25);
+        expect(body.settings.history).toBe(true);
+        saves++;
+        settings={...body.settings,revision:"pool-2"};
+        return route.fulfill({json:{changed:true}});
+      }
+    }
+    return route.fallback();
+  });
+  await page.reload();
+  await page.getByRole("button",{name:"Settings",exact:true}).click();
+  await page.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:"Persistent history"}).click();
+  const facts=page.locator(".avm-settings-facts");
+  const timestamps=await page.evaluate(([a,b])=>[a,b].map(x=>new Date(x).toLocaleString()),[last,next]);
+  for(const value of timestamps)await expect(facts.getByText(value,{exact:true})).toBeVisible();
+  await expect(facts.getByText("Solid-state pool",{exact:true})).toBeVisible();
+  const button=page.getByRole("button",{name:"Use recommended interval"});
+  await button.click();
+  await expect(page.getByLabel("Pool write interval (minutes)")).toHaveValue("15");
+  expect(saves).toBe(0);
+  await page.getByRole("button",{name:"Apply changes",exact:true}).click();
+  await expect(page.getByRole("status")).toContainText("Settings saved");
+  expect(saves).toBe(1);
+});
+
+test("telemetry storage can use its own pool without a state directory", async ({page}) => {
+  let saved = {revision: "one", version: 1, enabled: true, stateDirectory: "", historyDirectory: "",
+    monitoring: true, history: true, historyFlushHours: 12, sampleSeconds: 60,
+    logging: false, organization: {}, notifications: false, allowChanges: false};
+  const destination = "/mnt/fast/unraid-advanced-vm-history";
+  await page.route("**/api.php*", async route => {
+    const req = route.request(), resource = new URL(req.url()).searchParams.get("resource");
+    if (resource === "settings") return route.fulfill({json: saved});
+    if (resource === "settings-storage") return route.fulfill({json: {
+      revision: saved.revision, failures: {}, historyPools: ["/mnt/fast", "/mnt/cold"]}});
+    if (resource === "history-status") return route.fulfill({json: {revision: saved.revision,
+      ...(saved.historyDirectory ? {advice: {medium:"ssd", minutes:15}} : {})}});
+    if (req.method() === "POST") {
+      const body = JSON.parse(new URLSearchParams(req.postData() || "").get("payload") || "{}");
+      if (body.action === "settings.apply") {
+        expect(body.settings.historyDirectory).toBe(destination);
+        expect(body.settings.stateDirectory).toBe("");
+        saved = {...body.settings, revision: "two"};
+        return route.fulfill({json: {changed: true}});
+      }
+    }
+    return route.fallback();
+  });
+  await page.reload();
+  await page.getByRole("button", {name:"Settings", exact:true}).click();
+  await page.getByRole("navigation", {name:"Settings sections"}).getByRole("button", {name:"Persistent history"}).click();
+  const picker = page.getByRole("combobox", {name:"Telemetry storage"});
+  await picker.selectOption("custom");
+  await expect(page.getByLabel("Custom telemetry directory", {exact:true})).toBeVisible();
+  await page.getByLabel("Custom telemetry directory", {exact:true}).fill("/boot/history");
+  await expect(page.getByRole("button", {name:"Apply changes"})).toBeDisabled();
+  await picker.selectOption(destination);
+  await expect(page.getByLabel("Custom telemetry directory", {exact:true})).toBeHidden();
+  await page.getByRole("button", {name:"Apply changes"}).click();
+  await expect(picker).toHaveValue(destination);
+  await expect(page.getByRole("button", {name:"Use recommended interval"})).toBeEnabled();
+});
+
+test("clicking each location input stages a native folder selection and Escape closes the tree", async ({page}) => {
+  await mockHostPathPicker(page);
+  await page.reload();
+  await page.getByRole("button", {name:"Settings", exact:true}).click();
+  const nav = page.getByRole("navigation", {name:"Settings sections"});
+  for (const [category, fields] of [
+    ["Storage", ["State directory","Default backup directory","Restore directory","Transfer directory"]],
+    ["Templates & Provisioning", ["Template directory","Provisioned VM directory"]],
+    ["Persistent history", ["Custom telemetry directory"]],
+  ] as const) {
+    await nav.getByRole("button", {name:category, exact:true}).click();
+    if (category === "Persistent history") await page.getByLabel("Telemetry storage").selectOption("custom");
+    for (const name of fields) {
+      const input = page.getByLabel(name, {exact:true});
+      const original = await input.inputValue();
+      await expect(page.getByRole("button",{name:/Browse folders/})).toHaveCount(0);
+      await input.click();
+      await page.getByRole("button",{name:"/mnt/fast/",exact:true}).click();
+      await expect(input).toHaveValue(original);
+      await page.getByRole("button",{name:"/mnt/fast/VM files/",exact:true}).click();
+      await expect(input).toHaveValue("/mnt/fast/VM files");
+      await input.press("Escape");
+      await expect(page.getByRole("button",{name:"/mnt/fast/VM files/",exact:true})).toHaveCount(0);
+      await input.fill(original);
+    }
+  }
+});
+
+test("monitoring off reads guest data once per visit", async ({page}) => {
+  await page.clock.install();
+  await page.route("**/api.php?resource=settings", route => route.fulfill({json:{
+    enabled:true,monitoring:false,sampleSeconds:60,organization:{},logging:false
+  }}));
+  const active = {...definition,hotplug:{agent:true}};
+  await page.route("**/api.php?resource=vms", route => route.fulfill({json:[{
+    uuid,name:"Quiet guest",state:"running",revision:"one",saved:active,active,capabilities:{}
+  }]}));
+  let count=0;
+  await page.route("**/api.php?*resource=guest-details", route =>
+    route.fulfill({json:{reported:["hostname"],hostname:"guest-read-"+(++count)}}));
+  await page.reload();
+  await page.getByRole("button",{name:"Quiet guest",exact:true}).click();
+  await expect(page.getByText("guest-read-1")).toBeVisible();
+  await page.clock.fastForward(300000);
+  expect(count).toBe(1);
+  await page.getByRole("button",{name:"Hardware",exact:true}).click();
+  await page.locator(".avm-tabs").getByRole("button",{name:"Overview",exact:true}).click();
+  await expect(page.getByText("guest-read-2")).toBeVisible();
+});
+
+test("RAM logs refresh only while their category is open", async ({page}) => {
+  await page.clock.install();
+  const writes:string[]=[];
+  page.on("request", request => {if(request.method()==="POST") writes.push(request.url());});
+  let count=0;
+  await page.route("**/api.php?resource=logs", route => route.fulfill({json:{
+    enabled:true,entries:[{at:"2026-11-16T10:00:00Z",data:{level:"warning",code:"TEST",message:"Log entry "+(++count)}}]
+  }}));
+  await page.getByRole("button",{name:"Settings",exact:true}).click();
+  expect(count).toBe(0);
+  const menu=page.getByRole("navigation",{name:"Settings sections"});
+  await menu.getByRole("button",{name:"Logging & Diagnostics",exact:true}).click();
+  await expect(page.getByText(/warning · TEST · Log entry 1/)).toBeVisible();
+  await page.clock.fastForward(31000);
+  await expect(page.getByText(/Log entry 2/)).toBeVisible();
+  await menu.getByRole("button",{name:"General",exact:true}).click();
+  await page.clock.fastForward(90000);
+  expect(count).toBe(2);
+  expect(writes).toEqual([]);
+});
+
+test("console menu offers native methods and closes the inline connection on navigation", async ({page})=>{
+  await page.route("**/preview.html",r=>r.fulfill({contentType:"text/html",body:
+    fs.readFileSync("tests/fixtures/preview.html","utf8").replace("catalog:{}","catalog:{},consoles:{browser:true,remote:true,rdp:true}")}));
+  await page.route("**/api.php?resource=vms",r=>r.fulfill({json:[{
+    uuid,name:"Console fixture",state:"running",revision:"one",active:{...definition,consoleProtocol:"spice",remoteProtocol:"spice"},
+    saved:definition,capabilities:{},hasWebUI:true
+  }]}));
+  await page.route("**/api.php?resource=console&*",r=>r.fulfill({contentType:"text/html",body:"<h1>Native viewer fixture</h1>"}));
+  await page.reload();
+  await page.getByRole("button",{name:"Console fixture",exact:true}).click();
+  const menu=page.locator("details.avm-console-menu");
+  await menu.locator("summary").press("Enter");
+  await expect(menu.getByRole("link",{name:"SPICE · New window"})).toHaveAttribute("target","_blank");
+  for(const [name,view] of [["Remote Viewer (SPICE)","remote"],["Remote Desktop (RDP)","rdp"],["Guest WebUI","webui"]])
+    await expect(menu.getByRole("link",{name,exact:true})).toHaveAttribute("href",new RegExp("view="+view+"$"));
+  await page.route("**/api.php?resource=console&*view=rdp",r=>r.fulfill({status:409,json:{error:"No guest address available."}}));
+  await menu.getByRole("link",{name:"Remote Desktop (RDP)",exact:true}).click();
+  await expect(menu.getByRole("status")).toHaveText("No guest address available.");
+  await page.route("**/api.php?resource=console&*view=remote",r=>r.fulfill({contentType:"application/octet-stream",body:"[virt-viewer]\ntype=spice\nport=5901\n"}));
+  const download=page.waitForEvent("download");
+  await menu.getByRole("link",{name:"Remote Viewer (SPICE)",exact:true}).click();
+  expect((await download).suggestedFilename()).toBe(uuid+".vv");
+  await menu.locator("summary").press("Enter");
+  await menu.getByRole("button",{name:"SPICE · In this page"}).click();
+  await expect(page.locator("nav.avm-tabs").getByRole("button",{name:"Console",exact:true})).toHaveAttribute("aria-current","page");
+  await expect(page.frameLocator(".avm-inline-console iframe").getByRole("heading",{name:"Native viewer fixture"})).toBeVisible();
+  await page.getByRole("button",{name:"Close console"}).click();
+  await expect(page.locator(".avm-inline-console iframe")).toHaveCount(0);
+  await expect(page.getByText("Power state",{exact:true})).toBeVisible();
+});
+
+test("VM controls show only applicable actions and require a reviewed change",async({page})=>{
+  let change:any,submitted=0;
+  await page.route("**/api.php*",async r=>{
+    const req=r.request(),resource=new URL(req.url()).searchParams.get("resource");
+    if(resource==="settings")return r.fulfill({json:{revision:"x",enabled:true,allowChanges:true,stateDirectory:"/mnt/cache/private",monitoring:false,sampleSeconds:60,organization:{}}});
+    if(resource==="vms")return r.fulfill({json:[{uuid,name:"Power fixture",state:"shut off",revision:"one",saved:definition,capabilities:{}}]});
+    if(req.method()==="POST"){
+      const body=JSON.parse(new URLSearchParams(req.postData()!).get("payload")!);
+      if(body.action==="plan"){
+        change=body.change;
+        return r.fulfill({json:{id:"plan-1",change,before:{from:"",to:change.value},expires:new Date(Date.now()+120000).toISOString()}});
+      }
+      if(body.action==="submit"){submitted++;return r.fulfill({json:{id:"job-1"}});}
+    }
+    return r.fallback();
+  });
+  await page.reload();
+  await page.getByRole("button",{name:"Power fixture",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Start VM",exact:true})).toBeHidden();
+  await expect(page.getByRole("button",{name:"Shut down",exact:true})).toHaveCount(0);
+  await page.getByText("Edit VM information",{exact:true}).click();
+  await page.getByLabel("VM description",{exact:true}).fill("Database test VM");
+  const editor=page.locator(".avm-edit-info").filter({has:page.getByLabel("VM description",{exact:true})});
+  await editor.getByRole("button",{name:"Review change"}).click();
+  await expect(editor.getByText(/→ Database test VM/)).toBeVisible();
+  expect(change.kind).toBe("vm.description");
+  await page.getByLabel("VM description",{exact:true}).fill("Other");
+  await expect(editor.getByRole("button",{name:"Save",exact:true})).toHaveCount(0);
+  await page.getByText("Power",{exact:true}).click();
+  await page.getByRole("button",{name:"Start VM",exact:true}).click();
+  await expect(page.getByText(/Start this virtual machine\?/)).toBeVisible();
+  expect(change.kind).toBe("vm.start");expect(submitted).toBe(0);
+  await page.getByRole("button",{name:"Confirm start",exact:true}).click();
+  await expect(page.locator("nav.avm-tabs").getByRole("button",{name:"Activity",exact:true})).toHaveAttribute("aria-current","page");
+  expect(submitted).toBe(1);
+});
+
+test("storage follows actual controller addresses and reviews a custom-size new disk",async({page})=>{
+  const scsi={id:"scsi:1",bus:"scsi",model:"virtio-scsi",pci:"0000:00:08.0",free:["0:2:0"]};
+  const pci={id:"pci:0",bus:"pci",model:"pci-root",free:["0000:00:09.0"]};
+  const saved={...definition,controllers:[pci,scsi],storageTargets:{vd:["vdb"],sd:["sdb"]},diskSlots:pci.free,diskTargets:["vdb"],diskHotplugSlots:pci.free,
+    disks:[{...definition.disks[0],target:"hdc",controller:pci.id,position:"0000:00:04.0"}],
+    optical:[{target:"sda",bus:"scsi",controller:"scsi:1",position:"0:1:0",source:"",supported:true}]};
+  let plan:any;
+  await page.route("**/api.php*",async r=>{
+    const req=r.request(),resource=new URL(req.url()).searchParams.get("resource");
+    if(resource==="settings")return r.fulfill({json:{revision:"r",enabled:true,allowChanges:true,stateDirectory:"/mnt/cache/private",monitoring:false,sampleSeconds:60,organization:{}}});
+    if(resource==="disk-pools")return r.fulfill({json:{"/mnt/cache":2048}});
+    if(resource==="vms")return r.fulfill({json:[{uuid,name:"Hierarchy",state:"running",revision:"r",active:saved,saved,capabilities:{}}]});
+    if(req.method()==="POST"){
+      const body=JSON.parse(new URLSearchParams(req.postData()!).get("payload")!);
+      if(body.action==="plan"){plan=body.change;return r.fulfill({json:{id:"review",change:plan,before:{},expires:new Date(Date.now()+30000).toISOString()}});}
+    }
+    return r.fallback();
+  });
+  await page.reload();await page.getByRole("button",{name:"Hierarchy",exact:true}).click();
+  await page.getByRole("button",{name:"Storage",exact:true}).click();
+  const nav=deviceMenu(page,"Storage");
+  const disk=nav.locator('[data-section-key="disk:hdc"]');
+  await expect(disk).toHaveClass(/avm-controller-child/);
+  await expect(disk).toContainText("PCI 0000:00:04.0");
+  await nav.locator('[data-section-key="controller:scsi:1"]').click();
+  await expect(page.getByText("sda · Optical drive",{exact:false}).last()).toBeVisible();
+  await page.getByText("Add a device to this controller",{exact:true}).click();
+  await expect(page.getByLabel("Storage controller",{exact:true})).toHaveValue("scsi:1");
+  await expect(page.getByLabel("Application mode",{exact:true}).locator("option")).toHaveCount(1);
+  await nav.getByRole("button",{name:"Create virtual disk",exact:true}).click();
+  await expect(page.getByLabel("Application mode",{exact:true})).toHaveValue("both");
+  await page.getByLabel("Image directory",{exact:true}).fill("/mnt/cache/domains");
+  await page.getByLabel("New filename",{exact:true}).fill("second.qcow2");
+  const sizes=page.getByLabel("Virtual disk capacity",{exact:true});
+  await expect(sizes.locator('option[value="4096"]')).toHaveCount(0);
+  await sizes.selectOption("custom");
+  await page.getByLabel("Virtual disk capacity · Unit",{exact:true}).selectOption("GiB");
+  await page.getByLabel("Virtual disk capacity · Custom size",{exact:true}).fill("1.5");
+  await page.getByRole("button",{name:"Review storage change"}).click();
+  await expect(page.getByRole("button",{name:"Apply storage change"})).toBeVisible();
+  expect(plan).toMatchObject({kind:"disk.create",mode:"both",capacityMiB:1536,value:"/mnt/cache/domains/second.qcow2",extra:"pci:0/0000:00:09.0",target:"vdb"});
+  await page.getByLabel("Storage controller",{exact:true}).selectOption("scsi:1");
+  await expect(page.getByRole("button",{name:"Apply storage change"})).toHaveCount(0);
+  await expect(page.getByLabel("Application mode",{exact:true})).toHaveValue("config");
+  await nav.getByRole("button",{name:"Add CD-ROM drive",exact:true}).click();
+  await expect(page.getByLabel("Storage controller",{exact:true}).locator("option")).toHaveCount(1);
+  await page.getByRole("button",{name:"Review storage change"}).click();
+  expect(plan).toMatchObject({kind:"media.add",value:"",extra:"scsi:1/0:2:0"});
+});
+
+test("SATA disconnect review distinguishes current and saved devices and blocks a running port move", async ({ page }) => {
+  const disk = {target: "sda", source: "/mnt/ssd-pool/data.qcow2", format:"qcow2", bus:"sata",controller:"sata:0",position:"0:0:1",readOnly:false,backing:false};
+  const controller = {id:"sata:0",bus:"sata",free:["0:0:2"]};
+  const before = {...definition, controllers:[controller], disks:[...definition.disks,disk]};
+  let detached = false;
+  let reviewedChange: any;
+  let submitted = 0;
+  await page.route("**/api.php*", async route => {
+    const request = route.request();
+    const resource = new URL(request.url()).searchParams.get("resource");
+    if (resource === "settings") return route.fulfill({json:{enabled:true,allowChanges:true,stateDirectory:"/mnt/ssd-pool/state",monitoring:false,sampleSeconds:60,organization:{}}});
+    if (resource === "vms") return route.fulfill({json:[{uuid,name:"SATA fixture",state:"running",revision:"r",active:before,saved:detached?{...before,disks:definition.disks}:before,capabilities:{}}]});
+    if (request.method() === "POST") {
+      const body = JSON.parse(new URLSearchParams(request.postData()!).get("payload")!);
+      if (resource === "disk-device") return route.fulfill({json:{available:true,change:body,reason:""}});
+      if (body.action === "plan") {
+        reviewedChange = body.change;
+        return route.fulfill({json:{id:"p",change:body.change,before:{from:"sata:0/0:0:1"},expires:new Date(Date.now()+60000).toISOString()}});
+      }
+      if (body.action === "submit") {submitted++;return route.fulfill({json:{id:"task-fixture"}});}
+    }
+    return route.fallback();
+  });
+  const open = async () => {await page.reload();await page.getByRole("button",{name:"SATA fixture",exact:true}).click();};
+  await open();
+  await page.getByRole("button",{name:"Storage",exact:true}).click();
+  await deviceMenu(page,"Storage").locator('[data-section-key="disk:sda"]').click();
+  const panel = page.locator("section.avm-card").filter({has:page.getByRole("heading",{name:"Disk connection",exact:true})}).last();
+  await expect(panel).toContainText("The disk image and its data are retained.");
+  await panel.getByRole("button",{name:"Review storage change"}).click();
+  await expect(panel.getByRole("button",{name:"Disconnect disk",exact:true})).toBeVisible();
+  expect(reviewedChange).toMatchObject({kind:"disk.disconnect",vmId:uuid,value:disk.source,target:"sda",mode:"config"});
+  await panel.getByLabel("Action",{exact:true}).selectOption("disk.replug");
+  await expect(panel).toContainText("Fully stop the VM before moving a disk");
+  await expect(panel.getByRole("button",{name:"Review storage change"})).toBeDisabled();
+  expect(submitted).toBe(0);
+  detached = true;
+  await open();
+  const pending = page.locator("section.avm-card").filter({has:page.getByRole("heading",{name:"Pending changes",exact:true})}).last();
+  const row = pending.getByRole("row").filter({hasText:"sda"});
+  await expect(row).toContainText(disk.source);
+  await expect(row).toContainText("Absent");
+});
+
+test("the native-style ISO wizard requires a name and installation media before review", async ({page}) => {
+  await page.route("**/api.php?resource=settings", route=>route.fulfill({json:{enabled:true,allowChanges:true,stateDirectory:"/mnt/ssd-pool/ops",instanceDirectory:"/mnt/ssd-pool/domains",monitoring:false,sampleSeconds:60,organization:{}}}));
+  await page.reload();
+  await page.getByRole("button",{name:"Create VM from installation media",exact:true}).click();
+  const review = page.getByRole("button",{name:"Review new VM",exact:true});
+  await expect(review).toBeDisabled();
+  await page.getByLabel("New VM name",{exact:true}).fill("Installer VM");
+  await expect(review).toBeDisabled();
+  await page.getByLabel("Installer ISO",{exact:true}).fill("/mnt/ssd-pool/installation.iso");
+  await page.getByLabel("Guest type",{exact:true}).selectOption("windows11");
+  await expect(page.getByLabel("Firmware",{exact:true})).toHaveValue("uefi-tpm");
+  await expect(page.getByLabel("Startup memory",{exact:true})).toHaveValue("4096");
+  await expect(page.getByLabel("System disk size",{exact:true})).toHaveValue("65536");
+  await expect(review).toBeEnabled();
+  await expect(page.getByRole("button",{name:"Create VM",exact:true})).toHaveCount(0);
+});
+
+test("a backup boot review targets the registered isolated copy of the selected set", async ({page})=>{
+  const set = "a".repeat(32), stage = "b".repeat(32), recovered = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const repo = "/mnt/ssd-pool/backups", dest = "/mnt/ssd-pool/restores";
+  const record = (id:string, kind:string, target:string, code:string) => ({id,code,state:"succeeded",updated:"2026-11-17T00:00:00Z",plan:{id,change:{vmId:uuid,kind,mode:"isolated-validation",target,value:""},before:{newVM:recovered,repository:repo,destination:dest}}});
+  let change:any;
+  await page.route("**/api.php*",async route=>{
+    const req=route.request(),resource=new URL(req.url()).searchParams.get("resource");
+    if (resource==="settings") return route.fulfill({json:{enabled:true,allowChanges:true,stateDirectory:"/mnt/ssd-pool/ops",backupDirectory:repo,restoreDirectory:dest,monitoring:false,sampleSeconds:60,organization:{}}});
+    if (resource==="backups") return route.fulfill({json:{configured:true,directory:repo,vmId:uuid,sets:[{id:set,status:"completed",mode:"stopped-full",vmName:"Home services",vmId:uuid,storedBytes:4096}]}});
+    if (resource==="tasks") return route.fulfill({json:[record(stage,"restore.stage",set,"RESTORE_STAGED"),record("c".repeat(32),"restore.define",stage,"RESTORE_DEFINED")]});
+    if (req.method()==="POST") {
+      const body=JSON.parse(new URLSearchParams(req.postData()!).get("payload")!);expect(body.action).toBe("plan");
+      change=body.change;return route.fulfill({json:{id:"review",change,expires:new Date(Date.now()+30000).toISOString(),before:{newVM:recovered,newName:"Isolated copy"}}});
+    }
+    return route.fallback();
+  });
+  await page.reload();await page.getByRole("button",{name:"Home services",exact:true}).click();
+  await page.getByRole("navigation",{name:"VM sections"}).getByRole("button",{name:"Backups"}).click();
+  await page.getByText("Test restore",{exact:true}).click();
+  await page.getByRole("button",{name:"Review boot test",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Start recovery VM and test boot"})).toBeVisible();
+  expect(change).toMatchObject({kind:"restore.boot-test",target:stage,vmId:uuid,mode:"isolated-validation"});
+});

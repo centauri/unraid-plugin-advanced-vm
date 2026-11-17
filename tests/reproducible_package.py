@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Check final artifact repeatability, install scope, modes and static ELF."""
+import hashlib,json,pathlib,struct,subprocess,tarfile
+root=pathlib.Path(__file__).resolve().parents[1]
+# Use the artifact reported by this build even when older packages exist in dist.
+build=['python3',str(root/'packaging/build.py')]
+output=subprocess.check_output(build,cwd=root,text=True)
+package=pathlib.Path(json.loads(output.splitlines()[-1])['package'])
+before=hashlib.sha256(package.read_bytes()).hexdigest()
+subprocess.run(build,cwd=root,check=True)
+after=hashlib.sha256(package.read_bytes()).hexdigest()
+assert before==after,'Package changed with identical source/toolchain'
+prefix='usr/local/emhttp/plugins/unraid-advanced-vm/'
+parents={'usr','usr/local','usr/local/emhttp','usr/local/emhttp/plugins','usr/local/emhttp/plugins/unraid-advanced-vm'}
+with tarfile.open(package) as tar:
+ members=tar.getmembers()
+ for member in members:
+  assert member.name.startswith(prefix) or member.isdir() and member.name in parents,member.name
+  assert member.uid==0 and member.gid==0 and member.mode&0o022==0,member.name
+  assert member.isfile() or member.isdir(),member.name
+ binary=tar.extractfile(prefix+'bin/avmd').read()
+ assert binary[:6]==b'\x7fELF\x02\x01','Not a little-endian ELF64 executable'
+ assert struct.unpack_from('<H',binary,18)[0]==62,'Not amd64'
+ offset=struct.unpack_from('<Q',binary,32)[0];size,count=struct.unpack_from('<HH',binary,54)
+ for i in range(count):assert struct.unpack_from('<I',binary,offset+i*size)[0]!=3,'Dynamic interpreter present'
+ for required in ['LICENSE','CHANGELOG.md','README.md','AdvancedVM.page','AdvancedVMSettings.page','api.php','assets/app.js','assets/app.css','locales/en_US.txt','locales/nl_NL.txt','scripts/rc.avm','event/disks_mounted/avm-start','event/unmounting_disks/avm-stop']:
+  assert tar.getmember(prefix+required).isfile(),required
+print('Reproducible static Linux amd64 package verified:',after)

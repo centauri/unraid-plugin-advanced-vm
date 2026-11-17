@@ -1,0 +1,70 @@
+{
+  "release": "2026.11.15f",
+  "unraid": "7.3.4",
+  "service": "2026.11.15f-dev",
+  "packageSHA256": "2d61b1a5fa13e3043dac1ced1f510f7d37de1dcda1b74e4f804923e1553e30f5",
+  "repeatBuildMatched": true,
+  "localChecks": [
+    "Go race tests and go vet",
+    "TypeScript types",
+    "native English/Dutch locale catalogs",
+    "package structure",
+    "PHP sessions and CSRF",
+    "asset invalidation"
+  ],
+  "chromiumFixtureScenarios": 42,
+  "nativeTests": {
+    "driver": "Private embedded libvirt driver on Unraid 7.3.4 with QEMU 10.2.3 and libvirt 12.2.0",
+    "passLines": [
+      "--- PASS: TestNativeLinuxAgent (21.50s)",
+      "--- PASS: TestNativeLiveProtection (20.19s)",
+      "--- PASS: TestNativeCatalogueStorage (0.02s)"
+    ],
+    "existingVMsUsedInMutationTests": 0,
+    "selectedSnapshot": [
+      "Four scheduled captures and keep-two rotation. Selected the older retained point. Independently flattened and read its ext4 marker (GENERATION_3). Booted the original UUID, reached the guest agent and wrote new data.",
+      "Selected the generated BeforeRestore point, verified the pre-restore marker (CURRENT_GUEST), booted the same VM and wrote data again."
+    ],
+    "twoDiskInterruption": [
+      "rollback_stage_01 abandon",
+      "rollback_verify_definition finish",
+      "snapshot_register finish",
+      "rollback_registration_verified finish"
+    ],
+    "reconciliation": [
+      "Refused stale inspection revision. Preserved original mapping when preparation stopped after the first disk.",
+      "Finished registration after the definition switch, between native catalogue and pool metadata, and after registration before terminal journal write. Reinspection and repeated metadata reconciliation handled the terminal-journal gap."
+    ],
+    "isolatedLiveBackupRecovery": "Created and integrity-checked a live two-disk BIOS set, staged and defined a separate stopped VM with a fresh UUID, disabled autostart and no NICs. Compared both recovered RAW disks with their backup. The isolated QEMU VM started while the original continued running. The mixed-disk fixture had no operating system.",
+    "notificationCheck": "Read the native notifier configuration and validated archive and unread destinations. No external channels were invoked.",
+    "nativeLocaleMessages": 497
+  },
+  "installedHost": {
+    "nativeManifestInstalled": true,
+    "configurationPreserved": true,
+    "noopApplyPreservedContentAndTimestamp": true,
+    "validCacheNotRewritten": true,
+    "inventoryVMCount": 9,
+    "completedBackupSets": 2,
+    "priorBackupInventoryMatched": true,
+    "allVMStatesAndDefinitionsUnchanged": true,
+    "scheduleHistoryPreserved": true,
+    "serviceLeftRunning": true,
+    "allowChanges": false,
+    "snapshotPolicies": 0,
+    "enabledSnapshotSchedules": 0,
+    "notificationsEnabled": false
+  },
+  "nativeBrowser": "Authenticated dark-theme WebGUI on the installed host. Opened the designated VM snapshot timeline, observed its external native point as read-only, and verified the native task notification and VM-change switches were off.",
+  "storage": {
+    "statePool": "ssd-pool",
+    "backupPool": "data-pool",
+    "privateSSDTestDirectoriesRemoved": 16,
+    "bootSettingsUnchangedDuringChecks": true
+  },
+  "limits": [
+    "Snapshot restore supports eligible plugin-managed disk checkpoints on the validated catalogue adapter.",
+    "A Linux guest booted after snapshot restore. Windows/TPM snapshot rollback, host power loss, 24-hour write measurement and additional Unraid releases were not validated by these tests.",
+    "Live disk backup restore is limited to supported BIOS guests. External notification delivery was not exercised."
+  ]
+}

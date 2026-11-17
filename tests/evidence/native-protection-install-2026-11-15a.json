@@ -1,0 +1,228 @@
+{
+  "stoppedBackup": {
+    "binarySHA256": "8e36fe88b71164db20484f2be87d7202002d3c5f8f12c10337bc4b69af0949d7",
+    "vmId": "439e0ed4-969b-b788-c4fc-dbab8fe425cf",
+    "journal": "/mnt/ssd-pool/advanced-vm-test/state/backup-66a9240f17f6/operations.sqlite",
+    "backupDirectory": "/mnt/data-pool/advanced-vm-test/backups",
+    "setId": "624300a2dff25fc064a063b2bec11763",
+    "requiredBytes": "32215404941",
+    "jobId": "2fa9a54dbc6d38cbb5e9c491d12ddf0b",
+    "jobState": "succeeded",
+    "code": "BACKUP_COMPLETED",
+    "flattenedDiskMatchesSource": true,
+    "originalVMAndSettingsUnchanged": true,
+    "duplicateSubmissionReturnedSameJob": true,
+    "readOnlyEndpointRejectedCreation": true,
+    "retainedBackup": "/mnt/data-pool/advanced-vm-test/backups/set-624300a2dff25fc064a063b2bec11763",
+    "artifacts": [
+      {
+        "name": "config.xml",
+        "role": "config",
+        "bytes": 4493
+      },
+      {
+        "name": "disk-00.raw",
+        "role": "disk",
+        "target": "hdc",
+        "format": "raw",
+        "bytes": 32212254720
+      },
+      {
+        "name": "nvram.bin",
+        "role": "nvram",
+        "bytes": 131072
+      },
+      {
+        "name": "firmware.bin",
+        "role": "firmware",
+        "bytes": 1966080
+      }
+    ],
+    "restoreTested": false,
+    "RAMTestDaemonRemoved": true
+  },
+  "restoreStaging": {
+    "binarySHA256": "899e2ea3de9818f06a787ea44c4205d17751a93c5c214fa03c71838b1f6734b6",
+    "vmId": "439e0ed4-969b-b788-c4fc-dbab8fe425cf",
+    "journal": "/mnt/ssd-pool/advanced-vm-test/state/restore-d0dcf7b13394/operations.sqlite",
+    "backupDirectory": "/mnt/data-pool/advanced-vm-test/backups",
+    "setId": "54fc27943d1d392a66844cca73ef2187",
+    "requiredBytes": "32218550669",
+    "jobId": "994de3b0353e75377860ff8ac2c1b44a",
+    "restoreDirectory": "/mnt/ssd-pool/advanced-vm-test/restore/restore-54fc27943d1d392a66844cca73ef2187",
+    "jobState": "succeeded",
+    "code": "RESTORE_STAGED",
+    "stagedDiskMatchesBackup": true,
+    "newVMIdentity": "54fc2794-3d1d-492a-8684-4cca73ef2187",
+    "networkInterfacesRemoved": true,
+    "allDiskAndFirmwarePathsRemapped": true,
+    "noVMDefinedOrStarted": true,
+    "originalVMAndSettingsUnchanged": true,
+    "duplicateSubmissionReturnedSameJob": true,
+    "readOnlyEndpointRejectedCreation": true,
+    "retainedRestore": "/mnt/ssd-pool/advanced-vm-test/restore/restore-54fc27943d1d392a66844cca73ef2187",
+    "bootRestoreTested": false,
+    "RAMTestDaemonRemoved": true
+  },
+  "recoveryDefinition": {
+    "binarySHA256": "0b8d5447aa67c631bf1e562e340989480df6a4fe7564fff5d32758ef02b1cde2",
+    "vmId": "439e0ed4-969b-b788-c4fc-dbab8fe425cf",
+    "journal": "/mnt/ssd-pool/advanced-vm-test/state/restore-d0dcf7b13394/operations.sqlite",
+    "backupDirectory": "/mnt/data-pool/advanced-vm-test/backups",
+    "setId": "688e00ec881f69ff765a7ed93f518d94",
+    "newVM": "54fc2794-3d1d-492a-8684-4cca73ef2187",
+    "sourceRestoreSet": "54fc27943d1d392a66844cca73ef2187",
+    "jobId": "5983cabf052e832a79a48522a4fb8132",
+    "restoreDirectory": "/mnt/ssd-pool/advanced-vm-test/restore/restore-54fc27943d1d392a66844cca73ef2187",
+    "jobState": "succeeded",
+    "code": "RESTORE_DEFINED",
+    "newVMIdentity": "54fc2794-3d1d-492a-8684-4cca73ef2187",
+    "networkInterfacesRemoved": true,
+    "allDiskAndFirmwarePathsRemapped": true,
+    "newVMDefinedStopped": true,
+    "nativeAutostartDisabled": true,
+    "originalVMAndSettingsUnchanged": true,
+    "duplicateSubmissionReturnedSameJob": true,
+    "readOnlyEndpointRejectedCreation": true,
+    "retainedRestore": "/mnt/ssd-pool/advanced-vm-test/restore/restore-54fc27943d1d392a66844cca73ef2187",
+    "bootRestoreTested": false,
+    "RAMTestDaemonRemoved": true
+  },
+  "recoveryBoot": {
+    "recoveryVM": "54fc2794-3d1d-492a-8684-4cca73ef2187",
+    "originalVM": "439e0ed4-969b-b788-c4fc-dbab8fe425cf",
+    "guestAgentResponded": true,
+    "guestOS": {
+      "name": "Microsoft Windows",
+      "kernel-release": "19044",
+      "version": "Microsoft Windows 10",
+      "kernel-version": "10.0",
+      "machine": "x86_64",
+      "id": "mswindows"
+    },
+    "bootValidatedByGuestAgent": true,
+    "originalVMAndOtherDomainStatesUnchanged": true,
+    "finalState": "shut off",
+    "gracefulShutdownCompleted": true
+  },
+  "nativeInstallation": {
+    "packageSHA256": "e09abbb43b1a2fd366eb445b41ff1cd92bc77c8dd6a69dfb70a87fac12dbd1f2",
+    "version": "2026.11.15a",
+    "unraid": "7.3.4",
+    "installedWriteLayerInRAM": true,
+    "nativeManifestInstalled": true,
+    "validCacheNotRewritten": true,
+    "service": {
+      "compatible": true,
+      "debugUntil": "0001-01-01T00:00:00Z",
+      "externalTelemetry": false,
+      "logsBytes": 0,
+      "metricsBytes": 0,
+      "osVersion": "version=\"7.3.4\"",
+      "poolConfigured": false,
+      "stage": "development",
+      "version": "2026.11.15a-dev"
+    },
+    "defaultNoopDidNotCreateBootSettings": true,
+    "configuredDestinations": {
+      "state": "/mnt/ssd-pool/advanced-vm-test/state/restore-d0dcf7b13394",
+      "backups": "/mnt/data-pool/advanced-vm-test/backups",
+      "restore": "/mnt/ssd-pool/advanced-vm-test/restore"
+    },
+    "noopApplyPreservedContentAndTimestamp": true,
+    "allowChanges": false,
+    "monitoringSeconds": 60,
+    "history": false,
+    "nativePages": {
+      "nativeMenuRegistration": true,
+      "pageRendering": [
+        {
+          "page": "AdvancedVMSettings",
+          "locale": "default",
+          "messages": 391
+        },
+        {
+          "page": "AdvancedVM",
+          "locale": "default",
+          "messages": 391
+        },
+        {
+          "page": "AdvancedVMSettings",
+          "locale": "nl_NL",
+          "messages": 391
+        },
+        {
+          "page": "AdvancedVM",
+          "locale": "nl_NL",
+          "messages": 391
+        },
+        {
+          "page": "AdvancedVMSettings",
+          "locale": "en_US",
+          "messages": 391
+        },
+        {
+          "page": "AdvancedVM",
+          "locale": "en_US",
+          "messages": 391
+        },
+        {
+          "page": "AdvancedVMSettings",
+          "locale": "zz_ZZ",
+          "messages": 391
+        },
+        {
+          "page": "AdvancedVM",
+          "locale": "zz_ZZ",
+          "messages": 391
+        }
+      ],
+      "anonymousBootstrapRejected": true
+    },
+    "nativeGatewayPassed": true,
+    "nativeCatalogs": {
+      "messages": 391,
+      "languages": [
+        "default",
+        "nl_NL",
+        "en_US",
+        "unknown fallback"
+      ],
+      "allValuesMatch": true
+    },
+    "inventoryVMCount": 9,
+    "retainedRecoveryTasks": 2,
+    "retainedBackupVisible": true,
+    "allVMStatesAndDefinitionsUnchanged": true,
+    "serviceLeftRunning": true,
+    "installationRetained": true,
+    "bootSettingsUnchangedDuringReads": true,
+    "privateRAMStageRemoved": true
+  },
+  "localValidation": {
+    "makeTest": "passed: Go race tests, vet, TypeScript, catalogs, package, PHP gateway and asset contracts",
+    "browserTests": 30,
+    "reproducibleBuild": true,
+    "packageSHA256": "e09abbb43b1a2fd366eb445b41ff1cd92bc77c8dd6a69dfb70a87fac12dbd1f2"
+  },
+  "evidenceScope": "Native protection tests used the recorded successive binaries. The final package includes additional local regression tests and hardening, and passed native installation/page/catalog/settings/inventory checks. One Windows UEFI test VM is not general TPM/live-backup/release compatibility validation.",
+  "installedObservation": {
+    "time": 1794703127.982851,
+    "status": {
+      "compatible": true,
+      "debugUntil": "0001-01-01T00:00:00Z",
+      "externalTelemetry": false,
+      "logsBytes": 0,
+      "metricsBytes": 27168,
+      "osVersion": "version=\"7.3.4\"",
+      "poolConfigured": true,
+      "stage": "development",
+      "version": "2026.11.15a-dev"
+    },
+    "metricsSamples": 3,
+    "rootOnlySocket": true,
+    "secondsObserved": 116,
+    "pluginBootFilesUnchangedWhileMonitoring": true,
+    "sampleCountBefore": 1
+  }
+}

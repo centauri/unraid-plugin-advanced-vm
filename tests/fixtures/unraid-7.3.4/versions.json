@@ -1,0 +1,21 @@
+{
+  "at": "2026-11-14T16:54:41.552244669Z",
+  "unraid": "7.3.4",
+  "php": "8.4.27",
+  "libvirt": {
+    "api": "12.2.0",
+    "clientLibrary": "12.2.0",
+    "compiledLibrary": "12.2.0",
+    "daemon": "12.2.0",
+    "runningHypervisor": "10.2.3"
+  },
+  "qemu": "10.2.3",
+  "advertised": {
+    "attach-device:--live": true,
+    "backup-begin:--backupxml": true,
+    "blockresize:--extend": false,
+    "domstats:--raw": true,
+    "snapshot-create:--disk-only": true
+  },
+  "errors": []
+}

@@ -1,0 +1,30 @@
+{
+  "release": "2026.11.16v",
+  "sha256": "0cdda6813576f7d3f5cac5b21571c21949038f4fe0f94112bcb4afcbbfe52475",
+  "host": "Unraid 7.3.4",
+  "isolatedTest": {
+    "format": "Separate KVM kernel, private libvirt registry, isolated network and test pool.",
+    "results": [
+      "CONTROL_OK vm.autostart",
+      "CONTROL_OK vm.autostart",
+      "CONTROL_OK vm.title",
+      "CONTROL_OK vm.description",
+      "CONTROL_OK vm.start",
+      "CONTROL_OK vm.pause",
+      "CONTROL_OK vm.resume",
+      "CONTROL_OK vm.description",
+      "CONTROL_OK vm.restart",
+      "CONTROL_OK vm.shutdown",
+      "CONTROL_PASS start, pause, resume, guest ACPI shutdown, saved fields and stale review"
+    ],
+    "verified": "Guest recorded the ACPI power event and shut down. Restart produced a new running instance. A stale review and a shutdown request on a paused VM were rejected. Metadata outside the changed fields survived.",
+    "timeout": "A separate guest without a power button did not reach shut off. After 120 seconds the task entered recovery_required, without a hard power-off."
+  },
+  "nativeWebGUI": "A running VM offered embedded VNC, new-window VNC, Remote Viewer and RDP. The native viewer showed Disconnect inside the VM tab. Close console returned to Overview.",
+  "nativeReadChecks": {
+    "separateBrowserAndDirectDisplayPorts": true,
+    "guestAddressForRDP": false
+  },
+  "validation": "88 browser tests passed, including both browser placements, an RDP error, a Remote Viewer file download, review invalidation, and per-VM activity. Go race, vet, TypeScript, locales, PHP gateway and package checks passed.",
+  "protectedVM": "Stopped VM definition, disk chain, native snapshot catalog and plugin settings compared before and after installation."
+}

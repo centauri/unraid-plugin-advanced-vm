@@ -1,0 +1,100 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Shares only the disposable guest setup, API and traffic probes with attachment tests.
+set -Eeuo pipefail
+source "${BASH_SOURCE[0]%/*}/attach-network-scenario"
+trap 'echo "REMOVE_LAB_FAIL line=$LINENO"; tail -15 /run/net-guest.log || true' ERR
+remove_plan() {
+    local mode=$1 mac=$2 scope=active
+    [[ $mode != config ]] || scope=saved
+    inventory | jq -ce --arg id "$id" --arg mode "$mode" --arg mac "$mac" --arg scope "$scope" '
+        .[$scope].nics[] | select(.mac==$mac) |
+        {action:"plan",change:{kind:"nic.detach",vmId:$id,mode:$mode,target:$mac,networkType:.type,
+          value:(if .type=="direct" then .hostDevice else .bridge end),accessVLAN:(.bridgePort.vlan // 0),extra:.address}}' | post
+}
+tap_name(){ virsh domiflist "$id" | awk -v mac="$1" '$NF==mac{print $1}'; }
+check_survivor() { reachable peer-10 192.0.10.2; }
+for spec in "$flat bridge br-flat 0" "$access bridge br-vlan 23" "$direct direct uplink.23 0"; do
+    read -r mac kind src tag <<<"$spec"
+    execute "$(plan both "$mac" "$kind" "$src" "$tag" "$(slot)")"
+    link_up "$mac"
+done
+check_survivor
+reachable peer-23 192.0.23.2
+reachable trunk 192.0.33.2
+first=$(virsh domid "$id")
+saved_hash=$(virsh dumpxml "$id" --inactive | sha256sum)
+live_port=$(tap_name "$access")
+[[ -d /sys/class/net/$live_port && $live_port == vnet* ]]
+execute "$(remove_plan live "$access")"
+present "$access" 0 1
+[[ $(virsh dumpxml "$id" --inactive | sha256sum) == "$saved_hash" && ! -e /sys/class/net/$live_port ]]
+blocked peer-23 192.0.23.2; reachable trunk 192.0.33.2; check_survivor
+echo LIVE_ONLY_ACCESS_VLAN_REMOVED
+
+direct_port=$(tap_name "$direct")
+[[ $direct_port == macvtap* && -d /sys/class/net/$direct_port ]]
+execute "$(remove_plan both "$direct")"
+present "$direct" 0 0
+[[ ! -e /sys/class/net/$direct_port && -d /sys/class/net/uplink.23 && $(virsh domid "$id") == "$first" ]]
+blocked trunk 192.0.33.2; check_survivor
+echo LIVE_AND_SAVED_DIRECT_VLAN_REMOVED
+
+virsh destroy "$id"; start_guest
+present "$direct" 0 0; present "$access" 1 1
+link_up "$flat"; link_up "$access"
+reachable peer-23 192.0.23.2; check_survivor
+execute "$(remove_plan config "$access")"
+present "$access" 1 0
+reachable peer-23 192.0.23.2; check_survivor
+virsh destroy "$id"; start_guest
+present "$access" 0 0; present "$direct" 0 0
+link_up "$flat"; check_survivor
+echo ACCESS_VLAN_RESTART_SCOPES_VERIFIED
+
+# Q35 has no hotplug port at this direct root-bus address. Remove only from saved XML.
+virsh destroy "$id"
+sed -e "s/machine='pc'/machine='q35'/" -e "s/model='pci-root'/model='pcie-root'/" /run/attach-vm.xml |
+  sed "/<devices>/s|<devices>|<devices><interface type='direct'><mac address='$direct'/><source dev='uplink.23' mode='bridge'/><model type='virtio'/><address type='pci' domain='0x0000' bus='0x00' slot='0x05' function='0x0'/></interface><interface type='bridge'><mac address='$flat'/><source bridge='br-flat'/><model type='virtio'/></interface>|" >/run/saved-only.xml
+virsh define --validate /run/saved-only.xml; start_guest
+reachable trunk 192.0.33.2; check_survivor
+inventory | jq -e --arg m "$direct" '(.active.nics[]|select(.mac==$m)|.detachable==false) and (.saved.nics[]|select(.mac==$m)|.detachable==true)'
+remove_plan live "$direct" | jq -e '.error and (.id|not)'
+remove_plan both "$direct" | jq -e '.error and (.id|not)'
+first=$(virsh domid "$id")
+execute "$(remove_plan config "$direct")"
+present "$direct" 1 0
+[[ $(virsh domid "$id") == "$first" ]]
+reachable trunk 192.0.33.2; check_survivor
+virsh destroy "$id"; start_guest
+present "$direct" 0 0; check_survivor; blocked trunk 192.0.33.2
+echo Q35_NEXT_START_ONLY_VERIFIED
+
+for model in e1000 e1000e; do
+    virsh destroy "$id"
+    sed "/<devices>/s|<devices>|<devices><interface type='direct'><mac address='$direct'/><source dev='uplink.23' mode='bridge'/><model type='$model'/><address type='pci' bus='0x00' slot='0x08'/></interface><interface type='bridge'><mac address='$flat'/><source bridge='br-flat'/><model type='virtio'/></interface>|" /run/attach-vm.xml >/run/intel-nic.xml
+    virsh define --validate /run/intel-nic.xml; start_guest
+    reachable trunk 192.0.33.2; check_survivor
+    execute "$(remove_plan both "$direct")"
+    present "$direct" 0 0; blocked trunk 192.0.33.2; check_survivor
+    echo "INTEL_DIRECT_UNPLUG_VERIFIED $model"
+done
+
+# A guest with ACPI disabled never acknowledges conventional PCI hot-unplug.
+virsh destroy "$id"
+sed -e 's/console=ttyS0 rdinit=/acpi=off console=ttyS0 rdinit=/' -e "s/model type='e1000e'/model type='virtio'/" /run/intel-nic.xml >/run/no-ack.xml
+virsh define --validate /run/no-ack.xml; start_guest
+reachable trunk 192.0.33.2; check_survivor
+saved_hash=$(virsh dumpxml "$id" --inactive | sha256sum)
+first=$(virsh domid "$id")
+p=$(remove_plan both "$direct")
+jq -e '.id' <<<"$p" >/dev/null
+job=$(jq -c '{action:"submit",planId:.id,key:.id}' <<<"$p" | post | jq -er .id)
+for i in {1..100};do
+    state=$(get tasks | jq -er --arg job "$job" '.[]|select(.id==$job)|.state')
+    case $state in queued|running|verifying) sleep .5;; *) break;; esac
+done
+[[ $state == recovery_required && $(virsh domid "$id") == "$first" ]]
+[[ $(virsh dumpxml "$id" --inactive | sha256sum) == "$saved_hash" ]]
+present "$direct" 1 1; check_survivor
+echo GUEST_REFUSAL_SAVED_DEFINITION_PRESERVED

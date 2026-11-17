@@ -1,0 +1,132 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Additional acceptance cases for storage-edit-scenario in the isolated test kernel.
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* && -z $(ip route show default) ]]
+workflow() {
+ local expected=$1; shift
+ plan=$(storage_plan "$@")
+ jq -e .id <<<"$plan" >/dev/null || { echo "$plan"; return 1; }
+ local response task record state
+ response=$(jq -c '{action:"submit",planId:.id,key:.id}' <<<"$plan"|post)
+ task=$(jq -er .id <<<"$response") || { echo "$response"; return 1; }
+ for i in {1..480}; do
+  record=$(get tasks | jq -ce --arg id "$task" '.[]|select(.id==$id)'); state=$(jq -r .state <<<"$record")
+  case $state in succeeded) jq -e --arg code "$expected" '.code==$code' <<<"$record" >/dev/null;return;; queued|running|verifying) sleep .3;; *) echo "$record";return 1;; esac
+ done; return 1
+}
+ok boot.first config "" sda "" ""
+inventory | jq -e '.saved.bootOrder==["sda","vda"]'
+reject disk.disconnect config sda "$qcow" qcow2 ""
+ok boot.first config "" vda "" ""
+ok cpu.shares config "" 400 "" ""
+inventory | jq -e '.saved.cpuShares==400'
+echo VERIFIED_BOOT_ORDER_AND_CPU_WEIGHT
+# Libvirt creates a guest USB controller when configuring the test machine.
+usbid=$(get usb|jq -er '.[] | select(.name|test("tablet";"i")) | .id')
+usbport=$(get usb|jq -er --arg id "$usbid" '.[]|select(.id==$id)|.port')
+ok usb.attach config "$usbport" "$usbid" "" ""
+get usb | jq -e --arg id "$id" 'any(.[];(.saved//[])|index($id)!=null)'
+ok usb.detach config "$usbport" "$usbid" "" ""
+start_guest
+ok usb.attach live "$usbport" "$usbid" "" ""
+ok usb.detach live "$usbport" "$usbid" "" ""
+virsh destroy "$id"
+echo VERIFIED_SAVED_AND_LIVE_USB_TABLET
+# The API assigns the UUID for a new VM. Neither installation starts automatically.
+sourceid=$id; id=""
+for profile in bios uefi-tpm; do
+ fmt=raw; [[ $profile == bios ]] || fmt=qcow2
+ os=linux; [[ $profile == bios ]] || os=windows11
+ options=$(jq -nc --arg fw "$profile" --arg os "$os" '{guest:$os,cpus:1,memoryMiB:256,firmware:$fw,bridge:"",boot:"iso"}')
+ workflow INSTANCE_DEFINED vm.create install "$iso" "Installer $profile" "$fmt" "$options" 64
+ built=$(jq -er .before.newVM <<<"$plan")
+ [[ $(virsh domstate "$built") == "shut off" ]]
+ get vms |jq -e --arg id "$built" --arg fmt "$fmt" --arg fw "$profile" '.[]|select(.uuid==$id)|.saved|.disks[0].format==$fmt and .bootOrder==["sdb","sda"] and (.tpm==($fw=="uefi-tpm"))'
+ xml=$(virsh dumpxml "$built" --inactive)
+ if [[ $os == windows11 ]]; then [[ $xml == *'os="windowstpm"'* && $xml == *"offset='localtime'"* ]]; else [[ $xml == *'os="linux"'* && $xml == *"offset='utc'"* ]]; fi
+ virsh start "$built";virsh destroy "$built"
+ id=$built
+ reject media.remove config sdb "$iso" "" ""
+ ok boot.first config "" sda "" ""
+ ok media.remove config sdb "$iso" "" ""
+ [[ $(sha256sum "$iso") == "$isoHash" ]]
+ id=""
+done
+id=$sourceid
+echo VERIFIED_BIOS_RAW_AND_UEFI_TPM_QCOW2_INSTALLERS
+# A bootable, disk-only BIOS guest with an automatically allocated guest-agent port.
+id=$(cat /proc/sys/kernel/random/uuid)
+systemdisk="$dir/bootable.raw"
+truncate -s 160M "$systemdisk"
+sgdisk -n 1:2048:0 -t 1:ef00 "$systemdisk" >/dev/null
+g=/run/recovery-init
+mkdir -p "$g"/{dev,proc,sys,bin,sbin,run,etc,modules}
+for tool in /bin/bash /sbin/mount /sbin/insmod /bin/cat /bin/sleep /usr/bin/qemu-ga;do
+ cp --parents -L "$tool" "$g"
+ while read -r lib;do cp --parents -L "$lib" "$g";done < <(ldd "$tool"|awk '{for(i=1;i<=NF;i++) if($i ~ /^\//) print $i}')
+done
+cp /lab/gamodules/*.ko "$g/modules/" 2>/dev/null || :
+printf 'NAME="AVM Recovery Linux"\nID=avm\nPRETTY_NAME="AVM Recovery Linux"\n' >"$g/etc/os-release"
+cat >"$g/init" <<'GUEST'
+#!/bin/bash
+export PATH=/bin:/sbin:/usr/bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+for mod in /modules/*.ko;do [[ ! -f $mod ]] || insmod "$mod";done
+for i in {1..80}; do for port in /sys/class/virtio-ports/*; do
+ [[ -f $port/name && $(cat "$port/name") == org.qemu.guest_agent.0 ]] || continue
+ exec /usr/bin/qemu-ga -p "/dev/${port##*/}" -t /run -f /run/ga.pid
+done; sleep .25; done
+GUEST
+chmod +x "$g/init"
+(cd "$g" && find . -print0|cpio -o --null -H newc --quiet|gzip -1)>/run/init.gz
+cat >/run/recovery-grub.cfg <<'GRUB'
+serial --unit=0 --speed=115200
+terminal_output serial
+set root=(memdisk)
+linux /avmkern console=ttyS0,115200 rdinit=/init panic=0
+initrd /initrd.gz
+boot
+GRUB
+grub-mkstandalone -O x86_64-efi --locales='' --fonts='' --modules='part_gpt fat linux memdisk tar' -o /run/BOOTX64.EFI 'boot/grub/grub.cfg=/run/recovery-grub.cfg' 'avmkern=/lab/grow-kernel' 'initrd.gz=/run/init.gz'
+truncate -s 154M /run/recovery-esp.img
+mkfs.fat -F32 /run/recovery-esp.img >/dev/null
+mmd -i /run/recovery-esp.img ::/EFI ::/EFI/BOOT
+mcopy -i /run/recovery-esp.img /run/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
+dd if=/run/recovery-esp.img of="$systemdisk" bs=1M seek=1 conv=notrunc,sparse status=none
+cat >/run/clone-source.xml <<XML
+<domain type='kvm'><name>Recovery fixture</name><uuid>$id</uuid><memory unit='MiB'>512</memory><vcpu>1</vcpu><features><acpi/><apic/></features><os><type arch='x86_64' machine='q35'>hvm</type></os><devices><disk type='file' device='disk'><driver name='qemu' type='raw'/><source file='$systemdisk'/><target dev='vda' bus='virtio'/></disk><serial type='pty'><target port='0'/></serial><channel type='unix'><target type='virtio' name='org.qemu.guest_agent.0'/></channel><graphics type='vnc' autoport='yes' listen='127.0.0.1'/><video><model type='vga'/></video></devices></domain>
+XML
+virsh define --validate /run/clone-source.xml
+workflow INSTANCE_DEFINED vm.clone offline-full "" "Independent clone" "" ""
+clone=$(jq -er .before.newVM <<<"$plan"); [[ $clone != "$id" && $(virsh domstate "$clone") == "shut off" ]]
+copied=$(virsh domblklist "$clone" | awk '$1=="vda"{print $2}');[[ $copied == /mnt/ssd-pool/instances/* && $copied != "$systemdisk" ]]
+cmp "$systemdisk" "$copied"
+echo VERIFIED_OFFLINE_CLONE_AND_INDEPENDENT_SYSTEM_DISK
+# Convert this lab definition to UEFI after verifying the independent BIOS clone.
+mkdir -m700 "$dir/source-swtpm"
+swtpm_setup --tpm2 --tpmstate "$dir/source-swtpm" --not-overwrite >/run/tpm-setup.log
+cp /usr/share/qemu/ovmf-x64/OVMF_VARS-pure-efi-tpm.fd "$dir/vars.fd"
+sed -e "s|</devices>|<tpm model='tpm-crb'><backend type='emulator' version='2.0'><source type='dir' path='$dir/source-swtpm'/></backend></tpm></devices>|" -e "s|</os>|<loader readonly='yes' type='pflash'>/usr/share/qemu/ovmf-x64/OVMF_CODE-pure-efi-tpm.fd</loader><nvram>$dir/vars.fd</nvram></os>|" /run/clone-source.xml >/run/efi-source.xml
+virsh define --validate /run/efi-source.xml
+workflow BACKUP_COMPLETED backup.complete stopped-full "" "" "" ""
+backup=$(jq -er .id <<<"$plan")
+workflow RESTORE_STAGED restore.stage isolated-validation "$backup" "" "" ""
+ready=$(jq -er .id <<<"$plan")
+workflow RESTORE_DEFINED restore.define isolated-validation "$ready" "" "" ""
+restored=$(jq -er .before.newVM <<<"$plan")
+[[ $restored != "$id" && $restored != "$clone" && $(virsh domstate "$restored") == "shut off" ]]
+copiedxml=$(virsh dumpxml --inactive "$restored")
+[[ $copiedxml == *"tpm-crb"* && $copiedxml != *"$dir/source-swtpm"* && $copiedxml != *"$dir/vars.fd"* ]]
+echo VERIFIED_ISOLATED_RESTORE_REGISTERED
+
+( for i in {1..160};do tty=$(virsh ttyconsole "$restored" 2>/dev/null) && [[ -c $tty ]] && { cat "$tty" >/run/restored-console.log || :; break; };sleep .15; done ) &
+monitor=$!
+trap 'tail -40 /run/restored-console.log; echo "GUEST_SCENARIO_FAILURE $LINENO"' ERR
+workflow RESTORE_BOOT_TESTED restore.boot-test isolated-validation "$ready" "" "" ""
+[[ $(virsh domstate "$restored") == running && -z $(virsh domiflist "$restored" | awk 'NR>2 && NF') && $(virsh domstate "$id") == "shut off" ]]
+virsh guestinfo "$restored" --os
+echo VERIFIED_RESTORED_GUEST_OS_BOOT_NO_NETWORK
+virsh destroy "$restored"
+kill "$monitor" 2>/dev/null || :

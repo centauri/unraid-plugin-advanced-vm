@@ -1,0 +1,185 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Run only inside the isolated, uplink-free Unraid acceptance VM.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]]
+[[ -z $(virsh list --all --uuid) && -z $(ip route show default) ]]
+trap 'echo "DISK_SCENARIO_FAIL line=$LINENO"; tail -15 /run/disk-guest.log 2>/dev/null || true' ERR
+id=$(cat /proc/sys/kernel/random/uuid)
+dir=/mnt/ssd-pool/domains/disk-device-test
+[[ $(findmnt -n -T "${dir%/*}" -o TARGET) == /mnt/ssd-pool ]]
+mkdir -m700 "$dir"
+primary=$dir/system.raw
+raw=$dir/secondary.raw
+qcow=$dir/secondary.qcow2
+for image in system raw qcow; do
+    truncate -s 4M "$dir/$image.fixture"
+done
+printf 'AVM-BOOT' | dd of="$dir/system.fixture" conv=notrunc status=none
+printf 'AVM-RAW1' | dd of="$dir/raw.fixture" conv=notrunc status=none
+printf 'AVM-COW1' | dd of="$dir/qcow.fixture" conv=notrunc status=none
+cp "$dir/system.fixture" "$primary"
+cp "$dir/raw.fixture" "$raw"
+qemu-img convert -f raw -O qcow2 "$dir/qcow.fixture" "$qcow"
+guest=/run/attach-init
+mkdir -p "$guest"/{dev,proc,sys,bin,modules}
+for cmd in bash mount insmod dd head sleep; do
+    path=$(type -P "$cmd")
+    cp -L "$path" "$guest/bin/$cmd"
+    while read -r lib; do cp --parents -L "$lib" "$guest"; done < <(ldd "$path" | awk '{for(i=1;i<=NF;i++) if($i ~ /^\//) print $i}')
+done
+for f in /lab/nicmodules/*.ko; do [[ ! -f $f ]] || cp "$f" "$guest/modules/"; done
+cat >"$guest/init" <<'GUEST'
+#!/bin/bash
+set -e
+export PATH=/bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+exec >/dev/ttyS0 2>&1
+for module in /modules/*.ko; do [[ ! -f $module ]] || insmod "$module"; done
+echo DISK_GUEST_READY
+declare -A last
+while true; do
+    unset present
+    declare -A present
+    for path in /sys/class/block/vd?; do
+        dev=/dev/${path##*/}
+        [[ -b $dev ]] || continue
+        marker=$(head -c 8 "$dev" 2>/dev/null) || continue
+        case $marker in AVM-RAW1|AVM-COW1|AVM-BOOT) ;; *) continue;; esac
+        present[$marker]=1
+        [[ -z ${last[$marker]:-} ]] || continue
+        if [[ $marker != AVM-BOOT ]]; then
+            printf 'verified-%s' "$marker" | dd of="$dev" bs=512 seek=1 conv=notrunc,fsync status=none || continue
+        fi
+        last[$marker]=1
+        echo "GUEST_PRESENT $marker"
+    done
+    for marker in "${!last[@]}"; do
+        [[ -n ${present[$marker]:-} ]] || { unset 'last[$marker]'; echo "GUEST_ABSENT $marker"; }
+    done
+    sleep .25
+done
+GUEST
+chmod 0755 "$guest/init"
+(cd "$guest" && find . -print0 | cpio --null -o -H newc --quiet | gzip -1) >/lab/attach-initrd
+cat >/run/disk-vm.xml <<XML
+<domain type='kvm'><name>Disk devices lab</name><uuid>$id</uuid><memory unit='MiB'>384</memory><vcpu>1</vcpu>
+<features><acpi/><apic/></features><os><type arch='x86_64' machine='q35'>hvm</type><kernel>/lab/grow-kernel</kernel><initrd>/lab/attach-initrd</initrd><cmdline>console=ttyS0 rdinit=/init panic=1</cmdline></os>
+<devices><controller type='pci' index='0' model='pcie-root'/><controller type='pci' index='1' model='pcie-root-port'/><controller type='pci' index='2' model='pcie-root-port'/><controller type='pci' index='3' model='pcie-root-port'/><controller type='pci' index='4' model='pcie-root-port'/><disk type='file' device='disk'><driver name='qemu' type='raw'/><source file='$primary'/><target dev='vda' bus='virtio'/><boot order='1'/><address type='pci' domain='0' bus='0' slot='0x15' function='0'/></disk><serial type='file'><source path='/run/disk-guest.log'/><target port='0'/></serial></devices></domain>
+XML
+start_guest(){
+    : >/run/disk-guest.log
+    virsh start "$id"
+    for i in {1..240};do grep -aFq 'GUEST_PRESENT AVM-BOOT' /run/disk-guest.log && return 0; sleep .25;done
+    return 1
+}
+virsh define --validate /run/disk-vm.xml
+start_guest
+socket=/run/unraid-advanced-vm/api.sock
+get(){ curl -fsS --max-time 30 --unix-socket "$socket" "http://localhost/v1?resource=$1"; }
+post(){ curl -sS --max-time 30 --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+inventory(){ get vms | jq -ce --arg id "$id" '.[]|select(.uuid==$id)'; }
+execute(){
+    local p=$1 response job j
+    jq -e .id <<<"$p" >/dev/null || { echo "$p";return 1; }
+    response=$(jq -c '{action:"submit",planId:.id,key:.id}' <<<"$p" | post)
+    job=$(jq -er .id <<<"$response") || { echo "$response";return 1; }
+    for i in {1..100};do
+        j=$(get tasks | jq -ce --arg job "$job" '.[]|select(.id==$job)')
+        case $(jq -r .state <<<"$j") in
+            succeeded) jq -e --arg m "$(jq -r .change.mode <<<"$p")" '.liveVerified==($m!="config") and .savedVerified==($m!="live")' <<<"$j" >/dev/null; return;;
+            queued|running|verifying) sleep .2;;
+            *) echo "$j"; virsh domblklist "$id"; return 1;;
+        esac
+    done
+    return 1
+}
+plan(){
+    jq -nc --arg id "$id" --arg kind "disk.$1" --arg mode "$2" --arg target "$3" --arg value "$4" --arg format "$5" --arg slot "$6" '{action:"plan",change:{vmId:$id,kind:$kind,mode:$mode,target:$target,value:$value,format:$format,extra:$slot}}' | post
+}
+presence(){
+    inventory | jq -e --arg t "$1" --arg file "$2" --argjson live "$3" --argjson saved "$4" '([.active.disks[]?|select(.target==$t and .source==$file)]|length)==$live and ([.saved.disks[]?|select(.target==$t and .source==$file)]|length)==$saved' >/dev/null
+}
+guest_sees(){
+    for i in {1..80}; do grep -aFq "$1" /run/disk-guest.log && return 0; sleep .25; done
+    return 1
+}
+boot=$(virsh domid "$id")
+inventory | jq -c '{hot:.active.diskSlots,cold:.saved.diskSlots,livePCI:.active.nicTopologyReason}'
+hot=$(inventory | jq -er '.active.diskSlots[0]')
+cold=$(inventory | jq -er '.active.diskSlots as $live | [.saved.diskSlots[]|select(startswith("0000:00:") and (. as $a | $live | index($a)|not))][0]')
+plan attach live vdb "$raw" raw "$cold" | jq -e '.error and (.id|not)'
+plan detach config vda "$primary" raw 0000:00:15.0 | jq -e '.error and (.id|not)'
+plan attach both vdb "$qcow" raw "$hot" | jq -e '.error and (.id|not)'
+check_selection(){
+    jq -nc --arg id "$id" --arg path "$1" --arg fmt "$2" --arg slot "$hot" '{vmId:$id,kind:"disk.attach",mode:"both",target:"vdb",value:$path,format:$fmt,extra:$slot}' |
+        curl -fsS --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1/disk-device
+}
+check_selection "$raw" raw | jq -e '.available and .revision and (.id|not)'
+check_selection "$qcow" raw | jq -e '(.available|not) and .reason and (.id|not)'
+[[ $(get tasks | jq length) == 0 ]]
+echo PROTECTED_BOOT_WRONG_FORMAT_AND_COLD_LIVE_REQUEST_REJECTED
+execute "$(plan attach both vdb "$raw" raw "$hot")"
+presence vdb "$raw" 1 1
+guest_sees 'GUEST_PRESENT AVM-RAW1'
+hot2=$(inventory | jq -er '.active.diskSlots[0]')
+execute "$(plan attach live vdc "$qcow" qcow2 "$hot2")"
+presence vdc "$qcow" 1 0
+guest_sees 'GUEST_PRESENT AVM-COW1'
+execute "$(plan detach both vdb "$raw" raw "$hot")"
+presence vdb "$raw" 0 0
+guest_sees 'GUEST_ABSENT AVM-RAW1'
+execute "$(plan detach live vdc "$qcow" qcow2 "$hot2")"
+presence vdc "$qcow" 0 0
+guest_sees 'GUEST_ABSENT AVM-COW1'
+[[ $(virsh domid "$id") == "$boot" ]]
+echo RAW_AND_QCOW2_LIVE_ADD_GUEST_WRITES_AND_UNPLUG_SAME_BOOT
+execute "$(plan attach config vdb "$qcow" qcow2 "$cold")"
+presence vdb "$qcow" 0 1
+virsh destroy "$id"; start_guest
+presence vdb "$qcow" 1 1
+guest_sees 'GUEST_PRESENT AVM-COW1'
+inventory | jq -e '.active.disks[]|select(.target=="vdb")|.detachable==false and (.detachReason|contains("live"))' >/dev/null
+inventory | jq -e '.saved.disks[]|select(.target=="vdb")|.detachable' >/dev/null
+plan detach both vdb "$qcow" qcow2 "$cold" | jq -e '.error and (.id|not)'
+execute "$(plan detach config vdb "$qcow" qcow2 "$cold")"
+presence vdb "$qcow" 1 0
+[[ $(virsh domstate "$id") == running ]]
+virsh destroy "$id"; start_guest
+presence vdb "$qcow" 0 0
+guest_sees 'GUEST_PRESENT AVM-BOOT'
+! grep -aFq 'GUEST_PRESENT AVM-COW1' /run/disk-guest.log || exit 1
+virsh destroy "$id"
+for item in 'raw AVM-RAW1' 'qcow AVM-COW1'; do
+    read -r image marker <<<"$item"
+    printf 'verified-%s' "$marker" | dd of="$dir/$image.fixture" bs=512 seek=1 conv=notrunc status=none
+done
+cmp "$dir/system.fixture" "$primary"
+cmp "$dir/raw.fixture" "$raw"
+qemu-img compare -f raw -F qcow2 "$dir/qcow.fixture" "$qcow"
+echo Q35_FIXED_SLOT_STOP_START_AND_RETAINED_IMAGE_CONTENT_VERIFIED
+# Conventional PCI without guest ACPI cannot acknowledge an unplug.
+sed -E -e "s/machine='q35'/machine='pc'/" -e "s/model='pcie-root'/model='pci-root'/" \
+    -e "s/<controller type='pci' index='[1-4]' model='pcie-root-port'\/>//g" \
+    -e 's/console=ttyS0/acpi=off console=ttyS0/' /run/disk-vm.xml >/run/refusal.xml
+virsh define --validate /run/refusal.xml
+hot=$(inventory | jq -er '.saved.diskHotplugSlots[0]')
+execute "$(plan attach config vdb "$raw" raw "$hot")"
+start_guest
+guest_sees 'GUEST_PRESENT AVM-RAW1'
+first=$(virsh domid "$id")
+saved_hash=$(virsh dumpxml "$id" --inactive | sha256sum)
+review=$(plan detach both vdb "$raw" raw "$hot")
+job=$(jq -ce '{action:"submit",planId:.id,key:.id}' <<<"$review" | post | jq -er .id)
+for i in {1..100}; do
+    state=$(get tasks | jq -er --arg job "$job" '.[]|select(.id==$job)|.state')
+    case $state in queued|running|verifying) sleep .5;; *) break;; esac
+done
+[[ $state == recovery_required && $(virsh domid "$id") == "$first" ]]
+[[ $(virsh dumpxml "$id" --inactive | sha256sum) == "$saved_hash" ]]
+presence vdb "$raw" 1 1
+! grep -aFq 'GUEST_ABSENT AVM-RAW1' /run/disk-guest.log || exit 1
+echo UNACKNOWLEDGED_DISK_UNPLUG_PRESERVED_BOTH_SCOPES

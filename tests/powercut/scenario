@@ -1,0 +1,66 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -Eeuo pipefail
+trap 'echo "Guest action $1 failed at line $LINENO (status $?)" >&2' ERR
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+[[ -f /lab/role && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]]
+pool=/mnt/ssd-pool
+socket=/run/unraid-advanced-vm/api.sock
+api() { curl -sS --fail-with-body --max-time 40 --unix-socket "$socket" "$@" || { echo 'socket request failed' >&2; return 1; }; }
+post(){ api -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+get(){ api "http://localhost/v1?resource=$1"; }
+case $1 in
+ peer)
+  read -r key
+  get settings | jq --arg key "$key" '{action:"settings.apply",revision:.revision,settings:(del(.revision)|.hosts=[{label:"Target",address:"192.0.2.12",port:22,hostKey:$key}])}' | post
+  ;;
+ move-key) echo '{"action":"hosts.move-key"}' | post | jq -er .authorizedKey ;;
+ authorize)
+  read -r line
+  line=${line/\/usr\/local\/emhttp\/plugins\/unraid-advanced-vm\/bin\/avmd --receive-move/\/lab\/receive-interlock}
+  [[ $line == 'restrict,command="/lab/receive-interlock '* ]]
+  printf '%s\n' "$line" >>"$pool/authorized_keys"
+  ;;
+ create)
+  id=$2; [[ $id =~ ^[0-9a-f-]{36}$ && ! -e $pool/guest/$id.raw ]]
+  f=$pool/guest/$id.raw
+  truncate -s 4M "$f"
+  # Bootable real-mode sector writes its first sector to sector 2.
+  printf '\xfa\xb8\xc0\x07\x8e\xd8\x8e\xc0\x31\xdb\xb8\x01\x03\xb9\x02\x00\x30\xf6\xcd\x13\xf4\xeb\xfd' | dd of="$f" conv=notrunc status=none
+  printf '%s' "$id" | dd of="$f" bs=1 seek=64 conv=notrunc status=none
+  printf '\x55\xaa' | dd of="$f" bs=1 seek=510 conv=notrunc status=none
+  printf "<domain type='kvm'><name>avm-cut-%s</name><uuid>%s</uuid><memory unit='MiB'>64</memory><vcpu>1</vcpu><os><type arch='x86_64' machine='pc'>hvm</type><boot dev='hd'/></os><devices><disk type='file' device='disk'><driver name='qemu' type='raw'/><source file='%s'/><target dev='vda' bus='virtio'/></disk><video><model type='none'/></video></devices></domain>" "${id:0:8}" "$id" "$f" | virsh define /dev/stdin --validate
+  virsh autostart "$id"
+  ;;
+ submit)
+  id=$2
+  plan=$(jq -nc --arg id "$id" '{action:"plan",change:{kind:"vm.relocate",vmId:$id,mode:"offline",target:"Target",value:""}}' | post) || { echo "$plan" >&2; exit 1; }
+  jq -c '{action:"submit",planId:.id,key:.id}' <<<"$plan" | post
+  ;;
+ task) get tasks | jq -ce --arg j "$2" '.[]|select(.id==$j)' ;;
+ inspect) jq -nc --arg j "$2" '{action:"inspect",jobId:$j}' | post ;;
+ finish|resolve)
+  act=$1
+  jq -nc --arg j "$2" --arg r "$3" --arg a "$act" 'if $a=="finish" then {action:"move.reconcile",recovery:"finish_handover"} else {action:"resolve"} end + {jobId:$j,revision:$r}' | post
+  ;;
+ observe)
+  id=$2
+  all=$(virsh list --all --uuid); auto=$(virsh list --all --uuid --autostart)
+  state=absent; fired=false; enabled=false
+  if grep -Fxq "$id" <<<"$all"; then
+   state=$(virsh domstate "$id" | sed -n '1p')
+   disk=$(virsh domblklist "$id" --inactive --details | awk '$2=="disk"{print $4}')
+   [[ $disk == "$pool/"* && -f $disk ]]
+   if dd if="$disk" bs=1 skip=576 count=36 status=none | cmp -s - <(printf %s "$id"); then fired=true; fi
+  fi
+  if grep -Fxq "$id" <<<"$auto"; then enabled=true; fi
+  jq -nc --arg state "$state" --argjson booted "$fired" --argjson autostart "$enabled" --arg boot "$(cat /proc/sys/kernel/random/boot_id)" '{bootId:$boot,state:$state,autostart:$autostart,guestBootMarker:$booted}'
+  ;;
+ retire)
+  id=$2
+  [[ $(virsh domname "$id") == "avm-cut-${id:0:8}" ]]
+  if [[ $(virsh domstate "$id") == running ]]; then virsh destroy "$id"; fi
+  virsh undefine "$id"
+  ;;
+ *) exit 64 ;;
+esac

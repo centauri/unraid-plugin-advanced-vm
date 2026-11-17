@@ -1,0 +1,61 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Run as PID 1 in a disposable Unraid VM with read-only OS images, a private Btrfs
+# device and no attached host flash or uplink. See HOST_TESTS.md.
+set -Eeuo pipefail
+[[ $$ == 1 && -f /lab/compat-version ]] || exit 64
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin LC_ALL=C
+mount -t devtmpfs devtmpfs /dev; mount -t proc proc /proc; mount -t sysfs sysfs /sys
+exec </dev/null >/dev/console 2>&1
+trap 'echo "COMPAT_FAIL $LINENO"; sync; poweroff -f; exit 1' ERR
+v=$(cat /lab/compat-version)
+mkdir -p /run /rom /usr /tmp; mount -t tmpfs tmpfs /run
+if [[ $v == 7.2.8 ]];then
+ mount -t squashfs -o ro /dev/vdc /lib
+fi
+mount -t squashfs -o ro /dev/vda /rom
+mkdir /run/upper /run/work
+mount -t overlay overlay -o lowerdir=/rom,upperdir=/run/upper,workdir=/run/work /usr
+mkdir -p /dev/pts /dev/shm /sys/fs/cgroup /mnt/ssd-pool
+mount -t devpts devpts /dev/pts;mount -t tmpfs tmpfs /dev/shm;mount -t cgroup2 cgroup2 /sys/fs/cgroup
+mount -t btrfs /dev/vdb /mnt/ssd-pool
+ln -sf /proc/self/fd /dev/fd; ip link set lo up
+for nic in /sys/class/net/*; do [[ ! -e $nic/device ]]; done
+mkdir -p /boot/config/plugins/unraid-advanced-vm /var/local/emhttp /var/run/libvirt /etc/libvirt/qemu/snapshotdb /var/log/libvirt/qemu /var/lib/libvirt/qemu /mnt/ssd-pool/compat
+printf 'flashGUID="0000-0000-0000-0000-000000000082"\n' >/var/local/emhttp/var.ini
+printf 'DISABLE="no"\n' >/boot/config/domain.cfg
+hostname avm-compat
+printf 'user="root"\ngroup="root"\nsecurity_driver="none"\n' >/etc/libvirt/qemu.conf
+printf 'unix_sock_dir="/var/run/libvirt"\nauth_unix_rw="none"\nauth_unix_ro="none"\n' >/etc/libvirt/libvirtd.conf
+virtlogd -d;virtlockd -d;libvirtd -d
+[[ -z $(virsh list --all --uuid) ]]
+echo "COMPAT_HOST $(cat /etc/unraid-version) $(uname -r) PHP $(php -r 'echo PHP_VERSION;') libvirt $(virsh --version) $(qemu-system-x86_64 --version|head -1)"
+[[ $(cat /etc/unraid-version) == *"$v"* ]]
+pkg=$(basename /lab/*.txz); cfg=/boot/config/plugins/unraid-advanced-vm; cp "/lab/$pkg" "$cfg/"
+(cd /lab && sha256sum -c package.sha256)
+avm=/usr/local/emhttp/plugins/unraid-advanced-vm
+manager=/usr/local/emhttp/plugins/dynamix.plugin.manager/scripts/plugin
+install(){ "$manager" install /lab/unraid-advanced-vm.plg >/run/install.log 2>&1 || { tail -20 /run/install.log;return 1; }; }
+api(){ curl -fsS --max-time 10 --unix-socket /run/unraid-advanced-vm/api.sock "http://localhost/v1?resource=$1"; }
+install;for i in {1..50};do [[ -S /run/unraid-advanced-vm/api.sock ]] && break;sleep .2;done
+api status|jq -e '(.version=="2026.11.17b-dev") and .compatible'
+php -l "$avm/api.php"
+disk=/mnt/ssd-pool/compat/fixture.raw; truncate -s 4M "$disk";echo 'compatibility test'|dd of="$disk" conv=notrunc status=none
+before=$(sha256sum "$disk")
+cat >/run/fixture.xml <<XML
+<domain type='qemu'><name>Compatibility fixture</name><uuid>85a7a812-94a3-4b82-aa82-db25f9a5cc8c</uuid><memory unit='MiB'>128</memory><vcpu>1</vcpu><os><type arch='x86_64' machine='q35'>hvm</type></os><devices><disk type='file' device='disk'><driver name='qemu' type='raw'/><source file='$disk'/><target dev='sda' bus='sata'/></disk></devices></domain>
+XML
+virsh define --validate /run/fixture.xml
+api vms|jq -e '.[]|select(.uuid=="85a7a812-94a3-4b82-aa82-db25f9a5cc8c")|.saved.disks[0].controller=="sata:0"'
+registered=$(virsh dumpxml 'Compatibility fixture' --inactive|sha256sum)
+if "$manager" install /lab/unraid-advanced-vm.plg >/run/repeat.log 2>&1; then :; else grep -q 'not reinstalling same version' /run/repeat.log; fi
+api vms|jq -e 'length==1'
+"$manager" remove unraid-advanced-vm.plg >/run/remove.log 2>&1 || { tail -20 /run/remove.log;false; }
+[[ ! -S /run/unraid-advanced-vm/api.sock && ! -f "$avm/bin/avmd" && $(sha256sum "$disk") == "$before" && $(virsh dumpxml 'Compatibility fixture' --inactive|sha256sum) == "$registered" ]]
+install
+for i in {1..50};do [[ -S /run/unraid-advanced-vm/api.sock ]] && break;sleep .2;done
+api vms|jq -e 'length==1'
+"$manager" remove unraid-advanced-vm.plg >/run/remove.log 2>&1
+[[ ! -S /run/unraid-advanced-vm/api.sock && ! -f "$avm/bin/avmd" && $(sha256sum "$disk") == "$before" && $(virsh dumpxml 'Compatibility fixture' --inactive|sha256sum) == "$registered" ]]
+echo "COMPAT_PASS $v native install reinstall remove, service inventory and data retention"
+sync;poweroff -f

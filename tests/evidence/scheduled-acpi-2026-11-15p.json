@@ -1,0 +1,78 @@
+{
+  "release": "2026.11.15p",
+  "packageSHA256": "6b566f480c070fe7218cc80756b0517e6482ffc63fc4621ddae09e5edb0b0813",
+  "date": "2026-11-15",
+  "environment": {
+    "platform": "Unraid 7.3.4, nested KVM, private libvirt registry, private 4 GiB Btrfs test pool and no external network.",
+    "guest": "Disposable x86_64 UEFI Linux VM, Debian kernel 6.1.0-50-amd64, one 112 MiB RAW disk. A minimal test init used the Linux input device for the ACPI power button. It logged boot count, key presses and clean shutdowns to the guest disk. Serial heartbeats provided an independent liveness check.",
+    "agentChecks": "The test image contained no QEMU guest agent. Active and saved domain XML both exposed ACPI and zero guest channels. A guest-ping failed before scheduling.",
+    "scheduler": "The packaged service dispatched three successive daily occurrences for the same VM. Only the isolated scheduler host's clock was advanced. The job plan for each occurrence selected graceful-full and acpi."
+  },
+  "observations": [
+    {
+      "case": "Guest handles the ACPI button immediately",
+      "shutdownTimeoutSeconds": 60,
+      "taskState": "succeeded",
+      "code": "BACKUP_COMPLETED",
+      "result": "The guest recorded KEY_POWER and a clean shutdown before copying. Both markers were present on the published backup disk. All manifest artifact checksums matched. Libvirt recorded an orderly stop and a new running instance. Its serial heartbeat reported boot 2."
+    },
+    {
+      "case": "Guest receives and ignores the power button",
+      "shutdownTimeoutSeconds": 5,
+      "taskState": "recovery_required",
+      "stage": "backup_request_shutdown",
+      "code": "WORKFLOW_UNCERTAIN",
+      "inspection": {
+        "vm": "running",
+        "backup": "absent"
+      },
+      "liveness": "same running instance and boot, ticks=40,80, observationSeconds=20, no backup or restart",
+      "result": "The same libvirt instance and guest boot continued after the deadline. The two heartbeats were taken 20 seconds apart after the timeout. No shutdown, restart or additional backup was observed. This task was inspected and acknowledged before the third occurrence."
+    },
+    {
+      "case": "Guest receives the power button but takes 30 seconds to shut down",
+      "shutdownTimeoutSeconds": 5,
+      "taskState": "recovery_required",
+      "stage": "backup_request_shutdown",
+      "code": "WORKFLOW_UNCERTAIN",
+      "atTimeout": {
+        "vm": "running",
+        "backup": "absent"
+      },
+      "afterGuestShutdown": {
+        "vm": "shut off",
+        "backup": "absent"
+      },
+      "result": "Libvirt reported an orderly shutdown initiated by the delayed guest handler. The guest remained off during the following 15-second observation. The scheduler still had exactly three occurrences and three tasks."
+    }
+  ],
+  "observedHeartbeats": [
+    "GUEST_ALIVE boot=1 press=0 tick=0",
+    "GUEST_ALIVE boot=2 press=0 tick=0",
+    "GUEST_ALIVE boot=2 press=1 tick=40",
+    "GUEST_ALIVE boot=2 press=1 tick=80",
+    "GUEST_ALIVE boot=2 press=2 tick=120"
+  ],
+  "guestDiskTrace": [
+    "boot=1 press=0 ready",
+    "boot=1 press=1 KEY_POWER",
+    "boot=1 press=1 clean_shutdown",
+    "boot=2 press=0 ready",
+    "boot=2 press=1 KEY_POWER",
+    "boot=2 press=1 ignored",
+    "boot=2 press=2 KEY_POWER",
+    "boot=2 press=2 delay_30s",
+    "boot=2 press=2 clean_shutdown"
+  ],
+  "finalBackupVerification": {
+    "sets": 1,
+    "checksummedArtifacts": [
+      "config.xml",
+      "disk-00.raw",
+      "firmware.bin",
+      "nvram.bin"
+    ],
+    "allSHA256MatchedAfterBothTimeouts": true
+  },
+  "productionChecks": "Before and after the run, the production VM definition, power state, native snapshots, source file metadata, plugin settings, task and schedule history and backup inventory matched. The private simulated host and test storage were removed."
+}

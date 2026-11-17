@@ -1,0 +1,92 @@
+{
+  "version": "2026.11.15l",
+  "unraid": "7.3.4",
+  "topology": "Two isolated embedded KVM/libvirt registries on one physical host, distinct plugin host IDs and pinned SSH in a private network namespace.",
+  "sourceInitiallyRegistered": true,
+  "sourceInitiallyAutostart": true,
+  "observations": [
+    {
+      "case": "transfer",
+      "sourceRegistered": true,
+      "sourceAutostart": true,
+      "destinationRegistered": false,
+      "destinationAutostart": false,
+      "receiverObservation": "partial"
+    },
+    {
+      "case": "before_fence",
+      "sourceRegistered": true,
+      "sourceAutostart": true,
+      "destinationRegistered": false,
+      "destinationAutostart": false,
+      "receiverObservation": "staged"
+    },
+    {
+      "case": "before_unregister",
+      "sourceRegistered": true,
+      "sourceAutostart": false,
+      "destinationRegistered": false,
+      "destinationAutostart": false,
+      "receiverObservation": "staged"
+    },
+    {
+      "case": "after_unregister",
+      "sourceRegistered": false,
+      "sourceAutostart": false,
+      "destinationRegistered": false,
+      "destinationAutostart": false,
+      "receiverObservation": "staged"
+    },
+    {
+      "case": "intent_only",
+      "sourceRegistered": false,
+      "sourceAutostart": false,
+      "destinationRegistered": false,
+      "destinationAutostart": false,
+      "receiverObservation": "activation_unconfirmed"
+    },
+    {
+      "case": "define_reply",
+      "sourceRegistered": false,
+      "sourceAutostart": false,
+      "destinationRegistered": true,
+      "destinationAutostart": false,
+      "receiverObservation": "defined"
+    },
+    {
+      "case": "lost_reply",
+      "sourceRegistered": false,
+      "sourceAutostart": false,
+      "destinationRegistered": true,
+      "destinationAutostart": false,
+      "receiverObservation": "defined"
+    },
+    {
+      "case": "complete",
+      "sourceRegistered": false,
+      "sourceAutostart": false,
+      "destinationRegistered": true,
+      "destinationAutostart": false,
+      "receiverObservation": "defined"
+    }
+  ],
+  "sourceJournal": "Closed and reopened SQLite, restarted the task engine, rejected stale recovery reviews and finished interrupted handovers.",
+  "biosBoot": "Verified that the destination guest booted the flattened QCOW2 and wrote a sector marker. Original disk content matched.",
+  "uefiBoot": "Submitted through the task engine twice with one idempotency key. One successful job retained the UUID, firmware variable and TPM-bound secret across a verified guest boot.",
+  "localTests": [
+    "make test",
+    "50 Playwright tests"
+  ],
+  "packageSHA256": "5ea6fac1495f3198e5a36e22c81c638e84f33c816303bb2378fa453f28275289",
+  "identicalBuilds": 2,
+  "physicalSecondHostTested": false,
+  "hostPowerCutTested": false,
+  "nativeInstallation": {
+    "serviceVersion": "2026.11.15l-dev",
+    "vmDefinitionsAndStatesCompared": 9,
+    "nativeCatalogsMatched": true,
+    "validCacheNotRewritten": true,
+    "previousBackupInventoryMatched": true,
+    "productionPeerCount": 0
+  }
+}

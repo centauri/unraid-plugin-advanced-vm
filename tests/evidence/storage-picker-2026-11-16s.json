@@ -1,0 +1,30 @@
+{
+  "release": "2026.11.16s",
+  "result": "passed",
+  "packageSHA256": "03783a96301375f100463e9b87406d4060de49f558b1f65cfae6168d2d0b4f95",
+  "os": "Unraid 7.3.4",
+  "simulation": [
+    "Two independently mounted Btrfs filesystems in a disposable isolated VM.",
+    "Choosing a pool created only a private telemetry directory. Real metric history and charts worked without selecting a state directory.",
+    "Old settings clients preserved the separate destination. Switching away and back recovered the original samples.",
+    "Simulated mount loss paused history. The boot path and missing pool were refused."
+  ],
+  "production": {
+    "poolRecommendations": {
+      "medium": "ssd",
+      "minutes": 15
+    },
+    "historyIntervalMinutes": 15,
+    "storageChoices": [
+      "/mnt/data-pool",
+      "/mnt/ssd-pool"
+    ],
+    "existingDatabasePreserved": true,
+    "webGUI": {
+      "nativeDirectoryTree": "Expanded the data pool and its test folder in the backup directory picker. Use this folder became available. Cancelling kept the saved backup location.",
+      "telemetryStorage": "Verified Use state directory, data pool, SSD pool and custom directory in the live settings.",
+      "status": "15 minute interval with last successful write and next round visible."
+    }
+  },
+  "tests": "84 browser cases, Go race tests and vet, TypeScript, PHP boundary, packages and catalogs."
+}

@@ -1,0 +1,76 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+umask 077
+runtime=/run/unraid-advanced-vm
+binary=/usr/local/emhttp/plugins/unraid-advanced-vm/bin/avmd
+self=/usr/local/emhttp/plugins/unraid-advanced-vm/scripts/rc.avm
+pidfile=$runtime/supervisor.pid
+valid_pid() {
+ test -f "$pidfile" || return 1
+ pid=$(cat "$pidfile")
+ case "$pid" in ''|*[!0-9]*) return 1;; esac
+ test -r "/proc/$pid/cmdline" || return 1
+ tr '\000' ' ' < "/proc/$pid/cmdline" | grep -Fq "$self supervise"
+}
+case "${1:-status}" in
+ start)
+  if valid_pid; then exit 0; fi
+  "$binary" --check-runtime
+  mkdir -p "$runtime"
+  chmod 700 "$runtime"
+  nohup "$self" supervise </dev/null >/dev/null 2>&1 &
+  ;;
+ supervise)
+  "$binary" --check-runtime
+  umask 077
+  exec 9>"$runtime/supervisor.lock"
+  flock -n 9 || exit 0
+  rm -f "$runtime/service-failure"
+  echo "$$" > "$pidfile"
+  child=
+  stopping=0
+  stop_child() { stopping=1; if test -n "$child"; then kill -TERM "$child" 2>/dev/null || true; fi; }
+  trap stop_child TERM INT
+  tries=0
+  while test "$tries" -lt 5 && test "$stopping" -eq 0; do
+   "$binary" >/dev/null 2>"$runtime/startup-error.log" &
+   child=$!
+   echo "$child" > "$runtime/daemon.pid"
+   wait "$child" || true
+   if test "$stopping" -eq 1; then wait "$child" 2>/dev/null || true; break; fi
+   tries=$((tries + 1))
+   sleep $((tries * 2)) &
+   child=$!
+   wait "$child" || true
+  done
+  if test "$stopping" -eq 0 && test "$tries" -ge 5; then
+   printf '%s\n' 'Automatic restart limit reached. Review startup-error.log before restarting.' > "$runtime/service-failure"
+  fi
+  rm -f "$pidfile" "$runtime/daemon.pid"
+  ;;
+ stop|shutdown)
+  if ! valid_pid; then
+   test -f "$runtime/daemon.pid" || exit 0
+   pid=$(cat "$runtime/daemon.pid")
+   case "$pid" in ''|*[!0-9]*) exit 1;; esac
+   test -r "/proc/$pid/cmdline" || exit 0
+   tr '\000' ' ' < "/proc/$pid/cmdline" | grep -Fxq "$binary " || { echo 'Unexpected daemon identity; stop refused.' >&2; exit 1; }
+  fi
+  if test "$1" = stop && test -S "$runtime/api.sock"; then
+   curl --fail --silent --max-time 10 --unix-socket "$runtime/api.sock" -H 'Content-Type: application/json' -d '{"action":"service.drain"}' http://localhost/v1 >/dev/null || { echo 'Active or uncertain service state prevents update/removal.' >&2; exit 1; }
+  fi
+  kill -TERM "$pid"
+  count=0
+  while kill -0 "$pid" 2>/dev/null && test "$count" -lt 20; do sleep 1; count=$((count + 1)); done
+  if kill -0 "$pid" 2>/dev/null; then echo 'Service did not stop within the deadline; operation aborted.' >&2; exit 1; fi
+  ;;
+ restart) "$self" stop; "$self" start;;
+ status)
+  if valid_pid; then echo running
+  elif test -f "$runtime/service-failure"; then echo failed
+  else echo stopped
+  fi
+  ;;
+ *) echo 'Usage: rc.avm start|stop|shutdown|restart|status' >&2; exit 2;;
+esac

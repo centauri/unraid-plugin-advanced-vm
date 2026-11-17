@@ -1,0 +1,50 @@
+{
+  "beta": "2026.11.15o",
+  "platform": "Unraid 7.3.4",
+  "date": "2026-11-15",
+  "result": "passed",
+  "scope": "Recovery from the latest stopped full backup of an existing Windows UEFI guest into an empty libvirt registry under its saved UUID.",
+  "simulation": {
+    "host": "A separate QEMU/KVM machine booted the Unraid kernel and ran a copy of the installed plugin daemon, a private libvirt service and a private Btrfs pool.",
+    "network": "The outer machine had no NIC or shared host filesystem. The restored macvtap interface was attached to a dummy interface inside that machine."
+  },
+  "backup": {
+    "diskLogicalGiB": 30,
+    "firmware": "UEFI with saved NVRAM",
+    "softwareTPM": false,
+    "integrity": "Manifest artifact sizes and SHA-256 checksums passed on a private copy of the backup."
+  },
+  "daemonResults": [
+    "INTEGRITY_CHECKED",
+    "RESTORE_STAGED",
+    "RESTORE_DEFINED"
+  ],
+  "guest": {
+    "os": {
+      "name": "Microsoft Windows",
+      "version": "Microsoft Windows 10",
+      "build": "19044",
+      "kernelVersion": "10.0",
+      "architecture": "x86_64"
+    },
+    "registration": "Recovered name and UUID matched the backup. Libvirt reported the guest stopped with autostart disabled before the manual boot.",
+    "boot": "guest-ping and guest-get-osinfo succeeded after boot from the staged RAW disk and UEFI files.",
+    "smbiosUUID": "PowerShell read Win32_ComputerSystemProduct.UUID inside Windows. It matched the original libvirt UUID.",
+    "guestAgentShutdownCompleted": true
+  },
+  "source": {
+    "finalPowerState": "shut off",
+    "nativeSnapshotCount": 1,
+    "checksBeforeAndAfter": [
+      "Inactive domain XML SHA-256 and autostart matched.",
+      "Native snapshot catalogue SHA-256, snapshot revision, entry count and libvirt snapshot list matched.",
+      "Source disk and NVRAM file identities, sizes and modification/change times matched."
+    ]
+  },
+  "temporaryPoolRemoved": true,
+  "capacityFinding": {
+    "firstAttempt": "The 76 GiB virtual pool had 28964814848 bytes available after staging the files. Beta o repeated its full preflight space check at publication and left the incomplete stage for inspection. The target registry was empty.",
+    "successfulAttempt": "A fresh journal and restore directory on the enlarged 124 GiB virtual pool completed using the same installed beta. The interrupted job was retained until the disposable host was removed.",
+    "localCorrection": "The final capacity check deducts bytes already copied and independently verified. TestRestoreDoesNotReserveCopiedArtifactsTwice reproduced the failure and passed after the fix. The source change is unreleased."
+  }
+}

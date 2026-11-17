@@ -1,0 +1,53 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Runs only inside the network-isolated Unraid acceptance VM, with its own registry.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]]
+[[ -z $(virsh list --all --uuid) && -z $(ip route show default) ]]
+id=$(cat /proc/sys/kernel/random/uuid)
+mac=52:54:00:42:00:17
+ip link add br-test type bridge
+ip link set br-test up
+ip link add link bond0 name bond0.23 type vlan id 23
+ip link set bond0.23 up
+ip link add link bond0 name bond0.77 type vlan id 77
+ip link set bond0.77 up
+cat >/run/fixture.xml <<XML
+<domain type='kvm'><name>Disposable saved hardware</name><uuid>$id</uuid><memory unit='MiB'>192</memory><currentMemory unit='MiB'>128</currentMemory><vcpu>1</vcpu>
+<os><type arch='x86_64' machine='pc'>hvm</type></os><features><acpi/></features>
+<cpu mode='host-model'><topology sockets='1' cores='1' threads='1'/></cpu>
+<metadata><test:fixture xmlns:test='urn:avm:test'>preserve me</test:fixture></metadata>
+<devices><interface type='direct' trustGuestRxFilters='yes'><mac address='$mac'/><source dev='bond0.23' mode='bridge'/><model type='virtio'/></interface><memballoon model='virtio'/></devices></domain>
+XML
+virsh define --validate /run/fixture.xml
+socket=/run/unraid-advanced-vm/api.sock
+get(){ curl -fsS --max-time 25 --unix-socket "$socket" "http://localhost/v1?resource=$1"; }
+post(){ curl -sS --max-time 30 --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+edit(){
+    local kind=$1 value=$2 extra=$3 target=$4 plan job item state
+    plan=$(jq -nc --arg id "$id" --arg k "$kind" --arg v "$value" --arg x "$extra" --arg t "$target" '{action:"plan",change:{kind:$k,vmId:$id,mode:"config",target:$t,value:$v,extra:$x}}' | post)
+    if ! jq -e '.id' <<<"$plan" >/dev/null; then echo "$plan";return 1;fi
+    item=$(jq -c '{action:"submit",planId:.id,key:.id}' <<<"$plan" | post)
+    job=$(jq -er '.id' <<<"$item") || { echo "$item"; return 1; }
+    for i in {1..100}; do
+        item=$(get tasks | jq -ce --arg id "$job" '.[]|select(.id==$id)');state=$(jq -r .state <<<"$item")
+        case "$state" in queued|running|verifying) sleep .2;; succeeded) echo "LAB_EDIT $kind $value $extra";return 0;; *) echo "$item"; return 1;; esac
+    done
+    return 1
+}
+get networks | jq -e '[.interfaces[]|select((.name=="br-test" and .bridge) or (.name=="bond0.23" and .direct and .vlan==23) or (.name=="bond0.77" and .direct and .vlan==77))]|length==3'
+edit memory.assign 160 256 ''
+edit cpu.assign 2 '' ''
+edit nic.source bond0.77 direct "$mac"
+virsh start "$id"
+get vms | jq -c --arg id "$id" '.[]|select(.uuid==$id)|{active:(.active|{memoryKiB,maxMemoryKiB,vcpus,nics}),saved:(.saved|{memoryKiB,maxMemoryKiB})}'
+get vms | jq -e --arg id "$id" '.[]|select(.uuid==$id)|.saved.memoryKiB==163840 and .active.maxMemoryKiB==262144 and .active.vcpus==2 and .active.nics[0].hostDevice=="bond0.77"'
+edit nic.source br-test bridge "$mac"
+edit memory.assign 192 192 ''
+get vms | jq -e --arg id "$id" '.[]|select(.uuid==$id)|.active.nics[0].hostDevice=="bond0.77" and .saved.nics[0].bridge=="br-test" and .active.maxMemoryKiB==262144 and .saved.maxMemoryKiB==196608'
+# This diskless, randomly identified guest exists only inside the disposable kernel.
+virsh destroy "$id"
+virsh start "$id"
+get vms | jq -e --arg id "$id" --arg mac "$mac" '.[]|select(.uuid==$id)|.active|.nics[0].mac==$mac and .nics[0].bridge=="br-test" and .memoryKiB==196608 and .maxMemoryKiB==196608'
+virsh dumpxml --inactive "$id" | grep 'preserve me'

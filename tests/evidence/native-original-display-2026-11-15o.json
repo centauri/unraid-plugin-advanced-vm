@@ -1,0 +1,39 @@
+{
+  "beta": "2026.11.15o",
+  "packageSHA256": "ab6da24123044b7b1131f92ba15a64fb5c5d4aa06057f30a7346ab81311f17a5",
+  "platform": "Unraid 7.3.4",
+  "existingFullSets": {
+    "count": 2,
+    "guest": "Windows UEFI",
+    "candidatePreview": "Both full backups passed original-UUID staging review against the configured SSD restore destination. No staging files or registrations were created.",
+    "fixtureProperties": [
+      "Unraid QEMU launcher",
+      "VNC sharePolicy=ignore",
+      "QEMU vdagent clipboard and client mouse",
+      "direct interface with guest RX filters"
+    ],
+    "existingRegistration": "One native disk snapshot remains on the source VM. Switching that registration while it owns snapshot records is unsupported.",
+    "nativeLibvirtSchema": "The generated original-UUID domain XML passed xmllint against the installed libvirt domain schema for both sets."
+  },
+  "nativeDisposableGuest": {
+    "guest": "Linux UEFI with swtpm 2.0, QEMU guest agent and display agent",
+    "test": "TestNativeUEFITPMRecovery",
+    "result": "passed",
+    "guestVerifications": [
+      "Existing and missing registration restored under the original UUID",
+      "UEFI variable recovered and TPM-unsealed secret verified on both boots",
+      "Previous disk, NVRAM and TPM state checksums preserved"
+    ]
+  },
+  "checks": [
+    "Go race suite and vet",
+    "TypeScript and native catalog checks",
+    "53 Playwright tests",
+    "PHP gateway/CSRF and package checks",
+    "Byte-identical repeated package assembly"
+  ],
+  "unverified": [
+    "Windows boot from original-UUID recovery",
+    "ACPI-only graceful shutdown"
+  ]
+}

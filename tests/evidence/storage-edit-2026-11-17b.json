@@ -1,0 +1,47 @@
+{
+  "version": "2026.11.17b",
+  "sha256": "ac832b8e883625a1d297dd21b46386d632a3aa326be7b0d2287259ba6548c5db",
+  "verifiedAt": "2026-11-17T00:12:45.360767+00:00",
+  "installedHost": "Unraid 7.3.4",
+  "nativePackageAndDigestVerified": true,
+  "reproduciblePackage": true,
+  "browserTestsPassed": 92,
+  "protectedVM": {
+    "savedXMLAndStateMatch": true,
+    "snapshotCatalogueAndFileMetadataMatch": true,
+    "diskLayersUnchanged": 2,
+    "settingsFileUnchanged": true
+  },
+  "simulatorChecks": [
+    "LAB_PACKAGE ac832b8e883625a1d297dd21b46386d632a3aa326be7b0d2287259ba6548c5db",
+    "VERIFIED_CROSS_BUS_MOVES_AND_PAYLOADS",
+    "GUEST_PRESENT AVM-RAW1",
+    "GUEST_PRESENT AVM-COW1",
+    "VERIFIED_ACTIVE_AND_PENDING_STORAGE",
+    "GUEST_PRESENT AVM-RAW1",
+    "GUEST_PRESENT AVM-COW1",
+    "VERIFIED_RECONNECT_COLD_BOOT_AND_BOTH_DISK_CONTENTS",
+    "VERIFIED_BOOT_ORDER_AND_CPU_WEIGHT",
+    "VERIFIED_SAVED_AND_LIVE_USB_TABLET",
+    "VERIFIED_BIOS_RAW_AND_UEFI_TPM_QCOW2_INSTALLERS",
+    "VERIFIED_OFFLINE_CLONE_AND_INDEPENDENT_SYSTEM_DISK",
+    "VERIFIED_ISOLATED_RESTORE_REGISTERED",
+    "os.name             : AVM Recovery Linux",
+    "VERIFIED_RESTORED_GUEST_OS_BOOT_NO_NETWORK",
+    "STORAGE_EDIT_PASS",
+    "LAB_PACKAGE ac832b8e883625a1d297dd21b46386d632a3aa326be7b0d2287259ba6548c5db",
+    "POOL_FAULT_PASS full job=recovery_required code=WORKFLOW_UNCERTAIN source and last good set verified",
+    "LAB_PACKAGE ac832b8e883625a1d297dd21b46386d632a3aa326be7b0d2287259ba6548c5db",
+    "POOL_FAULT_PASS lost job=recovery_required code=WORKFLOW_UNCERTAIN source and last good set verified",
+    "COMPAT_HOST version=\"7.2.8\" 6.12.98-Unraid PHP 8.4.23 libvirt 12.2.0 QEMU emulator version 10.2.3",
+    "COMPAT_PASS 7.2.8 native install reinstall remove, service inventory and data retention",
+    "COMPAT_HOST version=\"7.4.0\" 6.18.60-Unraid PHP 8.4.27 libvirt 12.2.0 QEMU emulator version 10.2.3",
+    "COMPAT_PASS 7.4.0 native install reinstall remove, service inventory and data retention"
+  ],
+  "limitations": [
+    "SATA/SCSI topology changes use the saved configuration. Disk moves require a complete stop.",
+    "USB tested with an emulated HID tablet. No production USB devices assigned.",
+    "The UEFI/software TPM boot validation used Linux. The Windows installer preset was defined and powered on.",
+    "7.2.8 and 7.4.0 cover the native package lifecycle, inventory and preservation of existing data."
+  ]
+}

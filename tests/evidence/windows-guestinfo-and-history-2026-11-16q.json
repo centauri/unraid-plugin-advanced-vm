@@ -1,0 +1,38 @@
+{
+  "release": "2026.11.16q",
+  "packageSHA256": "24216334459f2c1e24c756e375bf07afae899604a0b17270754a74f3cd37f7a4",
+  "result": "passed",
+  "server": {
+    "os": "Unraid 7.3.4",
+    "monitoring": true,
+    "samplingSeconds": 60,
+    "historyEnabled": true,
+    "historyBatchHours": 12,
+    "verifiedDestination": "mounted ZFS ssd-pool with a separate device identity from the flash mount",
+    "normalIntervalObservation": "New RAM samples arrived. The settings file hash and timestamps were unchanged and the history database had not been created before its first batch.",
+    "webGUI": "History enabled, SSD state directory, 12-hour write interval after installation."
+  },
+  "defaultPolicy": "New installs prefer history with 12-hour batching. No history database is opened before a state pool is selected. An existing explicit opt-out and a custom interval survive upgrade.",
+  "windowsGuest": {
+    "platform": "Windows 10 build 19044, restored from a verified full backup in a separate Unraid 7.3.4 KVM simulator with no uplink.",
+    "check": "Compare the packaged guest-details endpoint with hostname.exe and the complete per-adapter Get-NetIPAddress address and prefix set. Check again after removing both temporary addresses.",
+    "testIPv4": "192.0.2.42/24",
+    "testIPv6": "2001:db8::42/64",
+    "observations": {
+      "present": {
+        "adapter": "Ethernet",
+        "addresses": 3
+      },
+      "removed": {
+        "adapter": "Ethernet",
+        "addresses": 2
+      }
+    },
+    "shutdown": "Guest agent shutdown verified. The simulator powered off and its private disk was removed."
+  },
+  "releaseChecks": [
+    "Go race tests, go vet, TypeScript, localizations, package and PHP boundary checks passed.",
+    "81 browser tests passed.",
+    "Installed package, manifest and installed asset hashes matched. Production VM configuration, disk metadata, native snapshot catalogue and task inventory matched before and after."
+  ]
+}

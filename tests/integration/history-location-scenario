@@ -1,0 +1,51 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Run inside a disposable Unraid VM with two isolated Btrfs data disks.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+[[ $(hostname) == avm-history-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]]
+[[ -z $(ip route show default) && $(findmnt -n -T /mnt/metrics-test -o SOURCE) == /dev/vdc ]]
+trap 'echo "LOCATION_TEST_FAIL line=$LINENO"' ERR
+sock=/run/unraid-advanced-vm/api.sock
+get(){ curl -fsS --unix-socket "$sock" "http://localhost/v1?resource=$1"; }
+apply(){
+  get settings | jq -c --arg path "$1" --arg state "$2" '{action:"settings.apply",revision:.revision,settings:(del(.revision) | .historyDirectory=$path | .stateDirectory=$state | .historyFlushHours=(1/60))}' |
+    curl -sS --unix-socket "$sock" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1
+}
+id=$(cat /lab/guest-id)
+cat >/run/test.xml <<XML
+<domain type="qemu"><name>telemetry-test</name><uuid>$id</uuid><memory unit="MiB">256</memory><vcpu>1</vcpu><os><type arch="x86_64">hvm</type></os></domain>
+XML
+virsh define /run/test.xml
+get settings-storage | jq -e '(.historyPools|index("/mnt/metrics-test")!=null and index("/mnt/ssd-pool")!=null and index("/boot")==null)'
+dedicated=/mnt/metrics-test/unraid-advanced-vm-history
+original=/mnt/ssd-pool/state
+[[ ! -e $dedicated ]]
+apply /boot/history "" | jq -e '.error'
+apply /mnt/absent/unraid-advanced-vm-history "" | jq -e '.error'
+[[ ! -e /mnt/absent && ! -e /boot/history ]]
+apply "$dedicated" "" | jq -e '.changed'
+get settings | jq -e --arg d "$dedicated" '.stateDirectory=="" and .historyDirectory==$d'
+[[ $(stat -c '%u:%a' "$dedicated") == 0:700 && ! -e $dedicated/operations.sqlite ]]
+# A client omitting a new setting must preserve the explicitly chosen pool.
+get settings | jq -c '{action:"settings.apply",revision:.revision,settings:(del(.revision,.historyDirectory))}' |
+  curl -fsS --unix-socket "$sock" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1 | jq -e '.changed==false'
+for attempt in {1..45}; do
+  [[ -f $dedicated/history.sqlite ]] && get history-status | jq -e '.lastWrite' >/dev/null && break
+  sleep 2
+done
+get history-status | jq -e '.lastWrite and .next and (.unavailable|not)'
+get "history&vmId=$id" | jq -e '.samples|length>0'
+get "metric-range&vmId=$id&window=1h&source=all" | jq -e '.samples|length>0'
+[[ ! -e $original/history.sqlite ]]
+hash=$(sha256sum "$dedicated/history.sqlite")
+apply "" "$original" | jq -e '.changed'
+get "history&vmId=$id" | jq -e '.samples|length==0'
+[[ ! -e $original/history.sqlite ]]
+apply "$dedicated" "$original" | jq -e '.changed'
+get "history&vmId=$id" | jq -e '.samples|length>0'
+[[ $(sha256sum "$dedicated/history.sqlite") == "$hash" ]]
+umount -l /mnt/metrics-test
+get history-status | jq -e '.unavailable and (.advice|not)'
+[[ ! -e /mnt/metrics-test/unraid-advanced-vm-history && ! -e $original/history.sqlite ]]
+echo 'Verified separate pool, no journal, native receipt, independent chart reads, safe switching, old clients and mount loss.'

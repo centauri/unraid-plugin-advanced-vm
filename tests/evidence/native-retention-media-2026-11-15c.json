@@ -1,0 +1,56 @@
+{
+  "version": "2026.11.15c",
+  "nativeHostRelease": "7.3.4",
+  "packageSHA256": "6c2f21ba7eaa89b8545bb460aa87229935e0fd7ca8e969724d8355b1628c5199",
+  "reproduciblePackage": true,
+  "browserTestsPassed": 34,
+  "nativePluginManager": {
+    "nativeManifestInstalled": true,
+    "configurationPreserved": true,
+    "noopApplyPreservedContentAndTimestamp": true,
+    "retentionEnabledOnVMCount": 0,
+    "validCacheNotRewritten": true,
+    "oldCachePreserved": true,
+    "allVMStatesAndDefinitionsUnchanged": true,
+    "inventoryVMCount": 9,
+    "retainedRecoveryTasks": 2,
+    "completedBackupSets": 2,
+    "priorBackupInventoryMatched": true,
+    "nativeGraphicalEndpointsResolved": 5,
+    "designatedVMWithoutCDROMDetected": true,
+    "nativeGatewayPassed": true,
+    "scheduleHistoryPreserved": true,
+    "serviceLeftRunning": true,
+    "installationRetained": true,
+    "privateRAMStageRemoved": true,
+    "nativeCatalogs": {
+      "messages": 442,
+      "languages": [
+        "default",
+        "nl_NL",
+        "en_US",
+        "unknown fallback"
+      ],
+      "allValuesMatch": true
+    }
+  },
+  "retention": {
+    "fixture": "Synthetic stopped-mode backup contents with real pool and native libvirt reference checks",
+    "keep": 1,
+    "oldestRemoved": true,
+    "replacementIntegrityPassed": true
+  },
+  "opticalMedia": {
+    "fixture": "Private embedded QEMU, 64 MiB, no network, existing read-only SATA drive",
+    "savedInsertEject": true,
+    "liveInsertReplaceEject": true,
+    "liveAndSavedIndependentlyVerified": true,
+    "liveOnlyPreservedSavedMedium": true,
+    "systemDomainsUnchanged": true,
+    "guestOSReadTested": false
+  },
+  "console": {
+    "nativeViewersResolved": 5,
+    "interactiveDesktopSessionTested": false
+  }
+}

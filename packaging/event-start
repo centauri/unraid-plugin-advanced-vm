@@ -1,0 +1,2 @@
+#!/bin/sh
+/usr/local/emhttp/plugins/unraid-advanced-vm/scripts/rc.avm start

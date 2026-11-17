@@ -1,0 +1,183 @@
+{
+  "beta": "2026.11.15m",
+  "stack": {
+    "unraid": "7.3.4",
+    "kernel": "6.18.58-Unraid",
+    "libvirt": "12.2.0",
+    "qemu": "10.2.3",
+    "topology": "Two nested KVM hosts. Independent kernels, Btrfs state and registry disks, native libvirt autostart, pinned SSH and a BIOS marker guest. Minimal lab init replaces the Unraid array lifecycle.",
+    "failure": "SIGKILL of the selected outer QEMU process(es) followed by cold boot on the same virtual disks (cache=none). Physical SSD controller retained power."
+  },
+  "failureOnPreviousBeta": {
+    "version": "2026.11.15l",
+    "binarySHA256": "8af9dc0cc9c8b3d080a15ff2fe4dbabc4b7c74b9a0f1df4c9efaf421871d6324",
+    "beforeUnregister": "Both hosts lost RAM after libvirt disabled autostart. The source autostart link reappeared and the source guest booted. The destination was absent.",
+    "beforeDisable": "The source reboot recovered host_move_stage even though host_move_disable_autostart had been observed before the cut."
+  },
+  "observations": [
+    {
+      "phase": "during_transfer",
+      "cut": "both",
+      "stage": "host_move_stage",
+      "source": {
+        "bootId": "c89728c9-55b0-4e63-8002-cf5efb8e8772",
+        "state": "running",
+        "autostart": true,
+        "guestBootMarker": true
+      },
+      "target": {
+        "bootId": "19ba66f4-a104-4037-a856-0e1a9237dc33",
+        "state": "absent",
+        "autostart": false,
+        "guestBootMarker": false
+      },
+      "interrupted": "recovery_required",
+      "receiver": "partial",
+      "final": "failed",
+      "code": "INTERRUPTED"
+    },
+    {
+      "phase": "before_disable",
+      "cut": "source",
+      "stage": "host_move_disable_autostart",
+      "source": {
+        "bootId": "6e00843d-5bee-40e4-9df4-3f8702679103",
+        "state": "running",
+        "autostart": true,
+        "guestBootMarker": true
+      },
+      "target": {
+        "bootId": "19ba66f4-a104-4037-a856-0e1a9237dc33",
+        "state": "absent",
+        "autostart": false,
+        "guestBootMarker": false
+      },
+      "interrupted": "recovery_required",
+      "receiver": "staged",
+      "final": "failed",
+      "code": "INTERRUPTED"
+    },
+    {
+      "phase": "before_unregister",
+      "cut": "both",
+      "stage": "host_move_unregister",
+      "source": {
+        "bootId": "8bfc7417-53bb-4565-857d-741665a8cb1f",
+        "state": "shut off",
+        "autostart": false,
+        "guestBootMarker": false
+      },
+      "target": {
+        "bootId": "33207b2e-7b9d-4397-96e0-2e692ce64944",
+        "state": "absent",
+        "autostart": false,
+        "guestBootMarker": false
+      },
+      "interrupted": "recovery_required",
+      "receiver": "staged",
+      "final": "failed",
+      "code": "INTERRUPTED"
+    },
+    {
+      "phase": "after_undefine",
+      "cut": "both",
+      "stage": "host_move_unregister",
+      "source": {
+        "bootId": "49cc7589-9e5f-40c0-81c1-e5b8cc1fcae0",
+        "state": "shut off",
+        "autostart": false,
+        "guestBootMarker": false
+      },
+      "target": {
+        "bootId": "fb45ba92-cb52-4a8c-b99d-a5c846463b03",
+        "state": "absent",
+        "autostart": false,
+        "guestBootMarker": false
+      },
+      "interrupted": "recovery_required",
+      "receiver": "staged",
+      "final": "failed",
+      "code": "INTERRUPTED"
+    },
+    {
+      "phase": "before_define",
+      "cut": "target",
+      "stage": "host_move_activate",
+      "source": {
+        "bootId": "49cc7589-9e5f-40c0-81c1-e5b8cc1fcae0",
+        "state": "absent",
+        "autostart": false,
+        "guestBootMarker": false
+      },
+      "target": {
+        "bootId": "4e7183a7-08e2-4825-90ef-fae494597741",
+        "state": "absent",
+        "autostart": false,
+        "guestBootMarker": false
+      },
+      "interrupted": "recovery_required",
+      "receiver": "activation_unconfirmed",
+      "final": "succeeded",
+      "code": "VM_RELOCATED"
+    },
+    {
+      "phase": "after_receipt",
+      "cut": "both",
+      "stage": "host_move_activate",
+      "source": {
+        "bootId": "342d860e-1bc1-4242-8fbe-dfe4a20aa1b1",
+        "state": "absent",
+        "autostart": false,
+        "guestBootMarker": false
+      },
+      "target": {
+        "bootId": "de7ca15b-191e-43e2-b18c-7e7a890b7d3d",
+        "state": "shut off",
+        "autostart": false,
+        "guestBootMarker": false
+      },
+      "interrupted": "recovery_required",
+      "receiver": "defined",
+      "final": "succeeded",
+      "code": "VM_RELOCATED"
+    },
+    {
+      "phase": "after_explicit_target_autostart",
+      "cut": "both",
+      "source": {
+        "bootId": "5290d0fe-6934-4a50-8fef-4bdbe5b520dc",
+        "state": "absent",
+        "autostart": false,
+        "guestBootMarker": false
+      },
+      "target": {
+        "bootId": "af5faf47-dde6-4903-b4dd-12d5eee56e80",
+        "state": "running",
+        "autostart": true,
+        "guestBootMarker": true
+      }
+    }
+  ],
+  "result": "Six interruption points recovered the same durable task stage and safe startup ownership. Two post-fence recoveries rejected stale reviews and completed through the normal API. Seventh power cycle followed explicitly enabled destination autostart and proved guest boot by reading the disk marker.",
+  "outputJSONLSHA256": "821dc33efb6ee61bef1830cea3489ebb2ef48e34f1ff86ea9b3f4fd610b0480c",
+  "testedBinarySHA256": "abe97129fd91d3d42ee2930a787941302288bcdb7d0fb12b66e28a86efe4db4f",
+  "packageSHA256": "bf960b0b44a7fcac7b7a8b5015734bca73cae8d7ad53a69de1aa0524ffb08af7",
+  "localChecks": [
+    "make test (Go race suite, go vet, TypeScript, localization, package metadata and gateway contracts)",
+    "50 Playwright tests passed",
+    "Two byte-identical Linux amd64 package builds, selected using the build output"
+  ],
+  "physicalServer": {
+    "bootIdMatchedBeforeAfter": true,
+    "runningDomainUUIDSetMatchedBeforeAfter": true,
+    "runningDomains": 6,
+    "pluginOnPhysicalHost": "2026.11.15l",
+    "installedCandidateOnPhysicalHost": false,
+    "testScratchDirectoriesRemoved": 9
+  },
+  "limits": [
+    "One physical Unraid host",
+    "Disposable Btrfs virtual disks and BIOS guest",
+    "No controller power cut, real array stop/start or physical two-host validation"
+  ]
+}

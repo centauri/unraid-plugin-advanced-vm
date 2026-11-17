@@ -1,0 +1,59 @@
+{
+  "release": "2026.11.15g",
+  "service": "2026.11.15g-dev",
+  "unraid": "7.3.4",
+  "packageSHA256": "b0eb57054673f28abc26a9850b46aa586f5b96dedf453804becb7d5a6729dfb9",
+  "repeatBuildMatched": true,
+  "localChecks": [
+    "Go race tests and go vet",
+    "TypeScript",
+    "English and Dutch catalog checks",
+    "package, shell and native PHP contracts",
+    "45 Chromium scenarios"
+  ],
+  "nativeDriver": "Private embedded libvirt 12.2.0, QEMU 10.2.3, swtpm 0.7.3 on Unraid 7.3.4. Exclusive data directories on the designated SSD test pool.",
+  "nativeTests": {
+    "TestNativeUEFITPMRecovery": [
+      "UEFI Linux guest created and sealed a random payload with a TPM 2.0 CRB emulator and set a nonvolatile EFI variable.",
+      "Access to the swtpm writer lock was denied while running.",
+      "Full stopped backup sealed configuration, independent RAW disk, firmware, NVRAM and permanent TPM state.",
+      "Corrupting a byte of staged TPM state prevented definition. Restoring the valid bytes allowed isolated registration under a fresh UUID.",
+      "The restored guest and the original independently checked the EFI variable and unsealed payload hash."
+    ],
+    "TestNativeTemplateAndStartup": [
+      "Published an independent template from a stopped BIOS full backup.",
+      "Deployed two stopped domains with independent disks, fresh UUIDs, distinct MACs and links down. A write to one instance did not affect the next.",
+      "A generated read-only CIDATA device contained the instance UUID, public SSH configuration and per-instance network metadata. Files were read with mtools.",
+      "Native autostart overlap was rejected. An unavailable guest agent blocked the dependent. A running-state policy subsequently brought both guests up."
+    ]
+  },
+  "hostUpgrade": {
+    "nativeManifestInstalled": true,
+    "arrayEventInstalled": true,
+    "inventoryVMCount": 9,
+    "completedBackupSets": 2,
+    "retainedRecoveryTasks": 2,
+    "allVMStatesAndDefinitionsUnchanged": true,
+    "priorBackupInventoryMatched": true,
+    "scheduleHistoryPreserved": true,
+    "configurationPreserved": true,
+    "noopApplyPreservedContentAndTimestamp": true,
+    "validCacheNotRewritten": true,
+    "nativeGatewayPassed": true,
+    "enabledStartupRules": 0,
+    "allowChanges": false,
+    "serviceLeftRunning": true
+  },
+  "nativeLocalizedMessages": 542,
+  "authenticatedUI": [
+    "Loaded template creation and deployment sections from the installed library page.",
+    "Inspected per-VM readiness and array-start controls. Managed startup was off."
+  ],
+  "cleanup": "Removed 14 private fixture directories after checking mounts, native domain definitions, snapshot catalogue references and VM processes.",
+  "remainingValidation": [
+    "Windows BitLocker and encrypted TPM storage",
+    "guest consumption of the seed by a cloud-init distribution",
+    "full native array restart, HTTP/TCP guest-service integration and a 24-hour boot-write measurement",
+    "native compatibility on Unraid 7.2 and 7.4"
+  ]
+}

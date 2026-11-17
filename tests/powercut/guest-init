@@ -1,0 +1,72 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# PID 1 in the disposable outer VM. Only the lab launcher supplies this init.
+set -eu
+[[ $$ == 1 && -f /lab/role ]] || exit 64
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin LC_ALL=C
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+ln -s /proc/self/fd /dev/fd
+ln -s /proc/self/fd/0 /dev/stdin
+ln -s /proc/self/fd/1 /dev/stdout
+ln -s /proc/self/fd/2 /dev/stderr
+exec </dev/null >/dev/console 2>&1
+trap 'echo "LAB_INIT_ERROR line=$LINENO"; while :; do sleep 60; done' ERR
+read -r role < /lab/role
+echo "Starting power-cut fixture $role"
+mkdir -p /run /rom /usr
+mount -t tmpfs tmpfs /run
+mount -t squashfs -o ro /dev/vda /rom
+mkdir /run/upper /run/work
+mount -t overlay overlay -o lowerdir=/rom,upperdir=/run/upper,workdir=/run/work /usr
+for mod in /lab/modules/*.ko; do insmod "$mod"; done
+mkdir -p /mnt/ssd-pool /etc/libvirt/qemu /sys/fs/cgroup /dev/pts /dev/shm /tmp
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /dev/shm
+mount -t cgroup2 cgroup2 /sys/fs/cgroup
+mount -t btrfs /dev/vdb /mnt/ssd-pool
+mount -t btrfs /dev/vdc /etc/libvirt/qemu
+hostname "powercut-$role"
+if [[ $role == source ]]; then addr=11; else addr=12; fi
+ip link set lo up
+iface=eth0
+ip link set "$iface" up
+ip addr add "192.0.2.$addr/24" dev "$iface"
+if [[ -L /root/.ssh ]]; then rm /root/.ssh; fi
+mkdir -p /root/.ssh /etc/ssh /var/empty /var/empty/sshd /run/sshd /var/local/emhttp /var/log/libvirt/qemu /var/lib/libvirt/qemu /etc/libvirt/qemu/snapshotdb
+chmod 0700 /root/.ssh
+pool=/mnt/ssd-pool
+mkdir -pm 0700 "$pool"/{state,exports,instances,bootcfg,guest}
+cfg=/boot/config/plugins/unraid-advanced-vm
+mkdir -p "$cfg"
+mount --bind "$pool/bootcfg" "$cfg"
+avm=/usr/local/emhttp/plugins/unraid-advanced-vm/bin/avmd
+mkdir -p "$(dirname "$avm")"
+cp /lab/avmd "$avm"
+if [[ ! -f $cfg/settings.json ]]; then
+ "$avm" --defaults | jq '.allowChanges=true | .monitoring=false | .logging=false | .stateDirectory="/mnt/ssd-pool/state" | .transferDirectory="/mnt/ssd-pool/exports" | .instanceDirectory="/mnt/ssd-pool/instances"' >"$cfg/settings.json"
+ chmod 0600 "$cfg/settings.json"
+fi
+printf 'flashGUID="0000-0000-0000-0000000000%s"\n' "$addr" >/var/local/emhttp/var.ini
+if [[ ! -e $pool/authorized_keys ]]; then cp /lab/controller.pub "$pool/authorized_keys"; fi
+chmod 0600 "$pool/authorized_keys"
+mkdir -p /var/run/libvirt
+# The daemon and its normal boot-time domain autostart run inside this kernel.
+printf 'user = "root"\ngroup = "root"\nsecurity_driver = "none"\n' >/etc/libvirt/qemu.conf
+printf 'unix_sock_dir = "/var/run/libvirt"\nauth_unix_rw = "none"\nauth_unix_ro = "none"\n' >/etc/libvirt/libvirtd.conf
+cp /usr/bin/virsh /lab/native-virsh
+cp /lab/virsh-interlock /usr/bin/virsh
+virtlogd -d
+virtlockd -d
+libvirtd -d
+virsh -c qemu:///system list --all
+"$avm" > /run/avmd.log 2>&1 &
+for i in {1..100}; do [[ -S /run/unraid-advanced-vm/api.sock ]] && break; sleep .1; done
+test -S /run/unraid-advanced-vm/api.sock
+# Only ephemeral test keys can authenticate on this isolated link.
+chmod 0600 /lab/hostkey
+passwd -d root >/dev/null
+/usr/sbin/sshd -f /dev/null -h /lab/hostkey -o AuthorizedKeysFile="$pool/authorized_keys" -o PermitRootLogin=prohibit-password -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o AllowTcpForwarding=no -o UsePAM=no -o StrictModes=no
+echo "POWER_CUT_READY $role"
+while :; do sleep 3600; done

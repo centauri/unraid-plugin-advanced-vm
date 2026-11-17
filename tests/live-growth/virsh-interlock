@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+real=/usr/bin/virsh.native
+if [ -f /run/grow-arm ]; then
+    id=$(cat /run/grow-arm)
+    case " $* " in
+        *" blockresize $id vda 83886080B --extend ")
+            printf '%s\n' "$id" >/run/grow-ready
+            for attempt in $(seq 1 180); do
+                [ ! -e /run/grow-release ] || break
+                sleep .1
+            done
+            [ -e /run/grow-release ] || exit 90
+            status=0
+            "$real" "$@" 2>/run/grow-command-error || status=$?
+            cat /run/grow-command-error >&2
+            printf '%s\n' "$status" >/run/grow-command-exit
+            exit "$status"
+            ;;
+    esac
+fi
+exec "$real" "$@"

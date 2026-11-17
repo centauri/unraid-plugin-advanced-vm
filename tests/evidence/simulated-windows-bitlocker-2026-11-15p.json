@@ -1,0 +1,47 @@
+{
+  "release": "2026.11.15p",
+  "testDateUTC": "2026-11-15",
+  "packageSHA256": "6b566f480c070fe7218cc80756b0517e6482ffc63fc4621ddae09e5edb0b0813",
+  "environment": {
+    "simulatedHost": "Unraid 7.3.4, nested KVM, packaged service, private libvirt registry and Btrfs storage, no external network",
+    "guest": "Windows 10 x86_64 build 19044, 30 GiB RAW system disk, i440fx-9.2",
+    "tpm": "swtpm 0.7.3, TPM 2.0 CRB with its own state directory",
+    "firmware": "Unraid OVMF_CODE-pure-efi-tpm.fd and matching NVRAM template",
+    "secureBootEnabled": false
+  },
+  "fixture": "Restored a disposable Windows copy, selected the TPM-capable OVMF build and its matching NVRAM before encryption. Windows reported the emulator present and ready. The original non-TPM firmware did not expose the attached device to Windows.",
+  "guestProtection": {
+    "systemVolume": "C:",
+    "encryption": "XTS-AES 128, used-space-only enrollment, completed",
+    "encryptionPercentage": 100,
+    "protectionActiveBeforeAndAfter": true,
+    "protectors": [
+      "TPM",
+      "numerical recovery password"
+    ],
+    "pcrValidationProfile": [
+      0,
+      2,
+      4,
+      11
+    ],
+    "tpmProtectorIdentityMatched": true,
+    "encryptedFileSHA256Matched": true
+  },
+  "procedure": [
+    "Wrote a random file to the test system volume, enabled BitLocker with the TPM and added a recovery-password protector. Before the accepted backup, replaced the setup recovery protector through WMI and verified that only the new recovery protector remained. The final recovery password was never displayed or entered.",
+    "After encryption completed, performed a source cold boot and checked the UUID, protection state, protector identity and file digest in Windows. Shut down through the guest agent.",
+    "Ran the packaged stopped-full backup and integrity task. The set contained the saved configuration, disk, firmware, NVRAM and TPM state. All manifest SHA-256 checks passed.",
+    "Staged the new encrypted backup and replaced the stopped registration through the original-identity restore workflow. Matched the staged disk, firmware, NVRAM and swtpm bytes to the manifest before powering on. Confirmed private storage paths and disabled autostart. Moved the prior copies out of their registered paths.",
+    "Cold-started the restored guest with no keyboard input, recovery key, external network or removable key medium. The Windows guest agent answered and Windows WMI returned the original UUID. Active TPM protection, volume unlock, protector identity, validation profile and the file digest matched the source. Windows then shut down normally."
+  ],
+  "outcome": {
+    "originalUUIDVerifiedInWindows": true,
+    "freshWindowsBootVerified": true,
+    "recoveryPasswordRequestedOrEntered": false,
+    "restoredSystemVolumeUnlocked": true,
+    "lastGuestShutdown": "orderly"
+  },
+  "production": "Before and after, the production VM configuration, file metadata, power state, native snapshot catalogue, tasks, schedule records and backup inventory matched. The only change in physical-host settings was a new organization entry for a different VM. Reconstructing the prior empty organization map reproduced the original settings digest. The test made no production settings requests that change state. The temporary simulator was removed.",
+  "scope": "One Windows 10 build on the tested virtual hardware, firmware, PCR policy and software TPM. A separate libvirt secret for encrypting the TPM backend was not part of this configuration."
+}

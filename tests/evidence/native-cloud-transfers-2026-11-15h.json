@@ -1,0 +1,92 @@
+{
+  "release": "2026.11.15h",
+  "unraid": "7.3.4",
+  "packageSHA256": "e4e9bdd0aa115e503990a68c473710eebf3e491698f8e6f8ff81a2109e35c9f6",
+  "repeatBuildMatched": true,
+  "nativeTests": {
+    "TestNativeCloudFirstBoot": {
+      "passed": true,
+      "seconds": 112.31,
+      "distribution": "Debian 12.15 genericcloud amd64",
+      "imageSHA512": "485a390d1c5e3a9f57ebb903654c21044c5d5b5b94de126d28b9d0cd960112dc0536afd1217c45036c331659543c8c8acb5f56dff706c9530f9fe39e2908e512",
+      "cloudInit": "22.4.2",
+      "guestVerified": [
+        "cloud-init status --wait: done",
+        "NoCloud datasource",
+        "instance ID equals the new VM UUID",
+        "requested hostname and user",
+        "successful SSH authentication with the requested Ed25519 key",
+        "matching authorized key, new MAC, static IPv4 and default route",
+        "graceful shutdown"
+      ],
+      "network": "Private bridge in a separate network namespace, without an uplink"
+    },
+    "TestNativePortableTransfers": {
+      "passed": true,
+      "seconds": 26.28,
+      "compared": [
+        "RAW",
+        "QCOW2",
+        "monolithic sparse VMDK",
+        "VHDX",
+        "single-VM OVF with SHA-256 and SHA-512 manifest",
+        "portable stopped export and reimport"
+      ],
+      "rejected": [
+        "modified export disk",
+        "OVF disk checksum mismatch",
+        "external QCOW2 backing file",
+        "path traversal",
+        "OVA archive"
+      ],
+      "registration": "Fresh identity, independent RAW disk, shut off with no NIC and autostart disabled"
+    },
+    "TestNativeUEFITPMRecovery": {
+      "passed": true,
+      "seconds": 54.95,
+      "guestVerified": [
+        "the exported and reimported Linux UEFI guest independently produced a fresh guest result, recovered the original EFI variable and unsealed its original TPM-bound secret"
+      ]
+    },
+    "TestNativeSystemImportPreview": {
+      "passed": true,
+      "seconds": 2.93,
+      "observed": "Import preview through the real system libvirt connection used a disposable file and made no VM submission"
+    }
+  },
+  "localChecks": [
+    "Go race and vet",
+    "TypeScript, package, locale and PHP gateway checks",
+    "46 Chromium scenarios"
+  ],
+  "nativeLanguages": {
+    "messages": 564,
+    "languages": [
+      "default",
+      "nl_NL",
+      "en_US",
+      "unknown fallback"
+    ],
+    "allValuesMatch": true
+  },
+  "hostUpgrade": {
+    "nativeManifestInstalled": true,
+    "serviceLeftRunning": true,
+    "inventoryVMCount": 9,
+    "allVMStatesAndDefinitionsUnchanged": true,
+    "completedBackupSets": 2,
+    "priorBackupInventoryMatched": true,
+    "configurationPreserved": true,
+    "noopApplyPreservedContentAndTimestamp": true,
+    "allowChanges": false,
+    "transferInventoryPassed": true,
+    "scheduleHistoryPreserved": true
+  },
+  "authenticatedUI": "The installed Import / Export page displayed the Storage setup instruction with no transfer directory selected.",
+  "cleanup": "Five exclusive fixture directories removed after checking the pool mount, system domains, snapshot catalogue and VM processes.",
+  "remaining": [
+    "Windows BitLocker and encrypted TPM storage",
+    "Additional guest distributions and OVF variants",
+    "Unraid 7.2 and 7.4"
+  ]
+}

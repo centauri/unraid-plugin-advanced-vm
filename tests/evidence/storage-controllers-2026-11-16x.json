@@ -1,0 +1,25 @@
+{
+  "version": "2026.11.16x",
+  "sha256": "b7dcb98fe151ee02e16afe8dac3073afc34505597cc09e5fe7bc99289a0ab8af",
+  "verifiedAt": "2026-11-16T22:42:35.108075+00:00",
+  "platform": "Unraid 7.3.4",
+  "nativePackageAndDigestVerified": true,
+  "protectedVM": {
+    "savedDefinitionAndStateMatch": true,
+    "snapshotCatalogueAndFileMetadataMatch": true,
+    "diskLayersUnchanged": 2,
+    "observedBus": "virtio",
+    "observedController": "pci:0",
+    "observedPosition": "0000:00:04.0"
+  },
+  "browserTestsPassed": 89,
+  "isolatedHostChecks": [
+    "VERIFIED_SCSI_CONTROLLER",
+    "VERIFIED_RAW_COLLISION_OCCUPIED_PORT_AND_FLASH_GUARD",
+    "VERIFIED_EMPTY_TRAY_MOUNT_EJECT_AND_SECOND_DRIVE_WITH_ISO",
+    "VERIFIED_LIVE_QCOW2_CAPACITY_AND_PERSISTENT_PCI_ADDRESS",
+    "VERIFIED_COLD_BOOT_WITH_CREATED_DISKS",
+    "VERIFIED_PCI_AHCI_CONTROLLER_WITH_CDROM",
+    "STORAGE_CONTROLLER_PASS"
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "release": "2026.11.15p",
+  "date": "2026-11-15",
+  "packageSHA256": "6b566f480c070fe7218cc80756b0517e6482ffc63fc4621ddae09e5edb0b0813",
+  "result": "passed",
+  "localChecks": [
+    "Two identical Linux amd64 package builds",
+    "Go race tests and vet",
+    "TypeScript, localization, package and PHP gateway checks",
+    "53 Playwright tests"
+  ],
+  "comparison": {
+    "previous": "2026.11.15o",
+    "evidence": "simulated-windows-original-uuid-2026-11-15o.json",
+    "fixture": "Same stopped full backup, with a 30 GiB Windows UEFI disk and saved NVRAM. The isolated host was created with a new 76 GiB Btrfs virtual disk and a new libvirt registry."
+  },
+  "restore": {
+    "tester": "A separate network-isolated Unraid 7.3.4 machine installed the verified Slackware package before running the daemon. Its restored guest could reach only a local dummy interface.",
+    "successfulOperations": [
+      "INTEGRITY_CHECKED",
+      "RESTORE_STAGED",
+      "RESTORE_DEFINED"
+    ],
+    "poolBytes": 81604378624,
+    "freeBeforeStagingBytes": 55770484736,
+    "freeAfterStagingBytes": 30845808640,
+    "fullAdmissionBytes": 32218550669,
+    "publicationHeadroomBytes": 4194304,
+    "regressionCondition": "After staging, available space was below the former full admission requirement. Publication and registration succeeded on the original 76 GiB pool.",
+    "guest": {
+      "name": "Microsoft Windows",
+      "version": "Microsoft Windows 10",
+      "build": "19044",
+      "kernelVersion": "10.0",
+      "architecture": "x86_64"
+    },
+    "identity": "The original UUID matched in libvirt and inside Windows using Win32_ComputerSystemProduct.UUID.",
+    "shutdown": "The guest agent shut down the recovered Windows guest cleanly.",
+    "temporaryPoolRemoved": true
+  },
+  "hostAfterInstall": {
+    "unraid": "7.3.4",
+    "daemon": "2026.11.15p-dev",
+    "serviceRunning": true,
+    "nativeManifestAndInstalledFilesMatched": true,
+    "priorBetaPackageRetained": true,
+    "settingsPreserved": true,
+    "unchangedVMRegistrationsAndPowerStates": 9,
+    "retainedBackupSets": 2,
+    "backupInventoryMatched": true,
+    "scheduleHistoryPreserved": true,
+    "sourcePowerState": "shut off",
+    "unchangedNativeSnapshotCount": 1,
+    "sourceSnapshotCatalogueAndFileMetadataMatched": true,
+    "nativeGatewayPassed": true
+  }
+}

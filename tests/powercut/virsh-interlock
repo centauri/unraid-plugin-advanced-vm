@@ -1,0 +1,21 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Only installed in disposable guest RAM. Preserve real virsh I/O and exit status.
+set -eu
+pause_at() {
+ if [[ -f /run/interlock ]] && [[ $(cat /run/interlock) == "$1" ]]; then
+  echo "$1" >/run/hit
+  while [[ -e /run/interlock ]]; do sleep .02; done
+ fi
+}
+case " $* " in
+ *" autostart "*" --disable "*) pause_at before_disable ;;
+ *" undefine "*)
+  pause_at before_unregister
+  /lab/native-virsh "$@"
+  pause_at after_undefine
+  exit 0
+  ;;
+ *" define /dev/stdin --validate "*) pause_at before_define ;;
+esac
+exec /lab/native-virsh "$@"

@@ -1,0 +1,36 @@
+{
+  "release": "2026.11.16p",
+  "packageSHA256": "99adb76d3422f3b667cd520cae798a2db68813f6fcb16398960e80137abf6784",
+  "result": "passed",
+  "testPlatform": "Two boots of network-isolated Unraid 7.3.4 under KVM using the same private Btrfs disk. The fixture used a nested Linux VM with a real QEMU guest agent.",
+  "history": {
+    "historyFlushHours": 12,
+    "samplingSeconds": 10,
+    "method": "Advance only the isolated host clock by 13 hours twice; verify no early database creation and two real pool batches. Start a fresh kernel on the same disk with collection disabled and an empty RAM buffer.",
+    "observationsAfterReboot": {
+      "1h": 1,
+      "24h": 2,
+      "7d": 3
+    },
+    "tailReadsAfterReboot": "empty for all three periods",
+    "databaseSHA256UnchangedByRangeReads": true,
+    "browserReplay": "All three responses captured after reboot displayed their observations in the packaged time selector, memory plot and sample inspector."
+  },
+  "guestAgent": {
+    "hostname": "history-guest",
+    "os": "AVM Test Guest 1",
+    "kernel": "6.18.58-Unraid",
+    "interface": "lab0",
+    "addressesVerified": [
+      "192.0.2.31/24",
+      "2001:db8::31/64"
+    ]
+  },
+  "checks": [
+    "Go race tests and vet, TypeScript, package and native PHP gateway checks",
+    "80 browser cases passed",
+    "Native 7.3.4 WebGUI displayed all three period selectors and Read guest details",
+    "Native install verified by package and installed component digests; protected VM definition, backing layers, native snapshot catalogue, settings and task inventory matched the pre-install capture.",
+    "Private test artifacts removed after verifying the simulated hosts had powered down."
+  ]
+}

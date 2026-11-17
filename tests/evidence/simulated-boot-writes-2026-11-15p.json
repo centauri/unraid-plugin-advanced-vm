@@ -1,0 +1,123 @@
+{
+  "release": "2026.11.15p",
+  "packageSHA256": "6b566f480c070fe7218cc80756b0517e6482ffc63fc4621ddae09e5edb0b0813",
+  "platform": "Simulated Unraid 7.3.4, dedicated USB mass-storage block device and separate Btrfs pool per profile",
+  "scope": "Boot block I/O after startup on three isolated, writable FAT USB devices backed by test files on an SSD pool. Includes the daemon and minute-spaced no-op Apply via its root Unix socket. Physical USB wear, browser CSRF, Plugin Manager installation and shutdown are outside the measurement window.",
+  "method": "Calibrate counters by writing and deleting an fsynced scratch file before taking the baseline. Each pass flushes the boot filesystem, checks write/discard counts and sectors against the baseline, checks settings digest, inode, mtime and ctime and requires an unchanged daemon PID. With monitoring enabled, require current samples for the fixture VM. With monitoring disabled, require empty metrics. In the history profile, require VM samples from persistent pool history after nine minutes. The other profiles require the history database to stay absent.",
+  "state": "passed_shortened_run",
+  "profiles": [
+    {
+      "mode": "monitoring",
+      "state": "passed",
+      "startUTC": "2026-11-15T23:36:27Z",
+      "calibrationWriteDetected": true,
+      "elapsedSeconds": 30568,
+      "verifiedNoOpApplies": 510,
+      "counters": {
+        "order": [
+          "writeIOs",
+          "sectorsWritten",
+          "discardIOs",
+          "sectorsDiscarded"
+        ],
+        "baseline": [
+          15,
+          40,
+          0,
+          0
+        ],
+        "lastVerified": [
+          15,
+          40,
+          0,
+          0
+        ]
+      },
+      "lastMetricUTC": "2026-11-16T08:04:55.618052217Z",
+      "settingsMetadataAndContentUnchanged": true,
+      "writeIOsAdded": 0,
+      "sectorsWrittenAdded": 0,
+      "finalSettingsSHA256": "1c42600e3e7901fae44ac517f0aabad5d77ffff8d729060ad2f24b7c09a2797d",
+      "historyDatabasePresent": false,
+      "offlineHistoryRows": 0,
+      "loggedCheckpoints": 19
+    },
+    {
+      "mode": "disabled",
+      "state": "passed",
+      "startUTC": "2026-11-15T23:36:27Z",
+      "calibrationWriteDetected": true,
+      "elapsedSeconds": 30564,
+      "verifiedNoOpApplies": 510,
+      "counters": {
+        "order": [
+          "writeIOs",
+          "sectorsWritten",
+          "discardIOs",
+          "sectorsDiscarded"
+        ],
+        "baseline": [
+          15,
+          40,
+          0,
+          0
+        ],
+        "lastVerified": [
+          15,
+          40,
+          0,
+          0
+        ]
+      },
+      "settingsMetadataAndContentUnchanged": true,
+      "writeIOsAdded": 0,
+      "sectorsWrittenAdded": 0,
+      "finalSettingsSHA256": "b0b8c34bd0e6096ab9d0cd389eedb2cffda7ca4851dd872b52cfda53e4c8429c",
+      "historyDatabasePresent": false,
+      "offlineHistoryRows": 0,
+      "loggedCheckpoints": 19
+    },
+    {
+      "mode": "history",
+      "state": "passed",
+      "startUTC": "2026-11-15T23:36:27Z",
+      "calibrationWriteDetected": true,
+      "elapsedSeconds": 30575,
+      "verifiedNoOpApplies": 510,
+      "counters": {
+        "order": [
+          "writeIOs",
+          "sectorsWritten",
+          "discardIOs",
+          "sectorsDiscarded"
+        ],
+        "baseline": [
+          15,
+          40,
+          0,
+          0
+        ],
+        "lastVerified": [
+          15,
+          40,
+          0,
+          0
+        ]
+      },
+      "lastMetricUTC": "2026-11-16T08:05:55.535287197Z",
+      "settingsMetadataAndContentUnchanged": true,
+      "writeIOsAdded": 0,
+      "sectorsWrittenAdded": 0,
+      "finalSettingsSHA256": "caa6650d7c1420a3e21d97106cf512cc95100e518dcfc9df06f9b0d1576e1d43",
+      "historyDatabasePresent": true,
+      "offlineHistoryRows": 505,
+      "loggedCheckpoints": 19
+    }
+  ],
+  "originalDurationSeconds": 86400,
+  "shortenedMinimumSeconds": 28800,
+  "full24HoursVerified": false,
+  "endedUTC": "2026-11-16T08:06:05Z",
+  "termination": "The owner requested an earlier finish. After all three profiles had logged 510 successful no-op settings applies, the operator stopped only the three identified outer simulators. Device counters and settings identity cover the last verified in-guest checkpoint. Offline checks read the three FAT settings files and the private read-only Btrfs pools. SQLite returned 505 rows in the history profile. The other pools had no history database.",
+  "measurementScriptSHA256": "a47a5a1bbcfad3e073f225a7ff4e78df2aef975b35b9f1109aae3eb5daf85715"
+}

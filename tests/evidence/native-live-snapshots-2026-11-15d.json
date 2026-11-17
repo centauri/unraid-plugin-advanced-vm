@@ -1,0 +1,83 @@
+{
+  "version": "2026.11.15d",
+  "packageSHA256": "3306941215ae4f4a9e84c716a6dded545ff8d66bd104793d59c197296e12dcfa",
+  "repeatBuildMatched": true,
+  "unraid": "7.3.4",
+  "runtime": "2026.11.15d-dev",
+  "validation": {
+    "local": [
+      "Go race tests",
+      "go vet",
+      "TypeScript type check",
+      "package structure",
+      "PHP gateway and CSRF",
+      "WebGUI assets and native locales"
+    ],
+    "browserFixtureScenarios": 37,
+    "native": {
+      "driver": "private embedded libvirt",
+      "guests": [
+        "running BIOS guest with 16 MiB RAW and QCOW2 disks",
+        "Linux KVM guest with ext4 and QEMU guest agent"
+      ],
+      "passed": [
+        "--- PASS: TestNativeLinuxAgent (6.11s)",
+        "--- PASS: TestNativeLiveProtection (5.02s)",
+        "--- PASS: TestNativeCatalogueStorage (0.00s)"
+      ],
+      "observations": [
+        "Two writable disks copied and independently verified at the same libvirt backup boundary",
+        "Missing agent refused for filesystem policy",
+        "Linux guest thawed before copy and backup preserved pre-write data",
+        "Disconnect thawed the guest",
+        "Normal job engine submitted snapshot creation and pruning idempotently",
+        "Both disk maps verified after each pivot",
+        "Guest write to overlay survived retirement",
+        "Second stopped VM reference prevented cleanup",
+        "Interrupted multi-disk cleanup retained both layers and refused replay and acknowledgement",
+        "Read-only production catalogue mount check on the real SSD-backed libvirt image"
+      ]
+    }
+  },
+  "installed": {
+    "nativeManifestInstalled": true,
+    "validCacheNotRewritten": true,
+    "noopApplyPreservedContentAndTimestamp": true,
+    "configurationPoliciesUnchanged": true,
+    "nativeGatewayPassed": true,
+    "nativeCatalogs": {
+      "messages": 463,
+      "languages": [
+        "default",
+        "nl_NL",
+        "en_US",
+        "unknown fallback"
+      ],
+      "allValuesMatch": true
+    },
+    "nativeSnapshotAdapterAvailable": true,
+    "inventoryVMCount": 9,
+    "completedBackupSets": 2,
+    "allVMStatesAndDefinitionsUnchanged": true,
+    "serviceLeftRunning": true,
+    "priorBackupInventoryMatched": true,
+    "scheduleHistoryPreserved": true
+  },
+  "configuration": {
+    "statePool": "ssd-pool",
+    "backupPool": "data-pool",
+    "experimentalChanges": false,
+    "configuredLiveSchedules": 0
+  },
+  "cleanup": {
+    "privateTestDirectoriesRemoved": 19,
+    "systemDomainsCreated": 0
+  },
+  "openValidation": [
+    "Windows VSS and application consistency",
+    "other Unraid versions",
+    "physical host crash",
+    "multi-level snapshot chains and scheduled snapshot retention",
+    "bootable full-machine recovery from a live disk set"
+  ]
+}

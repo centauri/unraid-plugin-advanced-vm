@@ -1,0 +1,84 @@
+{
+  "release": "2026.11.15j",
+  "unraid": "7.3.4",
+  "packageSHA256": "f2a0c0b2d20ec722e6f73af38cdccdf2d4cf3dd58a3d6ccb69d2537203a60c47",
+  "repeatBuildMatched": true,
+  "nativeTest": {
+    "name": "TestNativeAdvancedResources",
+    "durationSeconds": 21.98,
+    "runtime": "Private libvirt, separate network namespace, disposable Linux guest with QEMU guest agent on SSD test storage.",
+    "resourceObservations": {
+      "before": {
+        "vcpus": 1,
+        "ramMiB": 512
+      },
+      "hotAddLiveAndSave": {
+        "vcpus": 2,
+        "ramMiB": 768,
+        "guestOnline128MiBBlocks": 6
+      },
+      "afterColdStart": {
+        "vcpus": 2,
+        "ramMiB": 768
+      },
+      "hotAddLiveOnly": {
+        "vcpus": 3,
+        "ramMiB": 896,
+        "guestOnline128MiBBlocks": 7
+      },
+      "savedAfterLiveOnly": {
+        "vcpus": 2,
+        "ramMiB": 768
+      }
+    },
+    "storageObservations": [
+      "RAW source retained and guest write counter continued only at the new RAW path after pivot.",
+      "Standalone QCOW2 pivoted to RAW. Both paths verified again on cold start.",
+      "Interrupted before pivot, stale revision refused, inspected cancellation retained original active and saved mapping.",
+      "Interrupted after pivot, simulated old saved mapping, repaired using fresh inspection."
+    ],
+    "temporaryTestDirectoriesRemoved": 7,
+    "limitations": [
+      "Source and destination directories in the native test used the same physical SSD pool.",
+      "Windows guest hotplug and other Unraid releases were not exercised."
+    ]
+  },
+  "gateway": {
+    "reportedSymptom": "Invalid CSRF token",
+    "initialStandardHeaderOnActualHost": "Rejected because the native prepend removed both standard inputs.",
+    "authenticatedWebGUIApplyWithPluginHeader": "No changes to save",
+    "experimentalChangesLeftEnabled": false,
+    "browserFixtureToggleAndReloadPassed": true,
+    "absentAndWrongPluginHeaderRejected": true
+  },
+  "localChecks": [
+    "go test -race ./...",
+    "go vet ./...",
+    "TypeScript typecheck",
+    "locale consistency",
+    "package, PHP gateway and asset checks",
+    "47 Playwright tests passed"
+  ],
+  "installation": {
+    "nativeManifestInstalled": true,
+    "validCacheNotRewritten": true,
+    "configurationPreserved": true,
+    "noopApplyPreservedContentAndTimestamp": true,
+    "inventoryVMCount": 9,
+    "completedBackupSets": 2,
+    "allVMStatesAndDefinitionsUnchanged": true,
+    "priorBackupInventoryMatched": true,
+    "scheduleHistoryPreserved": true,
+    "serviceLeftRunning": true,
+    "nativeCatalogs": {
+      "messages": 606,
+      "languages": [
+        "default",
+        "nl_NL",
+        "en_US",
+        "unknown fallback"
+      ],
+      "allValuesMatch": true
+    }
+  }
+}

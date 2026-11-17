@@ -1,0 +1,141 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+
+flavor=${1:-}
+[[ $flavor == legacy || $flavor == guarded ]] || exit 64
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]] || exit 64
+[[ -f /lab/grow-kernel && -f /lab/grow-initrd.gz && -S /run/unraid-advanced-vm/api.sock ]] || exit 64
+pool=/mnt/ssd-pool
+awk '$5=="/mnt/ssd-pool" && / - btrfs \/dev\/vdb /{found=1} END{exit !found}' /proc/self/mountinfo
+real=/usr/bin/virsh
+[[ $flavor == legacy ]] || real=/usr/bin/virsh.native
+socket=/run/unraid-advanced-vm/api.sock
+serial=/run/growth-guest.log
+trap 'echo "DISK_FAIL $flavor line=$LINENO"; tail -5 "$serial" 2>/dev/null || true; exit 1' ERR
+
+get() {
+    curl -fsS --max-time 30 --unix-socket "$socket" "http://localhost/v1?resource=$1"
+}
+request() {
+    curl -sS --max-time 60 --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1
+}
+plan() {
+    jq -nc --arg vm "$id" --arg size "$1" \
+        '{action:"plan",change:{kind:"disk.grow",vmId:$vm,mode:"live",target:"vda",value:$size}}' | request
+}
+submit() {
+    jq -c '{action:"submit",planId:.id,key:.id}' | request | jq -er .id
+}
+wait_job() {
+    local job=$1 record state attempt
+    for ((attempt=0; attempt<90; attempt++)); do
+        record=$(get tasks | jq -ce --arg id "$job" '.[]|select(.id==$id)')
+        state=$(jq -r '.state' <<<"$record")
+        case $state in
+            queued|running|verifying) sleep .3 ;;
+            *) echo "$record"; return 0 ;;
+        esac
+    done
+    return 1
+}
+expect_guest() {
+    local pattern=$1 attempt line
+    for ((attempt=0; attempt<240; attempt++)); do
+        if [[ -f $serial ]]; then
+            if grep -aq GROW_GUEST_FAIL "$serial"; then return 1; fi
+            if line=$(grep -aoE "$pattern" "$serial" | tail -1); then echo "$line"; return 0; fi
+        fi
+        sleep .25
+    done
+    return 1
+}
+wait_for_stop() {
+    local attempt
+    for ((attempt=0; attempt<80; attempt++)); do
+        if [[ $("$real" domstate "$id") == 'shut off' ]]; then return 0; fi
+        sleep .25
+    done
+    return 1
+}
+check_race() {
+    local preview job attempt record
+    preview=$(plan 83886080)
+    jq -e '.before.capacity=="67108864"' <<<"$preview" >/dev/null
+    printf '%s\n' "$id" >/run/grow-arm
+    job=$(submit <<<"$preview")
+    for ((attempt=0; attempt<240; attempt++)); do
+        [[ ! -f /run/grow-ready ]] || break
+        sleep .03
+    done
+    [[ $(cat /run/grow-ready) == "$id" ]]
+    "$real" blockresize "$id" vda 100663296B --extend
+    expect_guest 'GROW_IO bytes=100663296 seq=[0-9]+'
+    touch /run/grow-release
+    record=$(wait_job "$job")
+    jq -e '.state=="recovery_required"' <<<"$record" >/dev/null
+    [[ $(cat /run/grow-command-exit) =~ ^[1-9][0-9]*$ ]]
+    grep -Eq "would shrink it from '100663296' to '83886080' bytes" /run/grow-command-error
+    echo "DISK_RACE $format $(jq -c '{state,stage,code}' <<<"$record")"
+    rm -f /run/grow-{arm,ready,release,command-exit,command-error}
+}
+
+[[ -z $("$real" list --all --uuid) ]]
+echo "DISK_PLATFORM $flavor libvirt=$("$real" --version) qemu=$(qemu-system-x86_64 --version | head -1)"
+for format in raw qcow2; do
+    id=$(cat /proc/sys/kernel/random/uuid)
+    work="$pool/growth-$flavor-$format"
+    mkdir -m700 "$work"
+    disk="$work/image.$format"
+    qemu-img create -q -f "$format" "$disk" 32M
+    qemu-io -f "$format" -c 'write -P 0x5a 1M 512' -c 'write -P 0xa5 30M 512' "$disk" >/dev/null
+    cat >/run/grow.xml <<EOF
+<domain type='kvm'>
+  <name>Grow-$format</name><uuid>$id</uuid><memory unit='MiB'>256</memory><vcpu>1</vcpu>
+  <os><type arch='x86_64' machine='pc'>hvm</type><kernel>/lab/grow-kernel</kernel>
+    <initrd>/lab/grow-initrd.gz</initrd><cmdline>console=ttyS0 panic=0 avm_verify=0</cmdline></os>
+  <features><acpi/><apic/></features>
+  <devices>
+    <disk type='file' device='disk'><driver name='qemu' type='$format'/>
+      <source file='$disk'/><target dev='vda' bus='virtio'/></disk>
+    <serial type='file'><source path='$serial' append='off'/><target port='0'/></serial>
+  </devices>
+</domain>
+EOF
+    "$real" define /run/grow.xml
+    "$real" start "$id"
+    expect_guest 'GROW_IO bytes=33554432 seq=[0-9]+'
+    vm=$(get vms | jq -ce --arg id "$id" '.[]|select(.uuid==$id and .state=="running")')
+    if [[ $flavor == legacy ]]; then
+        jq -e '.capabilities["disk.grow"].available==false' <<<"$vm" >/dev/null
+        plan 67108864 | jq -e '.id==null and (.error|contains("guarded grow-only"))' >/dev/null
+        "$real" blockresize "$id" vda 67108864B
+    else
+        jq -e '.capabilities["disk.grow"].available==true' <<<"$vm" >/dev/null
+        preview=$(plan 67108864)
+        jq -e '.id and .before.capacity=="33554432"' <<<"$preview" >/dev/null
+        job=$(submit <<<"$preview")
+        wait_job "$job" | jq -e '.state=="succeeded"' >/dev/null
+    fi
+    expect_guest 'GROW_IO bytes=67108864 seq=[0-9]+'
+    if [[ $flavor == legacy ]]; then
+        "$real" blockresize "$id" vda 100663296B
+        plan 83886080 | jq -e '.id==null and (.error|contains("guarded grow-only"))' >/dev/null
+    else
+        plan 33554432 | jq -e '.id==null and (.error|contains("shrinking is forbidden"))' >/dev/null
+        check_race
+    fi
+    expect_guest 'GROW_IO bytes=100663296 seq=[0-9]+'
+    [[ $("$real" domblkinfo "$id" vda | awk '/Capacity:/{print $2}') == 100663296 ]]
+    expect_guest 'GROW_STOP seq=[0-9]+'
+    wait_for_stop
+    [[ $(qemu-img info -f "$format" --output=json "$disk" | jq -r '."virtual-size"') == 100663296 ]]
+    sed 's/avm_verify=0/avm_verify=1/' /run/grow.xml >/run/cold.xml
+    "$real" define /run/cold.xml
+    "$real" start "$id"
+    expect_guest 'GROW_COLD bytes=100663296 validSequence=[0-9]+ sentinels=4'
+    wait_for_stop
+    "$real" undefine "$id"
+    echo "DISK_PASS $flavor $format guestIO=true coldReadback=true"
+done

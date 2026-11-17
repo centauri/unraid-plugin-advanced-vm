@@ -1,0 +1,113 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Runs only in the private Unraid simulator. Boot twice with the same data disk.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+[[ $(hostname) == avm-history-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]]
+[[ -z $(ip route show default) && $(findmnt -n -T /mnt/ssd-pool -o SOURCE) == /dev/vdb ]]
+trap 'echo "HISTORY_TEST_FAIL line=$LINENO"; tail -12 /run/guest.log 2>/dev/null || true' ERR
+pool=/mnt/ssd-pool
+id=$(cat /lab/guest-id)
+db=$pool/state/history.sqlite
+bootid=$(cat /proc/sys/kernel/random/boot_id)
+get(){ curl -fsS --max-time 30 --unix-socket /run/unraid-advanced-vm/api.sock "http://localhost/v1?resource=$1"; }
+range(){ get "metric-range&vmId=$id&window=$1&source=${2:-all}"; }
+get settings | jq -e '.historyFlushHours == 12 and .history'
+if grep -qw avm_history=2 /proc/cmdline; then
+    [[ $(cat "$pool/first-boot") != "$bootid" ]]
+    get settings | jq -e '.monitoring == false'
+    [[ $(get metrics | jq '.samples|length') == 0 ]]
+    before=$(sha256sum "$db")
+    for period in 1h 24h 7d; do
+        range "$period" >/run/window.json
+        expected=$(case $period in 1h) echo 1;; 24h) echo 2;; 7d) echo 3;; esac)
+        # Each unique group is separated by 13 hours. Compare the recovered
+        # timestamps to real, persisted observations from the first boot.
+        n=0
+        while read -r stamp; do
+            if jq -e --arg s "$stamp" 'any(.samples[]; .at==$s)' /run/window.json >/dev/null; then n=$((n+1)); fi
+        done <"$pool/markers-$period"
+        [[ $n == "$expected" ]]
+        jq -e --arg id "$id" '(.poolUnavailable|not) and (.samples|length>0) and all(.samples[]; (.data|keys)==[$id])' /run/window.json >/dev/null
+        echo "BROWSER_RANGE $period $(base64 -w0 /run/window.json)"
+        echo "RECOVERED $period groups=$n observations=$(jq '.samples|length' /run/window.json)"
+        [[ $(range "$period" tail | jq '.samples|length') == 0 ]]
+    done
+    [[ "$before" == "$(sha256sum "$db")" ]]
+    echo "POST_REBOOT_RANGE_PASS separate kernel, empty RAM, identical database SHA256, default 12h"
+    exit 0
+fi
+grep -qw avm_history=1 /proc/cmdline
+[[ ! -e $db && -z $(virsh list --all --uuid) ]]
+echo "$bootid" >"$pool/first-boot"
+guest=/run/inner
+mkdir -p "$guest"/{dev,proc,sys,etc,bin,modules,run,var/run,tmp}
+for cmd in bash mount insmod sleep ip hostname qemu-ga; do
+    path=$(type -P "$cmd")
+    cp -L "$path" "$guest/bin/$cmd"
+    while read -r lib; do cp --parents -L "$lib" "$guest"; done < <(ldd "$path" | awk '{for(i=1;i<=NF;i++) if($i ~ /^\//) print $i}')
+done
+cp /lab/guestmods/*.ko "$guest/modules"
+printf 'ID=avmtest\nNAME="AVM Test Guest"\nPRETTY_NAME="AVM Test Guest 1"\nVERSION_ID=1\n' >"$guest/etc/os-release"
+cat >"$guest/init" <<'INNER'
+#!/bin/bash
+set -e
+export PATH=/bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+exec >/dev/ttyS0 2>&1
+for m in /modules/*.ko; do insmod "$m"; done
+hostname history-guest
+ip link set lo up
+ip link add lab0 type dummy
+ip link set lab0 up
+ip addr add 192.0.2.31/24 dev lab0
+ip -6 addr add 2001:db8::31/64 dev lab0
+for i in {1..100}; do
+  for port in /sys/class/virtio-ports/*; do
+    [[ -r $port/name ]] || continue
+    read -r label <"$port/name"
+    if [[ $label == org.qemu.guest_agent.0 && -c /dev/${port##*/} ]]; then
+      echo "INNER_AGENT_START ${port##*/}"
+      exec qemu-ga -m virtio-serial -p "/dev/${port##*/}" -t /tmp -f /run/agent.pid
+    fi
+  done
+  sleep .1
+done
+echo "No named agent port. Available devices: " /dev/vport* /sys/class/virtio-ports/* /sys/bus/virtio/devices/* /sys/bus/pci/devices/* 
+exec sleep 3600
+INNER
+chmod 0755 "$guest/init"
+(cd "$guest" && find . -print0 | cpio --null -o -H newc --quiet | gzip -1) >/lab/agent-initrd
+cat >/run/history-domain.xml <<XML
+<domain type='kvm'><name>History test guest</name><uuid>$id</uuid><memory unit='MiB'>384</memory><vcpu>1</vcpu>
+<features><acpi/><apic/></features><os><type arch='x86_64' machine='pc'>hvm</type><kernel>/lab/grow-kernel</kernel><initrd>/lab/agent-initrd</initrd><cmdline>console=ttyS0 rdinit=/init panic=1</cmdline></os>
+<devices><serial type='file'><source path='/run/guest.log'/><target port='0'/></serial>
+<channel type='unix'><target type='virtio' name='org.qemu.guest_agent.0'/></channel></devices></domain>
+XML
+virsh define /run/history-domain.xml
+virsh start "$id"
+for i in {1..45}; do
+    get "guest-details&vmId=$id" >/run/ga.json
+    jq -e '.hostname=="history-guest"' /run/ga.json >/dev/null && break
+    sleep 1
+done
+cat /run/ga.json
+virsh guestinfo "$id" --hostname --os --interface || true
+jq -e '.hostname=="history-guest" and .os=="AVM Test Guest 1" and (.kernel|length>0) and any(.interfaces[]; .name=="lab0" and (.addresses|index("192.0.2.31/24"))!=null and (.addresses|index("2001:db8::31/64"))!=null)' /run/ga.json
+echo GUEST_AGENT_PASS
+# Accelerate only this networkless test kernel. The daemon still uses 12h.
+for i in {1..35}; do [[ $(range 1h tail | jq '.samples|length') -ge 2 ]] && break; sleep 1; done
+[[ ! -e $db && $(range 1h tail | jq '.samples|length') -ge 2 ]]
+echo NO_EARLY_POOL_WRITE
+for jump in 1 2; do
+    date -u -s "@$(( $(date +%s) + 13*3600 ))" >/dev/null
+    for i in {1..35}; do [[ -s $db && $(range 1h tail | jq '.samples|length') -ge 1 ]] && break; sleep 1; done
+    [[ -s $db && $(range 1h tail | jq '.samples|length') -ge 1 ]]
+done
+for period in 1h 24h 7d; do
+    get "history&vmId=$id" | jq -e '.samples|length>=4' >/dev/null
+    range "$period" | jq -r '.samples[].at' | awk 'substr($0,1,13)!=last {last=substr($0,1,13); stamp=$0; if(NR>1) print previous} {previous=$0} END{if(NR) print previous}' >"$pool/markers-$period"
+done
+echo "PERSISTED_POOL first boot, two elapsed write intervals"

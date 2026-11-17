@@ -1,0 +1,182 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Run only inside the isolated, uplink-free Unraid acceptance VM.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]]
+[[ -z $(virsh list --all --uuid) && -z $(ip route show default) ]]
+trap 'echo "ATTACH_LAB_FAIL line=$LINENO"; tail -20 /run/net-guest.log 2>/dev/null || true' ERR
+id=$(cat /proc/sys/kernel/random/uuid)
+flat=52:54:00:42:01:10
+access=52:54:00:42:01:23
+direct=52:54:00:42:01:33
+ip link add br-flat type bridge
+ip link add br-vlan type bridge vlan_filtering 1
+ip link set br-flat up
+ip link set br-vlan up
+for seg in 10 23 77; do
+    ip netns add "peer-$seg"
+    ip link add "port-$seg" type veth peer name peer
+    ip link set peer netns "peer-$seg"
+    if [[ $seg == 10 ]]; then
+        ip link set "port-$seg" master br-flat
+    else
+        ip link set "port-$seg" master br-vlan
+        /usr/sbin/bridge vlan del dev "port-$seg" vid 1
+        /usr/sbin/bridge vlan add dev "port-$seg" vid "$seg" pvid untagged
+    fi
+    ip link set "port-$seg" up
+    ip -n "peer-$seg" link set peer up
+    subnet=$seg; [[ $seg != 77 ]] || subnet=23
+    ip -n "peer-$seg" address add "192.0.$subnet.$seg/24" dev peer
+done
+# A private VLAN trunk with an independent peer beyond the host macvtap.
+ip netns add trunk
+ip link add uplink type veth peer name trunkpeer
+ip link set trunkpeer netns trunk
+ip link set uplink up
+ip -n trunk link set trunkpeer up
+ip link add link uplink name uplink.23 type vlan id 23
+ip link set uplink.23 up
+ip -n trunk link add link trunkpeer name peer.23 type vlan id 23
+ip -n trunk link set peer.23 up
+ip -n trunk address add 192.0.33.1/24 dev peer.23
+
+guest=/run/attach-init
+mkdir -p "$guest"/{dev,proc,sys,bin,modules}
+for cmd in bash mount insmod ip sleep; do
+    path=$(type -P "$cmd")
+    cp -L "$path" "$guest/bin/$cmd"
+    while read -r lib; do cp --parents -L "$lib" "$guest"; done < <(ldd "$path" | awk '{for(i=1;i<=NF;i++) if($i ~ /^\//) print $i}')
+done
+cp /lab/nicmodules/*.ko "$guest/modules/"
+cat >"$guest/init" <<'GUEST'
+#!/bin/bash
+set -e
+export PATH=/bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+exec >/dev/ttyS0 2>&1
+for module in /modules/*.ko; do insmod "$module"; done
+ip link set lo up
+echo ATTACH_GUEST_READY
+declare -A seen
+while true; do
+    for path in /sys/class/net/*; do
+        read -r mac <"$path/address" || continue
+        [[ -z ${seen[$mac]:-} ]] || continue
+        case "$mac" in
+            52:54:00:42:01:10) subnet=10;;
+            52:54:00:42:01:23) subnet=23;;
+            52:54:00:42:01:33) subnet=33;;
+            *) continue;;
+        esac
+        nic=${path##*/}
+        ip link set "$nic" up
+        ip address add "192.0.$subnet.2/24" dev "$nic"
+        seen[$mac]=1
+        echo "GUEST_NIC $mac $nic"
+    done
+    sleep .25
+done
+GUEST
+chmod 0755 "$guest/init"
+(cd "$guest" && find . -print0 | cpio --null -o -H newc --quiet | gzip -1) >/lab/attach-initrd
+cat >/run/attach-vm.xml <<XML
+<domain type='kvm'><name>Adapter attachment lab</name><uuid>$id</uuid><memory unit='MiB'>384</memory><vcpu>1</vcpu>
+<features><acpi/><apic/></features><os><type arch='x86_64' machine='pc'>hvm</type><kernel>/lab/grow-kernel</kernel><initrd>/lab/attach-initrd</initrd><cmdline>console=ttyS0 rdinit=/init panic=1</cmdline></os>
+<devices><controller type='pci' index='0' model='pci-root'/><serial type='file'><source path='/run/net-guest.log'/><target port='0'/></serial></devices></domain>
+XML
+start_guest(){
+    : >/run/net-guest.log
+    virsh start "$id"
+    for i in {1..240};do grep -aq ATTACH_GUEST_READY /run/net-guest.log && return 0; sleep .25;done
+    return 1
+}
+virsh define --validate /run/attach-vm.xml
+start_guest
+socket=/run/unraid-advanced-vm/api.sock
+get(){ curl -fsS --max-time 30 --unix-socket "$socket" "http://localhost/v1?resource=$1"; }
+post(){ curl -sS --max-time 30 --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+inventory(){ get vms | jq -ce --arg id "$id" '.[]|select(.uuid==$id)'; }
+slot(){ inventory | jq -er '(.active.nicSlots // .saved.nicSlots) as $live | [.saved.nicSlots[] | select(. as $s | $live|index($s))][0]'; }
+plan(){
+    jq -nc --arg id "$id" --arg mode "$1" --arg mac "$2" --arg type "$3" --arg dest "$4" --argjson vlan "$5" --arg slot "$6" '{action:"plan",change:{kind:"nic.attach",vmId:$id,mode:$mode,target:$mac,value:$dest,extra:$slot,networkType:$type,accessVLAN:$vlan}}' | post
+}
+execute(){
+    local p=$1 response job j
+    jq -e .id <<<"$p" >/dev/null || { echo "$p";return 1; }
+    response=$(jq -c '{action:"submit",planId:.id,key:.id}' <<<"$p" | post)
+    job=$(jq -er .id <<<"$response") || { echo "$response";return 1; }
+    for i in {1..100};do
+        j=$(get tasks | jq -ce --arg job "$job" '.[]|select(.id==$job)')
+        case $(jq -r .state <<<"$j") in
+            succeeded) jq -e --arg m "$(jq -r .change.mode <<<"$p")" '.liveVerified==($m!="config") and .savedVerified==($m!="live")' <<<"$j" >/dev/null; return;;
+            queued|running|verifying) sleep .2;;
+            *) echo "$j"; virsh domiflist "$id"; ip -details link; return 1;;
+        esac
+    done
+    return 1
+}
+link_up(){
+    local p
+    p=$(jq -nc --arg id "$id" --arg mac "$1" '{action:"plan",change:{kind:"nic.link",vmId:$id,mode:"live",target:$mac,value:"up"}}' | post)
+    execute "$p"
+}
+reachable(){
+    local ns=$1 dest=$2
+    for i in {1..12};do ip netns exec "$ns" ping -q -n -c1 -W1 "$dest" >/dev/null && return 0; done
+    return 1
+}
+blocked(){ ! ip netns exec "$1" ping -q -n -c2 -W1 "$2" >/dev/null; }
+present(){
+    inventory | jq -e --arg mac "$1" --argjson live "$2" --argjson saved "$3" '([.active.nics[]?|select(.mac==$mac)]|length)==$live and ([.saved.nics[]?|select(.mac==$mac)]|length)==$saved' >/dev/null
+}
+# Removal acceptance sources this file for the same guarded guest, API and peers.
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+first=$(virsh domid "$id")
+free=$(slot)
+plan live "$access" bridge br-flat 23 "$free" | jq -e '.error and (.id|not)'
+plan live "$access" bridge br-vlan 4095 "$free" | jq -e '.error and (.id|not)'
+plan live "$direct" direct uplink.23 23 "$free" | jq -e '.error and (.id|not)'
+plan both "$direct" direct uplink.23 0 0000:ff:00.0 | jq -e '.error and (.id|not)'
+[[ $(get tasks | jq length) == 0 ]]
+execute "$(plan live "$flat" bridge br-flat 0 "$free")"
+present "$flat" 1 0
+blocked peer-10 192.0.10.2
+link_up "$flat"
+reachable peer-10 192.0.10.2
+echo 'LIVE_FLAT_TRAFFIC_VERIFIED'
+execute "$(plan both "$access" bridge br-vlan 23 "$(slot)")"
+present "$access" 1 1
+blocked peer-23 192.0.23.2
+link_up "$access"
+reachable peer-23 192.0.23.2
+blocked peer-77 192.0.23.2
+echo 'LIVE_AND_SAVED_ACCESS_VLAN_ISOLATION_VERIFIED'
+execute "$(plan both "$direct" direct uplink.23 0 "$(slot)")"
+present "$direct" 1 1
+blocked trunk 192.0.33.2
+link_up "$direct"
+reachable trunk 192.0.33.2
+[[ $(virsh domid "$id") == "$first" ]]
+echo 'LIVE_AND_SAVED_MACVTAP_TAGGED_TRAFFIC_SAME_BOOT'
+virsh destroy "$id"
+start_guest
+present "$flat" 0 0
+present "$access" 1 1
+present "$direct" 1 1
+for mac in "$access" "$direct";do
+    [[ $(virsh domif-getlink "$id" "$mac" | awk '{print $NF}') == down ]]
+    link_up "$mac"
+done
+reachable peer-23 192.0.23.2
+blocked peer-77 192.0.23.2
+reachable trunk 192.0.33.2
+extra=52:54:00:42:01:44
+execute "$(plan config "$extra" direct uplink.23 0 "$(slot)")"
+present "$extra" 0 1
+virsh destroy "$id"; start_guest
+present "$extra" 1 1
+echo 'PERSISTENCE_AND_NEXT_START_VERIFIED'

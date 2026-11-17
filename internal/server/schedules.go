@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: GPL-2.0-only
+package server
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+	"unraid-advanced-vm/internal/host"
+	"unraid-advanced-vm/internal/model"
+	"unraid-advanced-vm/internal/scheduler"
+)
+
+func (a *API) RunSchedules(ctx context.Context) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		a.mu.Lock()
+		tickCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		e := a.tickSchedules(tickCtx, time.Now().UTC())
+		cancel()
+		a.scheduleError = ""
+		if e != nil {
+			a.scheduleError = e.Error()
+		}
+		a.mu.Unlock()
+	}
+}
+func (a *API) tickSchedules(ctx context.Context, now time.Time) error {
+	s := a.Settings.Get()
+	if a.draining {
+		return nil
+	}
+	if len(s.BackupSchedules)+len(s.SnapshotSchedules) == 0 {
+		if a.schedules != nil {
+			a.schedules.Store.Close()
+			a.schedules = nil
+		}
+		return nil
+	}
+	if !a.Compatible {
+		return errors.New("scheduler requires a supported Unraid host")
+	}
+	if a.schedules == nil || a.schedulePool != s.StateDirectory {
+		store, e := scheduler.Open(s.StateDirectory)
+		if e != nil {
+			return e
+		}
+		if a.schedules != nil {
+			a.schedules.Store.Close()
+		}
+		a.schedulePool = s.StateDirectory
+		a.schedules = &scheduler.Runner{Store: store, Dispatch: a.dispatchSchedule, OnSkip: func(spec scheduler.Spec, run scheduler.Run) {
+			topic := "Backup"
+			if spec.IsSnapshot() {
+				topic = "Snapshot"
+			}
+			a.notices.Offer(host.Notice{Event: "Advanced VM " + model.Revision(run.Key)[:32], Subject: topic + " schedule skipped", Description: "Open schedule activity in Advanced VM for the reason.", Severity: "warning"})
+		}, Lookup: func(key string) (string, error) {
+			if e := a.ensure(); e != nil {
+				return "", e
+			}
+			j, e := a.engine.Store.ByKey(key)
+			return j.ID, e
+		}}
+	}
+	paused := ""
+	if !s.Enabled {
+		paused = "Service is disabled."
+	} else if !s.AllowChanges {
+		paused = "Experimental VM changes are disabled."
+	}
+	return a.schedules.Tick(ctx, s.Schedules(), now, paused)
+}
+
+// Only complete captures may use the VM's explicit downtime policy.
+func (a *API) scheduledChange(ctx context.Context, spec scheduler.Spec, due time.Time) (model.Change, error) {
+	change, err := spec.Occurrence(due)
+	if err != nil || change.Kind != "backup.complete" || a.Settings.Get().BackupShutdownSeconds[change.VMID] == 0 {
+		return change, err
+	}
+	state, err := a.Virt.Call(ctx, "--readonly", "domstate", change.VMID)
+	if err == nil && strings.TrimSpace(string(state)) == "running" {
+		change.Mode = "graceful-full"
+	}
+	return change, err
+}
+func (a *API) dispatchSchedule(ctx context.Context, spec scheduler.Spec, run scheduler.Run) (string, error) {
+	if e := a.ensure(); e != nil {
+		return "", e
+	}
+	if a.engine.Busy() {
+		return "", errors.New("Another task is active; this occurrence is skipped.")
+	}
+	change, e := a.scheduledChange(ctx, spec, run.Due)
+	if e != nil {
+		return "", e
+	}
+	plan, e := a.engine.Preview(ctx, change)
+	if e != nil {
+		return "", e
+	}
+	if time.Now().Before(run.Due) || time.Since(run.Due) >= time.Minute {
+		return "", errors.New("Schedule review exceeded its admission window; skipped.")
+	}
+	if e = ctx.Err(); e != nil {
+		return "", e
+	}
+	job, e := a.engine.Submit(ctx, plan.ID, run.Key)
+	return job.ID, e
+}
+func (a *API) scheduleStatus() (any, error) {
+	states := []scheduler.State{}
+	runs := []scheduler.Run{}
+	s := a.Settings.Get()
+	paused := ""
+	if !s.Enabled {
+		paused = "Service is disabled."
+	} else if !s.AllowChanges {
+		paused = "Experimental VM changes are disabled."
+	}
+	if a.schedules != nil && a.schedulePool == s.StateDirectory {
+		var e error
+		runs, e = a.schedules.Store.Runs(false)
+		if e != nil {
+			return nil, e
+		}
+		for _, spec := range s.Schedules() {
+			state, e := a.schedules.Store.Get(spec.Slot())
+			if e == nil {
+				state.VMID = spec.VMID
+				if spec.IsSnapshot() {
+					state.Kind = "snapshot"
+				}
+				states = append(states, state)
+			}
+		}
+	}
+	return map[string]any{"snapshotWritable": a.snapshotWritable(), "states": states, "runs": runs, "error": a.scheduleError, "paused": paused, "initialized": a.schedules != nil && a.schedulePool == s.StateDirectory}, nil
+}

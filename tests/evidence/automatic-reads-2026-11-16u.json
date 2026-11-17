@@ -1,0 +1,18 @@
+{
+  "release": "2026.11.16u",
+  "packageSHA256": "ffd58b1498d5d36682a16268cf44b4a32585d76ed8e581a3f61e09adc96b8b78",
+  "host": "Unraid 7.3.4",
+  "tests": [
+    "86 Chromium cases passed",
+    "Go race, vet, TypeScript, locale, packaging and PHP gateway checks passed"
+  ],
+  "browser": {
+    "nativeWebGUI": "Selecting a running Linux VM displayed guest hostname, operating system and kernel fields automatically on the Overview."
+  },
+  "verified": [
+    "Guest refresh pauses in a hidden tab and stops after leaving the VM overview.",
+    "With monitoring disabled guest details load once per visit.",
+    "RAM log polling stops when leaving diagnostics. Opening diagnostics does not submit a change.",
+    "The native installation preserved VM definition, disk chain, snapshot catalogue and saved settings."
+  ]
+}

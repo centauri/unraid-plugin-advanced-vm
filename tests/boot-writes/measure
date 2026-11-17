@@ -1,0 +1,48 @@
+#!/bin/bash
+set -Eeuo pipefail
+trap 'echo "FLASH_FAIL $mode line=$LINENO"' ERR
+[[ $(hostname) == avm-flash-lab && $(findmnt -no SOURCE -T /boot) == /dev/sda && $(findmnt -no FSTYPE -T /boot) == vfat && $(findmnt -no SOURCE -T /mnt/ssd-pool/state) == /dev/vdb ]]
+socket=/run/unraid-advanced-vm/api.sock
+settings=/boot/config/plugins/unraid-advanced-vm/settings.json
+id=$(cat /lab/guest-id)
+get(){ curl -fsS --max-time 30 --unix-socket "$socket" "http://localhost/v1?resource=$1"; }
+apply(){ curl -fsS --max-time 30 --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+get settings | jq -e --arg mode "$mode" '.enabled and .monitoring==($mode!="disabled") and .history==($mode=="history") and .sampleSeconds==60' >/dev/null
+cat >/run/dom.xml <<EOF
+<domain type="kvm"><name>Flash test fixture</name><uuid>$id</uuid><memory unit="MiB">64</memory><vcpu>1</vcpu><os><type arch="x86_64">hvm</type></os></domain>
+EOF
+virsh define /run/dom.xml >/dev/null; virsh start "$id" --paused >/dev/null
+writes(){ awk '{print $5,$7,$12,$14}' /sys/class/block/sda/stat; }
+up(){ cut -d. -f1 /proc/uptime; }
+sync -f /boot; before=$(writes)
+dd if=/dev/urandom of=/boot/lab-control bs=4096 count=2 conv=fsync status=none
+sync -f /boot; after=$(writes); [[ $before != "$after" ]]; rm /boot/lab-control; sync -f /boot
+identity(){ stat -c '%i %s %y %z' "$settings"; sha256sum "$settings"; }
+base=$(writes); orig=$(identity); pid=$(cat /run/unraid-advanced-vm/daemon.pid)
+start=$(up); utc=$(date -u +%FT%TZ)
+echo "FLASH_START mode=$mode utc=$utc monotonic=$start calibration=passed counters=$base"
+n=0; lastAt=''; 
+while :; do
+ elapsed=$(( $(up)-start ))
+ get settings | jq -c '{action:"settings.apply",revision:.revision,settings:del(.revision)}' | apply | jq -e '.changed==false' >/dev/null
+ n=$((n+1))
+ sync -f /boot
+ [[ $(identity) == "$orig" && $(writes) == "$base" && $(cat /run/unraid-advanced-vm/daemon.pid) == "$pid" ]]
+ if (( elapsed>=120 )); then
+  metrics=$(get metrics)
+  if [[ $mode == disabled ]]; then jq -e '.enabled==false and (.samples|length)==0' <<<"$metrics" >/dev/null
+  else
+   lastAt=$(jq -er --arg id "$id" '.samples[-1] | select((.data[$id]|length)>0) | .at' <<<"$metrics")
+   age=$(( $(date +%s)-$(date -d "$lastAt" +%s) )); (( age>=0 && age<=150 ))
+  fi
+ fi
+ if [[ $mode == history && $elapsed -ge 540 ]]; then
+  get "history&vmId=$id" | jq -e '.samples|length>0' >/dev/null
+ elif [[ $mode != history ]]; then [[ ! -e /mnt/ssd-pool/state/history.sqlite ]]; fi
+ if (( n==1 || n==4 || n%30==0 || elapsed>=86400 )); then
+  echo "FLASH_OBSERVATION mode=$mode elapsed=$elapsed noOp=$n counters=$base lastMetric=${lastAt:-none}"
+ fi
+ if (( elapsed>=86400 )); then break; fi
+ sleep 60
+done
+echo "FLASH_PASS mode=$mode elapsed=$elapsed noOp=$n utc=$(date -u +%FT%TZ) deltaWrites=0 deltaSectors=0 unchangedSettings=true"

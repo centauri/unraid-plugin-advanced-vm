@@ -1,0 +1,92 @@
+{
+  "beta": "2026.11.15n",
+  "date": "2026-11-15",
+  "packageSHA256": "98f7ab7fe99c72fda38149f8ab90a7cbf02ba71673b1536b440f610cf2979768",
+  "installedBaseline": {
+    "version": "2026.11.15m",
+    "daemon": "2026.11.15m-dev",
+    "unraid": "7.3.4",
+    "packageSHA256": "bf960b0b44a7fcac7b7a8b5015734bca73cae8d7ad53a69de1aa0524ffb08af7",
+    "vmStatesAndDefinitionsPreserved": 9,
+    "completedBackupSetsPreserved": 2,
+    "taskRecordsPreserved": 2,
+    "scheduleRecordsAndSettingsPreserved": true
+  },
+  "nativeTest": {
+    "case": "TestNativeUEFITPMRecovery",
+    "fixture": "AVM_BACKUP_RECOVERY=1, embedded libvirt with separate registry and network namespace on Unraid 7.3.4. Disposable Linux guest with QEMU guest agent, UEFI and swtpm 2.0.",
+    "libvirt": "12.2.0",
+    "qemu": "10.2.3",
+    "exit": 0,
+    "seconds": 140.11,
+    "observations": [
+      "Guest ignored first shutdown; timeout kept original running instance and created no backup",
+      "Journal interruption left the guest stopped. Inspection found no backup; manual restart invalidated the old instance review",
+      "BACKUP_COMPLETED",
+      "Downtime denied by default, revoked preview rejected, graceful shutdown, full capture and new running instance verified",
+      "RESTORE_STAGED",
+      "Interruption before define retained previous registration; inspection identified it and refused stage replay",
+      "RESTORE_STAGED",
+      "RESTORE_DEFINED",
+      "RESTORE_STAGED",
+      "RESTORE_DEFINED",
+      "Original disk, NVRAM and TPM state passed SHA-256 comparison after both restored guests booted",
+      "Existing and missing original registration recovered, both boots verified UEFI variable and TPM-sealed secret"
+    ]
+  },
+  "localChecks": {
+    "goTestRace": "passed",
+    "goVet": "passed",
+    "typescript": "passed",
+    "localizationAndGateway": "passed",
+    "browserTestsPassed": 53,
+    "reproduciblePackage": "Two builds produced the same SHA-256. Static Linux amd64 ELF and package permissions verified."
+  },
+  "metricSourcesObserved": {
+    "nativeUnraid": {
+      "enabled": true,
+      "intervalSeconds": 3,
+      "provider": "WebGUI libvirt-PHP bulk domain statistics"
+    },
+    "advancedVM": {
+      "enabled": true,
+      "intervalSeconds": 60,
+      "provider": "local libvirt, virsh domstats by UUID",
+      "historyEnabled": false,
+      "externalTelemetry": false
+    }
+  },
+  "limits": [
+    "The native power test used the QEMU guest agent. ACPI-only operation and Windows original-UUID/BitLocker recovery require separate guest tests.",
+    "Power and registration interruption tests inject checkpoint failures. They do not remove physical host power.",
+    "Scheduler mode selection was tested locally. A timed native scheduler run with a production policy was not part of this test."
+  ],
+  "nativeInstall": {
+    "authorizedBackupShutdownVMCount": 0,
+    "installedBinaryAndWebAssetsMatchPackage": true,
+    "configurationPreserved": true,
+    "noopApplyPreservedContentAndTimestamp": true,
+    "inventoryVMCount": 9,
+    "completedBackupSets": 2,
+    "retainedRecoveryTasks": 2,
+    "scheduleHistoryPreserved": true,
+    "allVMStatesAndDefinitionsUnchanged": true,
+    "nativeGatewayPassed": true,
+    "nativeCatalogs": {
+      "messages": 667,
+      "languages": [
+        "default",
+        "nl_NL",
+        "en_US",
+        "unknown fallback"
+      ],
+      "allValuesMatch": true
+    },
+    "serviceLeftRunning": true,
+    "deployedPreview": {
+      "gracefulBackupDeniedWithoutPermission": true,
+      "originalUUIDStagingPreviewForExistingSet": "unrecognized VNC console setting",
+      "submittedJobs": 0
+    }
+  }
+}

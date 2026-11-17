@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-2.0-only
+import fs from 'node:fs';
+import ts from 'typescript';
+const key = text => text.replace(/&amp;|[?{}|&~!\[\]()/\\:*^."']|<.+?\/?>/g,'').replace(/^(null|yes|no|true|false|on|off|none)$/i,'$1.').replace(/  +/g,' ');
+const lower = new Set(['running','shut off','paused','queued','verifying','succeeded','failed','cancelled','partial','recovery_required','up','down','inbound','outbound','unavailable']);
+const sources = new Set();
+for (const file of fs.readdirSync('web/src').filter(f=>f.endsWith('.ts'))) {
+ const tree=ts.createSourceFile(file,fs.readFileSync('web/src/'+file,'utf8'),ts.ScriptTarget.Latest,true);
+ const visit=n=>{if(ts.isStringLiteral(n)&&(/^[A-Z]/.test(n.text)&&!["POST","GET","X-Advanced-VM-CSRF"].includes(n.text)&&!(/^[A-Z0-9]+(?:_[A-Z0-9]+)+$/.test(n.text))||lower.has(n.text)))sources.add(n.text);ts.forEachChild(n,visit)};visit(tree);
+}
+// Capability and validation messages from the saved hardware adapter are displayed in the editor.
+const adapter = ['saved_hardware','bridge','network_attachment','storage_edit','usb','boot_order'].map(name=>fs.readFileSync('internal/virt/'+name+'.go','utf8')).join('\n');
+for (const match of adapter.matchAll(/errors\.New\("([A-Z][^"\n]+)"\)/g)) sources.add(match[1]);
+for (const name of ['clone','restore_boot','create_vm']) {
+ const raw=fs.readFileSync('internal/protection/'+name+'.go','utf8');
+ for (const m of raw.matchAll(/errors\.New\("([A-Z][^"\n]+)"\)/g)) sources.add(m[1]);
+}
+for (const m of fs.readFileSync('internal/virt/usb.go','utf8').matchAll(/\.Blocked = "([^"\n]+)"/g)) sources.add(m[1]);
+sources.add('Save hardware changes while the VM is running or fully stopped.');
+const topology = fs.readFileSync('internal/virt/network_topology.go','utf8');
+for (const m of topology.matchAll(/(?:return nil, nil, (?:nil|devices), |reason = )"([A-Z][^"\n]+)"/g)) sources.add(m[1]);
+for (const m of fs.readFileSync('internal/virt/network_removal.go','utf8').matchAll(/return "([A-Z][^"\n]+)"/g)) sources.add(m[1]);
+for (const m of fs.readFileSync('internal/virt/disk_devices.go','utf8').matchAll(/disk\.DetachReason = "([A-Z][^"\n]+)"/g)) sources.add(m[1]);
+sources.add('The adapter could not be identified.');
+const files = fs.readFileSync('internal/protection/transfer_inventory.go', 'utf8');
+for (const match of files.matchAll(/(?:item\.Blocked = |errors\.New\()"([A-Z][^"\n]+)"/g)) sources.add(match[1]);
+const entries=[...sources].sort().map(source=>[key(source),source]);
+for (const [k] of entries) {
+ if (/[;=\r\n]/.test(k)) throw new Error('Native INI translation key contains an unsupported delimiter: '+k);
+}
+const seen=new Map();for(const [k,v]of entries){if(seen.has(k)&&seen.get(k)!==v)throw new Error('translation collision: '+k);seen.set(k,v)}
+const text=entries.map(([k,v])=>k+'='+v).join('\n')+'\n';
+if(process.argv.includes('--check')) {if(fs.readFileSync('web/locales/en_US.txt','utf8')!==text)throw new Error('Run npm run locales');}
+else fs.writeFileSync('web/locales/en_US.txt',text);

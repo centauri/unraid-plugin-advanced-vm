@@ -1,0 +1,14 @@
+#!/bin/bash
+# Test-only replacement inside the private simulator userspace.
+set -eu
+if [[ $# == 4 && $1 == resize && $2 == --image-opts && -f /run/offline-arm ]]; then
+    case $(cat /run/offline-arm) in
+        locked) exec /lab/lockprobe "$@" ;;
+        before)
+            touch /run/offline-held
+            for ((i=0;i<600;i++)); do [[ ! -e /run/offline-release ]] || break; sleep .025; done
+            [[ -e /run/offline-release ]] || exit 91
+            ;;
+    esac
+fi
+exec /usr/bin/qemu-img.original "$@"

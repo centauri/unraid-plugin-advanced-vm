@@ -1,0 +1,113 @@
+# Sourced by run inside the dedicated network namespace.
+g(){ local role=$1; shift; guest "$role" /lab/scenario "$@"; }
+task(){ g source task "$job" | jq -ce '{state,stage,code,message}'; }
+wait_state(){
+ local want=$1 t
+ for i in {1..120}; do
+  t=$(task)
+  if jq -e --arg w "$want" '.state==$w' <<<"$t" >/dev/null; then echo "$t"; return; fi
+  if jq -e '.state=="failed" or .state=="succeeded"' <<<"$t" >/dev/null; then break; fi
+  sleep .25
+ done
+ echo "Expected $want, observed $t" >&2; return 1
+}
+record(){ echo "OBS $1"; echo "$1" >>results.jsonl; }
+observe(){ g "$1" observe "$id"; }
+expect_boot(){
+ local role=$1 obs
+ for i in {1..50}; do
+  obs=$(observe "$role")
+  if jq -e '.autostart and .state=="running" and .guestBootMarker' <<<"$obs" >/dev/null; then echo "$obs"; return; fi
+  sleep .2
+ done
+ echo "Expected native autostart and BIOS disk write: $obs" >&2
+ guest "$role" 'cat /var/log/libvirt/qemu/avm-cut-*.log 2>/dev/null | tail -20; dmesg | tail -10' >&2
+ return 1
+}
+g source peer <target.key.pub >/dev/null
+g source move-key | g target authorize
+guest target sync
+for spec in 'during_transfer target both' 'before_disable source source' 'before_unregister source both' 'after_undefine source both' 'before_define target target' 'after_receipt target both'; do
+ read -r phase gate cuts <<<"$spec"
+ id=$(cat /proc/sys/kernel/random/uuid)
+ echo "Testing $phase ($cuts)"
+ g source create "$id" >/dev/null
+ guest source sync
+ src0=$(observe source); dst0=$(observe target)
+ jq -e '.state=="shut off" and .autostart and (.guestBootMarker|not)' <<<"$src0" >/dev/null
+ jq -e '.state=="absent"' <<<"$dst0" >/dev/null
+ guest "$gate" "echo $phase >/run/interlock"
+ submission=$(g source submit "$id") || { echo "$submission" >&2; exit 1; }
+ job=$(jq -er '.id' <<<"$submission")
+ if ! guest "$gate" 'for i in {1..200}; do if test -s /run/hit; then cat /run/hit; exit 0; fi; sleep .1; done; exit 1' | grep -Fxq "$phase"; then
+  task >&2; guest source 'cat /run/avmd.log' >&2; exit 1
+ fi
+ stage=$(task | jq -er .stage)
+ case $phase in
+  during_transfer) expected=host_move_stage;;
+  before_disable) expected=host_move_disable_autostart;;
+  before_unregister|after_undefine) expected=host_move_unregister;;
+  before_define|after_receipt) expected=host_move_activate;;
+ esac
+ [[ $stage == "$expected" ]]
+ if [[ $cuts == both ]]; then
+  stop_host source; stop_host target
+  if [[ $phase == before_unregister || $phase == during_transfer ]]; then first=target; second=source; else first=source; second=target; fi
+  start_host "$first"; ready "$first"
+  firstObs=$(observe "$first")
+  jq -e '.state!="running" and (.autostart|not)' <<<"$firstObs" >/dev/null
+  start_host "$second"; ready "$second"
+ else
+  stop_host "$cuts"; start_host "$cuts"; ready "$cuts"
+ fi
+ for role in source target; do
+  if [[ $cuts == "$role" || $cuts == both ]]; then guest "$role" 'test ! -e /run/hit && test ! -e /run/interlock'; fi
+ done
+ interrupted=$(wait_state recovery_required)
+ jq -e --arg stage "$stage" '.stage==$stage' <<<"$interrupted" >/dev/null || { echo "Journal mismatch: $stage -> $interrupted" >&2; exit 1; }
+ src=$(observe source); dst=$(observe target)
+ if [[ $phase == before_disable || $phase == during_transfer ]]; then src=$(expect_boot source); fi
+ echo "After restart $src $dst"
+ for role in source target; do
+  if [[ $role == source ]]; then a=$src0; b=$src; else a=$dst0; b=$dst; fi
+  if [[ $cuts == "$role" || $cuts == both ]]; then op='!='; else op='=='; fi
+  jq -en --argjson a "$a" --argjson b "$b" "\$a.bootId $op \$b.bootId" >/dev/null
+ done
+ case $phase in
+  during_transfer|before_disable) jq -e '.state=="absent"' <<<"$dst" >/dev/null;;
+  before_unregister) jq -e '.state=="shut off" and (.autostart|not)' <<<"$src" >/dev/null; jq -e '.state=="absent"' <<<"$dst" >/dev/null;;
+  after_undefine) jq -e '(.state=="absent" or .state=="shut off") and (.autostart|not)' <<<"$src" >/dev/null; jq -e '.state=="absent"' <<<"$dst" >/dev/null;;
+  before_define) jq -e '.state=="absent"' <<<"$src" >/dev/null; jq -e '.state=="absent"' <<<"$dst" >/dev/null;;
+  after_receipt) jq -e '.state=="absent"' <<<"$src" >/dev/null; jq -e '.state=="shut off" and (.autostart|not) and (.guestBootMarker|not)' <<<"$dst" >/dev/null;;
+ esac
+ inspection=$(g source inspect "$job") || { echo "$inspection" >&2; exit 1; }
+ rev=$(jq -er .revision <<<"$inspection")
+ if [[ $phase == during_transfer ]]; then jq -e '.outcomes.destination=="partial"' <<<"$inspection" >/dev/null; fi
+ if jq -e '.state!="absent"' <<<"$src" >/dev/null; then
+  jq -e '.canResolve and (.canFinishHandover|not)' <<<"$inspection" >/dev/null
+  g source resolve "$job" "$rev" >/dev/null
+  outcome=$(task); jq -e '.state=="failed"' <<<"$outcome" >/dev/null
+  g source retire "$id" >/dev/null
+ else
+  jq -e '.canFinishHandover and (.canResolve|not)' <<<"$inspection" >/dev/null
+  if g source finish "$job" stale >/dev/null 2>&1; then echo 'Accepted stale recovery review' >&2; exit 1; fi
+  g source finish "$job" "$rev" >/dev/null
+  outcome=$(wait_state succeeded)
+  jq -e '.code=="VM_RELOCATED"' <<<"$outcome" >/dev/null
+  observe source | jq -e '.state=="absent"' >/dev/null
+  observe target | jq -e '.state=="shut off" and (.autostart|not)' >/dev/null
+ fi
+ row=$(jq -nc --arg phase "$phase" --arg cuts "$cuts" --arg stage "$stage" --argjson s "$src" --argjson d "$dst" --argjson task "$interrupted" --argjson obs "$inspection" --argjson final "$outcome" '{phase:$phase,cut:$cuts,stage:$stage,source:$s,target:$d,interrupted:$task.state,receiver:$obs.outcomes.destination,final:$final.state,code:$final.code}')
+ record "$row"
+ if [[ $phase == after_receipt ]]; then
+  guest target virsh autostart "$id"; guest target sync
+  stop_host target; stop_host source
+  start_host target; ready target
+  dst=$(expect_boot target)
+  start_host source; ready source
+  src=$(observe source); jq -e '.state=="absent"' <<<"$src" >/dev/null
+  record "$(jq -nc --argjson s "$src" --argjson d "$dst" '{phase:"after_explicit_target_autostart",cut:"both",source:$s,target:$d}')"
+ fi
+ if jq -e '.state=="succeeded"' <<<"$outcome" >/dev/null; then g target retire "$id" >/dev/null; fi
+done
+echo 'Power-cut matrix passed'

@@ -1,0 +1,13 @@
+{
+  "release": "2026.11.16t",
+  "result": "passed",
+  "packageSHA256": "c5516778adce0807fb8ee61e7de21786b65045378a9fdf7c91f3c0c3811351c0",
+  "nativeUI": {
+    "input": "Default backup directory",
+    "nativeTree": "A click in the text field displayed both mounted data pools. Clicking a child directory filled the input directly and left deeper folders visible.",
+    "persistence": "The selection appeared as an unsaved edit. Discard restored the actual saved backup location.",
+    "browseButtons": 0
+  },
+  "server": "Unraid 7.3.4, existing SSD history, saved 15-minute interval",
+  "tests": "84 browser tests, Go race tests, vet, TypeScript, native locales, package and PHP gateway checks passed."
+}

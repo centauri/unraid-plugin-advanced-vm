@@ -1,0 +1,58 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+source "$(dirname "$0")/storage-controller-scenario"
+check_guest_disks(){
+    for marker in AVM-RAW1 AVM-COW1; do
+        for i in {1..120}; do grep -aFq "GUEST_PRESENT $marker" /run/disk-guest.log && break; sleep .25; done
+        grep -aF "GUEST_PRESENT $marker" /run/disk-guest.log
+    done
+}
+pci=$(inventory | jq -er '.saved.diskSlots[0]')
+ok controller.add config 0 scsi "" "$pci"
+ok disk.connect config sda "$raw" raw sata:0/0:0:0
+ok disk.connect config sdb "$qcow" qcow2 scsi:0/0:1:0
+reject disk.disconnect config vda "$primary" raw ""
+reject disk.replug config sda "$raw" raw scsi:0/0:1:0
+reject controller.remove config scsi:0 "" "" ""
+reject controller.remove config sata:0 "" "" ""
+ok disk.replug config sda "$raw" raw scsi:0/0:2:0
+ok disk.replug config sdb "$qcow" qcow2 sata:0/0:0:1
+inventory | jq -e '[.saved.disks[]|select((.target=="sda" and .controller=="scsi:0" and .position=="0:2:0") or (.target=="sdb" and .controller=="sata:0" and .position=="0:0:1"))]|length==2'
+qemu-img compare -f raw -F raw "$dir/raw.fixture" "$raw"
+qemu-img compare -f raw -F qcow2 "$dir/qcow.fixture" "$qcow"
+echo VERIFIED_CROSS_BUS_MOVES_AND_PAYLOADS
+ok media.add config sdc "" "" sata:0/0:0:2
+iso="$dir/media.iso"
+truncate -s 1M "$iso"
+printf '\001CD001\001' | dd of="$iso" bs=2048 seek=16 conv=notrunc status=none
+isoHash=$(sha256sum "$iso")
+ok media.add config sdd "$iso" "" scsi:0/0:3:0
+start_guest
+check_guest_disks
+reject disk.replug config sda "$raw" raw sata:0/0:0:0
+ok disk.disconnect config sda "$raw" raw ""
+ok disk.disconnect config sdb "$qcow" qcow2 ""
+ok media.remove config sdd "$iso" "" ""
+ok media.remove config sdc "" "" ""
+[[ $(sha256sum "$iso") == "$isoHash" ]]
+reject controller.remove config scsi:0 "" "" ""
+inventory | jq -e '([.active.disks[]|select(.target=="sda" or .target=="sdb")]|length==2) and ([.saved.disks[]|select(.target=="sda" or .target=="sdb")]|length==0) and (.active.optical|length==2) and (.saved.optical|length==0)'
+echo VERIFIED_ACTIVE_AND_PENDING_STORAGE
+virsh destroy "$id"
+ok controller.remove config scsi:0 "" "" ""
+start_guest
+inventory | jq -e '(.active.disks|length==1) and (.active.optical|length==0) and ([.active.controllers[]|select(.id=="scsi:0")]|length==0)'
+virsh destroy "$id"
+qemu-img compare -f raw -F raw "$dir/raw.fixture" "$raw"
+qemu-img compare -f raw -F qcow2 "$dir/qcow.fixture" "$qcow"
+ok disk.connect config sda "$qcow" qcow2 sata:0/0:0:1
+ok disk.connect config sdb "$raw" raw sata:0/0:0:2
+start_guest
+check_guest_disks
+for target in sda sdb; do virsh domblkinfo "$id" "$target" | awk '/Capacity:/{ok=($2==4194304)} END{exit !ok}'; done
+virsh destroy "$id"
+qemu-img compare -f raw -F raw "$dir/raw.fixture" "$raw"
+qemu-img compare -f raw -F qcow2 "$dir/qcow.fixture" "$qcow"
+echo VERIFIED_RECONNECT_COLD_BOOT_AND_BOTH_DISK_CONTENTS
+
+if [[ -n ${1:-} ]]; then source "$1"; fi

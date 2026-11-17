@@ -1,0 +1,7 @@
+/dist/
+/node_modules/
+/.cache/
+*.test
+.DS_Store
+/test-results/
+/playwright-report/

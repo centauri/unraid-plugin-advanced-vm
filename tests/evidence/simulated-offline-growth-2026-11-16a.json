@@ -1,0 +1,64 @@
+{
+  "release": "2026.11.16a",
+  "packageSHA256": "1e46253f71cffe9c3e2515ffe0e7c9d9819a7026730bb68fb6708527bfaf5389",
+  "testDateUTC": "2026-11-16",
+  "host": "Simulated Unraid 7.3.4 using checksum-verified native OS images, libvirt 12.2.0 and QEMU 10.2.3. Each simulator had its own kernel, private libvirt registry, private block storage, nested KVM and no external network.",
+  "storage": "Two independent runs. The Btrfs run used a direct filesystem and the ZFS run used a child dataset from a simulator-only file-backed zpool. Both VM definitions referenced /mnt/user/domains through a relative exclusive-share symlink.",
+  "checks": [
+    "The packaged Unix API offered only offline growth for a stopped eligible VM. A successful review read the original capacity in bytes.",
+    "The review rejected shrink, equal size, fractional sectors, hard links, another VM's alias to the image and a managed-save state. A native Unraid snapshot catalogue referencing the image blocked growth. QCOW2 internal snapshots and external backing chains were rejected.",
+    "Replacing the image at the same pathname after review did not resize the replacement. A conflicting native start after final preflight prevented the resize and the VM remained paused at its original capacity.",
+    "After final preflight a second administrator grew the image from 32 to 80 MiB and wrote at 72 MiB. The stale 64 MiB request was rejected and the sentinel remained readable.",
+    "The test tracer stopped the genuine qemu-img at its file permission lock during the 80 to 96 MiB resize. A competing virsh start failed with a lock error. Releasing the interlock let the plugin finish. The VM remained shut off and the inactive XML digest matched.",
+    "An independent offline conversion and byte comparison verified the entire original 80 MiB. A separate read verified all 16 MiB of added space contained zeroes. The Linux guest booted, wrote to the enlarged disk, then verified the four sentinels and its last SHA-256-protected write on a second cold boot."
+  ],
+  "runs": [
+    {
+      "filesystem": "ZFS child dataset",
+      "format": "raw",
+      "task": "succeeded",
+      "originalBytesCompared": 83886080,
+      "zeroExtensionBytes": 16777216,
+      "coldBootBytes": 100663296,
+      "finalWriteSequence": 129,
+      "coldBootWriteSequence": 129
+    },
+    {
+      "filesystem": "ZFS child dataset",
+      "format": "qcow2",
+      "task": "succeeded",
+      "originalBytesCompared": 83886080,
+      "zeroExtensionBytes": 16777216,
+      "coldBootBytes": 100663296,
+      "finalWriteSequence": 130,
+      "coldBootWriteSequence": 130
+    },
+    {
+      "filesystem": "Btrfs",
+      "format": "raw",
+      "task": "succeeded",
+      "originalBytesCompared": 83886080,
+      "zeroExtensionBytes": 16777216,
+      "coldBootBytes": 100663296,
+      "finalWriteSequence": 130,
+      "coldBootWriteSequence": 130
+    },
+    {
+      "filesystem": "Btrfs",
+      "format": "qcow2",
+      "task": "succeeded",
+      "originalBytesCompared": 83886080,
+      "zeroExtensionBytes": 16777216,
+      "coldBootBytes": 100663296,
+      "finalWriteSequence": 130,
+      "coldBootWriteSequence": 130
+    }
+  ],
+  "scope": "File-backed standalone images on the tested Btrfs and ZFS layouts. The fixture exercised offline disk capacity and guest data integrity. Partition and filesystem growth are separate guest operations.",
+  "fixtureSHA256": {
+    "tests/offline-growth/lockprobe_linux.go": "7223dc928df323ff1289f662b755ac9a861ebade6288f54054383b80064a75b9",
+    "tests/offline-growth/scenario": "bac08dba39540336898f1fbb7ed97e67e00a8401411fb9f20a298bf3599ca4b8",
+    "tests/offline-growth/image-interlock": "2a0498e94db101fe33c4aeada8c39b0c40433cffa786896a249498b196f66c98",
+    "tests/live-growth/guest_linux.go": "6610e577eb235f532be58d11da55c5c5877a1a9741fcb66bfea4cae91bcb7d8f"
+  }
+}

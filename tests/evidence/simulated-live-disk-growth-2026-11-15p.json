@@ -1,0 +1,96 @@
+{
+  "release": "2026.11.15p",
+  "packageSHA256": "6b566f480c070fe7218cc80756b0517e6482ffc63fc4621ddae09e5edb0b0813",
+  "testDateUTC": "2026-11-16",
+  "environment": "Two network-isolated simulated hosts booting the Unraid 7.3.4 kernel, each with a private Btrfs block device, nested KVM, private libvirt registry and the unmodified packaged avmd.",
+  "fixture": "One fresh 32 MiB image and VirtIO Linux guest per format per host. The guest checked two pre-existing sentinels while synchronously writing and re-reading a sequence record with a SHA-256 digest. It wrote and verified new sentinels at 60 and 88 MiB as the disk grew. Only this disposable disk was presented to the nested guest.",
+  "guardedProcedure": "The task service previewed and submitted growth from 32 to 64 MiB. A direct shrink preview back to 32 MiB was denied. After a second preview to 80 MiB and the service's final checks, a test-only wrapper paused that specific virsh invocation. A second real virsh client grew the same disk to 96 MiB. The guest wrote into the new space before release. The paused genuine blockresize --extend then returned a nonzero status and reported that the request would shrink the image from 100663296 to 83886080 bytes.",
+  "legacyProcedure": "On the stock 7.3.4 stack, inventory disabled disk.grow and the API rejected the preview. Two explicitly ordered CLI operations grew the disposable image to 64 and 96 MiB. The plugin rejected the smaller targets. This exercises the guest and storage independently of the unsupported plugin operation.",
+  "coldBootVerification": "The guest shut down. The host verified the offline image size with qemu-img info. A fresh boot verified 96 MiB, all four sentinels and the final checksum-protected sequence before powering off.",
+  "runs": [
+    {
+      "stack": "legacy",
+      "libvirt": "12.2.0",
+      "qemu": "10.2.3",
+      "format": "raw",
+      "growthPath": "direct CLI control",
+      "observedGuestBytes": [
+        33554432,
+        67108864,
+        100663296
+      ],
+      "shrinkPreviewAccepted": false,
+      "coldBootBytes": 100663296,
+      "finalWriteSequence": 130,
+      "recoveredWriteSequence": 130,
+      "verifiedSentinels": 4
+    },
+    {
+      "stack": "legacy",
+      "libvirt": "12.2.0",
+      "qemu": "10.2.3",
+      "format": "qcow2",
+      "growthPath": "direct CLI control",
+      "observedGuestBytes": [
+        33554432,
+        67108864,
+        100663296
+      ],
+      "shrinkPreviewAccepted": false,
+      "coldBootBytes": 100663296,
+      "finalWriteSequence": 132,
+      "recoveredWriteSequence": 132,
+      "verifiedSentinels": 4
+    },
+    {
+      "stack": "guarded",
+      "libvirt": "12.8.0",
+      "qemu": "11.1.2",
+      "format": "raw",
+      "growthPath": "plugin",
+      "observedGuestBytes": [
+        33554432,
+        67108864,
+        100663296
+      ],
+      "shrinkPreviewAccepted": false,
+      "coldBootBytes": 100663296,
+      "finalWriteSequence": 151,
+      "recoveredWriteSequence": 151,
+      "verifiedSentinels": 4,
+      "staleTask": {
+        "state": "recovery_required",
+        "stage": "verify_live",
+        "code": "OUTCOME_UNCERTAIN"
+      }
+    },
+    {
+      "stack": "guarded",
+      "libvirt": "12.8.0",
+      "qemu": "11.1.2",
+      "format": "qcow2",
+      "growthPath": "plugin",
+      "observedGuestBytes": [
+        33554432,
+        67108864,
+        100663296
+      ],
+      "shrinkPreviewAccepted": false,
+      "coldBootBytes": 100663296,
+      "finalWriteSequence": 157,
+      "recoveredWriteSequence": 157,
+      "verifiedSentinels": 4,
+      "staleTask": {
+        "state": "recovery_required",
+        "stage": "verify_live",
+        "code": "OUTCOME_UNCERTAIN"
+      }
+    }
+  ],
+  "scope": "Exclusive file-backed RAW and QCOW2, single VirtIO disk, Linux guest. The newer Alpine userspace is a libvirt reference environment. Unraid 7.2 and 7.4 were not exercised.",
+  "fixtureSHA256": {
+    "tests/live-growth/scenario": "b6c98ce14f16940c4d93cbdb15bfb198c7cb97b7f802aec408ee31bd7aa77b7d",
+    "tests/live-growth/guest_linux.go": "6610e577eb235f532be58d11da55c5c5877a1a9741fcb66bfea4cae91bcb7d8f",
+    "tests/live-growth/virsh-interlock": "d772a8b1a42ce2fb9fa81a3e2f7f82a83d032e1c8d33d9f4815ff80d8ad1bdbf"
+  }
+}

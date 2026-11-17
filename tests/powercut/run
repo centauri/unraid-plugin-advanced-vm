@@ -1,0 +1,109 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Run in a fresh network namespace. Code lives outside the empty scratch directory.
+set -euo pipefail
+umask 077
+: "${AVM_POWER_FIXTURE:?designate a fresh private SSD test directory}"
+root=$AVM_POWER_FIXTURE
+src=$(cd "$(dirname "$0")" && pwd)
+[[ $(id -u) == 0 && $(readlink /proc/self/ns/net) != "$(readlink /proc/1/ns/net)" ]]
+[[ $root =~ ^/mnt/ssd-pool/advanced-vm-test/powercut-[a-f0-9]{12}$ && $(realpath "$root") == "$root" ]]
+[[ $(findmnt -n -T "$root" -o TARGET) == /mnt/ssd-pool && $(stat -c '%u:%a' "$root") == 0:700 && -z $(ls -A "$root") ]]
+[[ $(awk '/MemAvailable/{print $2}' /proc/meminfo) -gt 6291456 && $(df -Pk "$root" | awk 'END{print $4}') -gt 6291456 ]]
+cd "$root"
+declare -A pids=() boots=([source]=0 [target]=0)
+stop_host() {
+ local role=$1 pid=${pids[$1]:-}
+ if [[ -n $pid ]]; then
+  if kill -0 "$pid" 2>/dev/null; then
+   [[ $(readlink "/proc/$pid/exe") == "$(realpath "$(command -v qemu-system-x86_64)")" && $(awk '/^PPid:/{print $2}' "/proc/$pid/status") == "$$" ]] || {
+    echo "Refusing to signal PID $pid: its executable or parent differs" >&2
+    return 1
+   }
+   kill -KILL "$pid"
+  fi
+  wait "$pid" 2>/dev/null || true
+  unset 'pids[$role]'
+ fi
+}
+cleanup(){ stop_host source; stop_host target; }
+trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+set -E
+trap 'echo "Lab error at ${BASH_SOURCE[0]}:$LINENO (status $?)" >&2' ERR
+ip link set lo up
+ip link add avmbr type bridge
+ip addr add 192.0.2.1/24 dev avmbr
+ip link set avmbr up
+ssh-keygen -q -t ed25519 -N '' -f controller
+os=${AVM_POWER_OS_DIR:-/boot}
+for image in bzroot bzimage bzmodules; do
+ if [[ $os == /boot ]]; then cp "/boot/$image" .; else
+  [[ $(stat -c %u "$os/$image") == 0 && -f $os/$image && ! -L $os/$image ]]
+  cp --reflink=auto "$os/$image" .
+ fi
+ [[ $(sha256sum "$image" | cut -d' ' -f1) == "$(tr -d '\r\n' <"/boot/$image.sha256")" ]]
+done
+mkdir -p init/lab/modules
+cp "$src"/{guest-init,virsh-interlock,receive-interlock,scenario} init/lab/
+chmod 0755 init/lab/{guest-init,virsh-interlock,receive-interlock,scenario}
+cp "${AVM_POWER_BINARY:-/usr/local/emhttp/plugins/unraid-advanced-vm/bin/avmd}" init/lab/avmd
+chmod 0755 init/lab/avmd
+sha256sum init/lab/avmd
+cp controller.pub init/lab/
+n=0
+vendor=$(awk -F': ' '/vendor_id/{print $2;exit}' /proc/cpuinfo)
+case $vendor in GenuineIntel) kvm=kvm-intel;; AuthenticAMD) kvm=kvm-amd;; *) exit 1;; esac
+while read -r module; do
+ dest=init/lab/modules/$(printf '%03d' "$n").ko
+ case $module in *.xz) xz -dc "$module" >"$dest";; *.zst) zstd -dq -c "$module" >"$dest";; *) cp "$module" "$dest";; esac
+ n=$((n+1))
+done < <(for name in "$kvm" virtio_net tun overlay; do modprobe --show-depends "$name"; done | awk '$1=="insmod" && !seen[$2]++{print $2}')
+for role in source target; do
+ ip tuntap add "tap-$role" mode tap
+ ip link set "tap-$role" master avmbr
+ ip link set "tap-$role" up
+ ssh-keygen -q -t ed25519 -N '' -f "$role.key"
+ cp "$role.key" init/lab/hostkey
+ echo "$role" >init/lab/role
+ cp bzroot "$role.initrd"
+ # Linux accepts concatenated newc streams, with four-byte boundary padding.
+ truncate -s %4 "$role.initrd"
+ (cd init && find lab -print0 | cpio --null -o -H newc --quiet | gzip -1) >>"$role.initrd"
+ truncate -s 1G "$role.pool"; mkfs.btrfs -q "$role.pool"
+ truncate -s 192M "$role.registry"; mkfs.btrfs -q "$role.registry"
+ addr=11; [[ $role == target ]] && addr=12
+ printf '192.0.2.%s %s\n' "$addr" "$(cat "$role.key.pub")" >>known_hosts
+done
+start_host() {
+ local role=$1 mac=11
+ [[ $role == target ]] && mac=12
+ boots[$role]=$((boots[$role]+1))
+ qemu-system-x86_64 -name "avm-${root##*/}-$role" -no-user-config -nodefaults -machine pc,accel=kvm -cpu host -smp 2 -m 1536 -display none -monitor none -no-reboot \
+  -kernel bzimage -initrd "$role.initrd" -append 'console=ttyS0 rdinit=/lab/guest-init panic=-1' \
+  -drive file=bzmodules,format=raw,if=virtio,readonly=on,cache=none \
+  -drive file="$role.pool",format=raw,if=virtio,cache=none \
+  -drive file="$role.registry",format=raw,if=virtio,cache=none \
+  -netdev tap,id=lan,ifname="tap-$role",script=no,downscript=no -device "virtio-net-pci,netdev=lan,mac=52:54:00:ab:cd:$mac" \
+  -serial "file:$role.boot-${boots[$role]}.log" >"$role.qemu.log" 2>&1 &
+ pids[$role]=$!
+}
+guest() {
+ local role=$1 addr=11; shift
+ [[ $role == target ]] && addr=12
+ ssh -F /dev/null -T -i controller -o UserKnownHostsFile="$root/known_hosts" -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes -o IdentityAgent=none -o IdentitiesOnly=yes -o ConnectTimeout=3 -o LogLevel=ERROR root@192.0.2."$addr" "$@"
+}
+ready() {
+ local role=$1 log="$1.boot-${boots[$1]}.log"
+ for i in {1..450}; do
+  if grep -qs POWER_CUT_READY "$log"; then guest "$role" true; return; fi
+  if ! kill -0 "${pids[$role]}" 2>/dev/null || grep -qsE 'LAB_INIT_ERROR|Kernel panic' "$log"; then break; fi
+  sleep .2
+ done
+ tail -35 "$log"; cat "$role.qemu.log"; return 1
+}
+start_host source; start_host target
+ready source; ready target
+echo 'Both disposable host kernels booted'
+source "$src/matrix"

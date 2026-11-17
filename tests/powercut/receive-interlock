@@ -1,0 +1,35 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# On the test receiver the forced command withholds an already durable reply.
+set -eu
+avm=/usr/local/emhttp/plugins/unraid-advanced-vm/bin/avmd
+if [[ -e /run/interlock && $(cat /run/interlock) == during_transfer ]]; then
+ # Small management requests pass intact. Hold back the rest of the 4 MiB
+ # disk stream until the real receiver has created its private disk file.
+ chunk=$(mktemp /run/stream.XXXXXX)
+ trap 'rm -f "$chunk"' EXIT
+ head -c 262144 >"$chunk"
+ if [[ $(stat -c %s "$chunk") == 262144 ]]; then
+  {
+   cat "$chunk"
+   for i in {1..400}; do
+    if compgen -G '/mnt/ssd-pool/instances/set-*/disk-00.raw' >/dev/null; then
+     echo during_transfer >/run/hit
+     while [[ -e /run/interlock ]]; do sleep .02; done
+     break
+    fi
+    sleep .02
+   done
+   cat
+  } | "$avm" --receive-move "$1"
+ else
+  "$avm" --receive-move "$1" <"$chunk"
+ fi
+ exit
+fi
+response=$("$avm" --receive-move "$1")
+if [[ -e /run/interlock && $(cat /run/interlock) == after_receipt ]] && jq -e '.State == "defined" and .Error == ""' <<<"$response" >/dev/null; then
+ echo after_receipt >/run/hit
+ while [[ -e /run/interlock ]]; do sleep .02; done
+fi
+printf '%s\n' "$response"
