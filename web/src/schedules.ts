@@ -3,7 +3,7 @@ import { scheduleActivity } from "./schedule-status";
 import { button, el, field, input } from "./dom";
 import { t } from "./i18n";
 import type { Settings, VM, BackupSchedule } from "./types";
-const weekdays = [
+export const weekdays = [
   "Sunday",
   "Monday",
   "Tuesday",
@@ -12,6 +12,54 @@ const weekdays = [
   "Friday",
   "Saturday",
 ];
+export function timingFields(draft: BackupSchedule, snapshot = false) {
+  const section = el("div");
+  const enabled = input("", "checkbox");
+  enabled.checked = draft.enabled;
+  enabled.onchange = () => (draft.enabled = enabled.checked);
+  const time = input(draft.time, "time");
+  time.oninput = () => (draft.time = time.value);
+  const zone = input(draft.timezone);
+  zone.oninput = () => (draft.timezone = zone.value);
+  section.append(
+    field(
+      snapshot
+        ? "Enable this snapshot schedule"
+        : "Enable this backup schedule",
+      enabled,
+    ),
+    field(snapshot ? "Snapshot time" : "Backup time", time),
+    field("IANA timezone", zone),
+  );
+  const days = el("fieldset", "", "avm-weekdays");
+  days.append(
+    el("legend", t(snapshot ? "Snapshot weekdays" : "Backup weekdays")),
+  );
+  weekdays.forEach((name, index) => {
+    const c = input("", "checkbox");
+    c.checked = draft.weekdays.includes(index);
+    c.onchange = () => {
+      draft.weekdays = c.checked
+        ? [...draft.weekdays, index].sort()
+        : draft.weekdays.filter((d) => d !== index);
+    };
+    days.append(field(name, c));
+  });
+  section.append(days);
+
+  return section;
+}
+
+export const backupModes = [
+  ["", "Stopped VM backup"],
+  ["live-filesystem", "Freeze guest filesystems"],
+  ["live-crash", "Crash-consistent disk copy"],
+];
+
+export function scheduleTime(s: BackupSchedule) {
+  return [s.weekdays.length === 7 ? t("Daily") : s.weekdays.map(d => t(weekdays[d])).join(", "), s.time, s.timezone].join(" · ");
+}
+
 export function scheduleEditor(
   vm: VM,
   settings: Settings,
@@ -19,6 +67,8 @@ export function scheduleEditor(
   action: (fn: () => Promise<void>) => Promise<void>,
   snapshot = false,
   openTask?: (id: string) => void,
+  openShared?: (group: string) => void,
+  inventory: VM[] = [],
 ) {
   const section = el("section", "", "avm-card");
   const key = snapshot ? "snapshotSchedules" : "backupSchedules";
@@ -37,6 +87,17 @@ export function scheduleEditor(
     ),
   );
   const existing = settings[key]?.find((s) => s.vmId === vm.uuid);
+  if (!snapshot && existing?.group) {
+    section.replaceChildren(el("h3", t("Shared backup schedule")), el("h4", existing.group),
+      el("p", scheduleTime(existing)), el("p", t(backupModes.find(([mode]) => mode === (existing.capture || ""))![1])));
+    const members = (settings.backupSchedules || []).filter(s => s.group === existing.group);
+    const labels = members.map(member => inventory.find(v => v.uuid.toLowerCase() === member.vmId)?.name || member.vmId);
+    section.append(el("p", t("Selected VMs") + " · " + labels.join(", ")));
+    if (openShared) section.append(button("Open shared schedule", () => openShared(existing.group!)));
+    const layout = el("div", "", "avm-automation-panels");
+    layout.append(section, scheduleActivity(vm.uuid, "backup", existing, openTask));
+    return layout;
+  }
   const draft: BackupSchedule = structuredClone(
     existing || {
       vmId: vm.uuid,
@@ -92,11 +153,7 @@ export function scheduleEditor(
     section.append(field("Managed snapshots to keep", keep));
   } else {
     const capture = el("select");
-    for (const [v, k] of [
-      ["", "Stopped VM backup"],
-      ["live-filesystem", "Freeze guest filesystems"],
-      ["live-crash", "Crash-consistent disk copy"],
-    ]) {
+    for (const [v, k] of backupModes) {
       const opt = el("option", t(k));
       opt.value = v;
       capture.append(opt);
@@ -109,39 +166,8 @@ export function scheduleEditor(
     };
     section.append(field("Scheduled capture mode", capture));
   }
-  const enabled = input("", "checkbox");
-  enabled.checked = draft.enabled;
-  enabled.onchange = () => (draft.enabled = enabled.checked);
-  const time = input(draft.time, "time");
-  time.oninput = () => (draft.time = time.value);
-  const zone = input(draft.timezone);
-  zone.oninput = () => (draft.timezone = zone.value);
   section.append(
-    field(
-      snapshot
-        ? "Enable this snapshot schedule"
-        : "Enable this backup schedule",
-      enabled,
-    ),
-    field(snapshot ? "Snapshot time" : "Backup time", time),
-    field("IANA timezone", zone),
-  );
-  const days = el("fieldset", "", "avm-weekdays");
-  days.append(
-    el("legend", t(snapshot ? "Snapshot weekdays" : "Backup weekdays")),
-  );
-  weekdays.forEach((name, index) => {
-    const c = input("", "checkbox");
-    c.checked = draft.weekdays.includes(index);
-    c.onchange = () => {
-      draft.weekdays = c.checked
-        ? [...draft.weekdays, index].sort()
-        : draft.weekdays.filter((d) => d !== index);
-    };
-    days.append(field(name, c));
-  });
-  section.append(
-    days,
+    timingFields(draft, snapshot),
     el(
       "p",
       t(
@@ -170,7 +196,7 @@ export function scheduleEditor(
   section.append(
     button(snapshot ? "Save snapshot policy" : "Save backup schedule", () =>
       action(async () => {
-        if (!time.value || !zone.value || draft.weekdays.length === 0)
+        if (!draft.time || !draft.timezone || draft.weekdays.length === 0)
           throw Error(t("Select a time, timezone and at least one weekday."));
         if (snapshot) {
           if (!keep.checkValidity())

@@ -58,6 +58,7 @@ export function automationView(
   openTask: (id: string) => void,
   openPolicy: (vm: VM) => void,
   openBackupManagement: () => void,
+  openShared: (name: string) => void,
 ) {
   const rules = s.startupRules || {},
     rule = rules[vm.uuid];
@@ -71,10 +72,10 @@ export function automationView(
       title: t(snapshot ? "Snapshot schedule" : "Backup schedule"),
       icon: snapshot ? "camera" : "calendar",
       detail: schedule?.enabled
-        ? schedule.time + " · " + schedule.timezone
+        ? [schedule.group, schedule.time, schedule.timezone].filter(Boolean).join(" · ")
         : t(schedule ? "Schedule disabled" : "Not configured"),
       open: () => {
-        const editor = scheduleEditor(vm, s, save, action, snapshot, openTask);
+        const editor = scheduleEditor(vm, s, save, action, snapshot, openTask, openShared, vms);
         if (!snapshot) editor.querySelector("section")?.append(button("Open in backup management", openBackupManagement));
         return editor;
       },

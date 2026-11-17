@@ -10,6 +10,11 @@ import { scheduleActivity } from "./schedule-status";
 import { sectionMenu } from "./sections";
 import type { Settings } from "./types";
 
+function enabledBackupSchedules(settings: Settings) {
+  const enabled = (settings.backupSchedules || []).filter(schedule => schedule.enabled);
+  return new Set(enabled.map(schedule => schedule.group ? "group:" + schedule.group : schedule.vmId)).size;
+}
+
 const fields = {
   enabled: "Enable service",
   allowChanges: "Enable experimental VM changes",
@@ -397,10 +402,7 @@ export function settingsView(
         return (
           t("Enabled schedules") +
           " · " +
-          [
-            ...(saved.backupSchedules || []),
-            ...(saved.snapshotSchedules || []),
-          ].filter((s) => s.enabled).length
+          (enabledBackupSchedules(saved) + (saved.snapshotSchedules || []).filter(s => s.enabled).length)
         );
     }
   }
@@ -608,7 +610,7 @@ export function settingsView(
         related = ["stateDirectory", "backupDirectory", "restoreDirectory"];
         row(
           "Enabled backup schedules",
-          String(saved.backupSchedules?.filter((s) => s.enabled).length || 0),
+          String(enabledBackupSchedules(saved)),
         );
         row(
           "Enabled snapshot schedules",

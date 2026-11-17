@@ -4,12 +4,17 @@ package scheduler
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 	"unraid-advanced-vm/internal/model"
 )
 
 type Spec struct {
+	Group    string `json:"group,omitempty"`
 	Keep     int    `json:"keep,omitempty"`
 	Capture  string `json:"capture,omitempty"`
 	VMID     string `json:"vmId"`
@@ -24,11 +29,22 @@ func Validate(specs []Spec) error {
 		return errors.New("at most 200 schedules are supported")
 	}
 	seen := map[string]bool{}
+	groups := map[string]Spec{}
 	for _, s := range specs {
 		if !regexp.MustCompile(`^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$`).MatchString(s.VMID) || seen[s.Slot()] {
 			return errors.New("each schedule type requires a unique VM UUID")
 		}
 		seen[s.Slot()] = true
+		if s.Group != "" {
+			if s.IsSnapshot() || strings.TrimSpace(s.Group) != s.Group || utf8.RuneCountInString(s.Group) > 64 || strings.IndexFunc(s.Group, unicode.IsControl) >= 0 {
+				return errors.New("invalid shared backup schedule name")
+			}
+			key := strings.ToLower(s.Group)
+			if first, ok := groups[key]; ok && (first.Group != s.Group || first.Time != s.Time || first.Timezone != s.Timezone || first.Enabled != s.Enabled || first.Capture != s.Capture || !slices.Equal(first.Weekdays, s.Weekdays)) {
+				return errors.New("members of a shared backup schedule must use the same settings")
+			}
+			groups[key] = s
+		}
 		if s.IsSnapshot() {
 			if s.Keep < 1 || s.Keep > model.MaxSnapshotKeep {
 				return errors.New("retain between 1 and 62 managed snapshots")
@@ -63,6 +79,9 @@ func Validate(specs []Spec) error {
 }
 func (s Spec) revision() string {
 	rev := model.Revision(s.VMID, s.Time, s.Timezone, strconv.FormatBool(s.Enabled), fmtDays(s.Weekdays))
+	if s.Group != "" {
+		rev = model.Revision(rev, "group", s.Group)
+	}
 	if s.Capture != "" {
 		rev = model.Revision(rev, s.Capture)
 	}

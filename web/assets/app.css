@@ -465,3 +465,10 @@
 @media (max-width:640px) {
   .avm-backup-center .avm-toolbar .avm-field {width:100%}
 }
+
+#avm-root .avm-schedule-members { display: grid; max-height: 24rem; overflow: auto; }
+#avm-root .avm-schedule-member { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .8rem; padding: .5rem .2rem; border-bottom: 1px solid var(--avm-line); }
+#avm-root .avm-schedule-member label { display: flex; align-items: center; gap: .55rem; overflow-wrap: anywhere; flex: 1 1 12rem; }
+#avm-root .avm-schedule-member small { overflow-wrap: anywhere; }
+#avm-root .avm-schedule-members ~ .avm-guidance { white-space: pre-line; }
+#avm-root .avm-toggle[hidden] { display: none; }

@@ -2,6 +2,8 @@
 
 Open **Advanced VM → Backups** for the host's backup management. **Backup coverage** lists the registered VMs, their configured schedule, the next run reported by the scheduler, the last recorded scheduling outcome and their latest completed set in the selected repository. Click a VM name to edit its schedule or click a completion date to inspect that set. Run times in the coverage table include the time zone. The open table refreshes scheduler status once per minute. Use **Refresh backup sets** to scan for new manifests. A completed set still has separate integrity and restore test results.
 
+Open **Backup scheduler** to create a [shared schedule](SCHEDULES.md#shared-backup-schedules) for multiple VMs or open an existing schedule.
+
 Use **Filter by VM** to create a backup, edit that VM's schedule, or change its downtime and retention policy. Search the observed sets by VM name, UUID, set ID or status. Sets whose source VM is absent from the inventory remain available for inspection and supported recovery in the host view.
 
 Use **Open VM backups** and **Open in backup management** to switch views with the same VM and set, schedule or policy selected. Both views use the same repository, settings revision and reviewed operations. A set that disappears between views is shown as unavailable. **Backup contents and verification** lists disk targets and recovery state from the manifest. A snapshot on the original VM blocks registration and its name appears in the original-UUID panel.

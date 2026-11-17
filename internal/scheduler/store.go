@@ -197,7 +197,7 @@ func (s *Store) Claim(old, next State, run Run) (bool, error) {
 	if e != nil || n != 1 {
 		return false, errors.New("schedule changed before claim")
 	}
-	result, e = tx.Exec("INSERT OR IGNORE INTO runs VALUES(?,?,?,?,?,?,?)", run.Key, run.VMID, run.Due.Unix(), run.Recorded.Unix(), "claimed", "", "")
+	result, e = tx.Exec("INSERT OR IGNORE INTO runs VALUES(?,?,?,?,?,?,?)", run.Key, run.VMID, run.Due.Unix(), run.Recorded.Unix(), "claimed", run.Reason, "")
 	if e != nil {
 		return false, e
 	}
@@ -256,6 +256,9 @@ func (s *Store) Runs(pending bool) ([]Run, error) {
 		}
 		r.Due = time.Unix(due, 0).UTC()
 		r.Recorded = time.Unix(at, 0).UTC()
+		if !pending && r.State == "claimed" && r.Reason == waitingReason {
+			r.State = "waiting"
+		}
 		out = append(out, r)
 	}
 	return out, rows.Err()

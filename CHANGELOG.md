@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.11.17i — Shared backup schedules
+
+Select multiple VMs in one named backup schedule. Each selected VM links back to the same schedule in Backups and Automation. The scheduler backs up members in sequence and checks each VM’s own downtime and retention rules.
+
 ## 2026.11.17h — Central backup management
 
 Manage backup schedules, retention, downtime and manual backups in the host Backups view. See the latest completed set per VM, search the repository and switch between the host and VM views with the same item selected.

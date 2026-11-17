@@ -38,6 +38,9 @@ func (a *API) tickSchedules(ctx context.Context, now time.Time) error {
 	}
 	if len(s.BackupSchedules)+len(s.SnapshotSchedules) == 0 {
 		if a.schedules != nil {
+			if err := a.schedules.Tick(ctx, nil, now, "The shared backup schedule was removed."); err != nil {
+				return err
+			}
 			a.schedules.Store.Close()
 			a.schedules = nil
 		}
@@ -95,7 +98,7 @@ func (a *API) dispatchSchedule(ctx context.Context, spec scheduler.Spec, run sch
 		return "", e
 	}
 	if a.engine.Busy() {
-		return "", errors.New("Another task is active; this occurrence is skipped.")
+		return "", scheduler.ErrBusy
 	}
 	change, e := a.scheduledChange(ctx, spec, run.Due)
 	if e != nil {
@@ -105,7 +108,15 @@ func (a *API) dispatchSchedule(ctx context.Context, spec scheduler.Spec, run sch
 	if e != nil {
 		return "", e
 	}
-	if time.Now().Before(run.Due) || time.Since(run.Due) >= time.Minute {
+	deadline := run.Due.Add(time.Minute)
+	if spec.Group != "" {
+		deadline, e = scheduler.Next(spec, run.Due, scheduler.Day(spec, run.Due))
+		if e != nil {
+			return "", e
+		}
+	}
+	now := time.Now()
+	if now.Before(run.Due) || !now.Before(deadline) {
 		return "", errors.New("Schedule review exceeded its admission window; skipped.")
 	}
 	if e = ctx.Err(); e != nil {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import type { BackupSet } from "./backups";
+import { scheduleTime } from "./schedules";
 import { api } from "./api";
 import { readWhileOpen } from "./live-read";
 import { scheduleOutcome, type ScheduleStatus } from "./schedule-status";
@@ -14,6 +15,7 @@ export function backupCenter(
   settings: Settings,
   filter: BackupFilter,
   select: (key: string) => void,
+  openScheduler: () => void,
 ) {
   const root = el("section", "", "avm-backup-center");
   const toolbar = el("div", "", "avm-toolbar");
@@ -55,6 +57,7 @@ export function backupCenter(
   toolbar.append(
     field("Filter by VM", picker),
     field("Search backup sets", search),
+    button("Backup scheduler", openScheduler),
   );
   const empty = el("p", t("No matching backup sets"));
   empty.hidden = true;
@@ -215,26 +218,9 @@ export function backupCenter(
         ),
       );
       const schedule = schedules.get(id);
-      const days = [
-        "Sunday",
-        "Monday",
-        "Tuesday",
-        "Wednesday",
-        "Thursday",
-        "Friday",
-        "Saturday",
-      ];
-      tr.insertCell().textContent = !schedule
-        ? t("Not configured")
-        : !schedule.enabled
-          ? t("Schedule disabled")
-          : [
-              schedule.weekdays.length === 7
-                ? t("Daily")
-                : schedule.weekdays.map((d) => t(days[d])).join(", "),
-              schedule.time,
-              schedule.timezone,
-            ].join(" · ");
+      tr.insertCell().textContent = schedule
+        ? [schedule.group, schedule.enabled ? scheduleTime(schedule) : t("Schedule disabled")].filter(Boolean).join(" · ")
+        : t("Not configured");
       cells.set(id, { next: tr.insertCell(), last: tr.insertCell() });
       const cell = tr.insertCell(),
         set = latest.get(id);

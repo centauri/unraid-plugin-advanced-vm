@@ -25,6 +25,7 @@ const outcomes: Record<string, string> = {
   submitted: "Submitted",
   skipped: "Skipped",
   claimed: "Claimed",
+  waiting: "Waiting for the backup worker",
   interrupted: "Interrupted",
 };
 export function scheduleOutcome(state: string) {

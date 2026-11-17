@@ -1,0 +1,53 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Run inside an isolated Unraid kernel with a fresh libvirt registry and a private pool.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+pool=/mnt/ssd-pool
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* && -z $(ip route show default) ]]
+[[ $(findmnt -n -T "$pool" -o SOURCE) == /dev/vdb && -z $(virsh list --all --uuid) ]]
+socket=/run/unraid-advanced-vm/api.sock
+get(){ curl -fsS --unix-socket "$socket" "http://localhost/v1?resource=$1"; }
+apply(){ curl --fail-with-body -sS --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+trap 'echo "Shared schedule test failed on line $LINENO"; get schedules; get tasks' ERR
+for name in alpha beta excluded; do
+  id=$(cat /proc/sys/kernel/random/uuid)
+  disk="$pool/domains/$name.raw"
+  dd if=/dev/urandom of="$disk" bs=1M count=2 status=none
+  sha256sum "$disk" >>/run/sources.sha256
+  cat >/run/domain.xml <<XML
+<domain type='kvm'><name>$name</name><uuid>$id</uuid><memory unit='MiB'>128</memory><vcpu>1</vcpu><os><type arch='x86_64' machine='q35'>hvm</type></os><devices><disk type='file' device='disk'><driver name='qemu' type='raw'/><source file='$disk'/><target dev='sda' bus='sata'/></disk></devices></domain>
+XML
+  virsh define --validate /run/domain.xml
+done
+due=$(date -u -d '+2 minutes' +%H:%M)
+request=$(get settings | jq --arg a "$(virsh domuuid alpha)" --arg b "$(virsh domuuid beta)" --arg due "$due" '
+  {action:"settings.apply",revision,settings:(del(.revision) | .backupSchedules=([$a,$b] | map({vmId:.,group:"Selected guests",enabled:true,time:$due,timezone:"UTC",weekdays:[0,1,2,3,4,5,6]})))}')
+apply <<<"$request" | jq -e '.changed'
+# Reapplying the effective settings does not rewrite the boot configuration.
+get settings | jq '{action:"settings.apply",revision,settings:del(.revision)}' | apply | jq -e '.changed == false'
+echo "Configured two guests for $due UTC on $(cat /etc/unraid-version)."
+for i in {1..130}; do
+  tasks=$(get tasks)
+  jq -e 'length == 2 and all(.[]; .state=="succeeded")' <<<"$tasks" >/dev/null && break
+  sleep 2
+done
+jq -e 'length == 2 and all(.[]; .state=="succeeded" and .plan.change.kind=="backup.complete")' <<<"$tasks"
+report=$(get schedules)
+jq -e '(.runs|length)==2 and all(.runs[];.state=="submitted" and .jobId != "") and ([.runs[].due]|unique|length)==1' <<<"$report"
+sets=$(get backups)
+jq -e '(.sets|length)==2 and all(.sets[];.status=="completed")' <<<"$sets"
+for name in alpha beta; do
+  id=$(virsh domuuid "$name")
+  setid=$(jq -er --arg id "$id" '.sets[]|select(.vmId==$id)|.id' <<<"$sets")
+  folder="$pool/backups/set-$setid"
+  manifest="$folder/manifest.json"
+  image=$(jq -er --arg id "$id" 'select(.vmId==$id and .mode=="stopped-full")|.artifacts[]|select(.role=="disk")|.name' "$manifest")
+  qemu-img compare -q "$pool/domains/$name.raw" "$folder/$image"
+  job=$(jq -er .jobId "$manifest")
+  jq -e --arg id "$id" --arg job "$job" '.runs[]|select(.vmId==$id and .jobId==$job)' <<<"$report" >/dev/null
+  echo "Verified scheduled set and disk contents for $name."
+done
+[[ $(virsh list --state-shutoff --uuid | sed '/^$/d' | wc -l) == 3 && -z $(virsh list --uuid) ]]
+sha256sum -c /run/sources.sha256
+echo "Shared occurrence produced exactly two backups. The excluded guest had no task or backup."

@@ -16,6 +16,7 @@ import { automationView } from "./automation";
 import { templatesView } from "./templates";
 import { downtimeEditor, retentionEditor } from "./retention";
 import { scheduleEditor } from "./schedules";
+import { backupScheduler } from "./backup-scheduler";
 import { backupView } from "./backups";
 import { snapshotView } from "./snapshots";
 import { hardwareView } from "./hardware";
@@ -52,6 +53,8 @@ let hardwareSection = "Processor";
 let deviceSelection = { vm: "", Storage: "", Network: "" };
 const templateSelection = { key: "" },
   transferSelection = { key: "" };
+let showScheduler = false;
+const schedulerSelection = {key:"new"};
 const hostBackupSelection = { key: "" };
 const backupFilter = { vmId: "", query: "" };
 let recoverySelection = {
@@ -124,6 +127,7 @@ function renderNav() {
       () => {
         selected = undefined;
         view = name;
+        showScheduler = false;
         render();
       },
       view === name ? "active" : "",
@@ -164,7 +168,10 @@ function render() {
       renderTasks();
       break;
     case "Backups":
-      content.append(backupWorkspace());
+      if (showScheduler)
+        content.append(backupScheduler(vms, settings, schedulerSelection, saveVMPolicy, action,
+          vm => openVMBackup(vm, "schedule"), () => { showScheduler = false; render(); }));
+      else content.append(backupWorkspace());
       break;
     case "Import / Export":
       content.append(transferView(transferSelection, showSubmittedTask));
@@ -359,7 +366,25 @@ async function saveVMPolicy(next: Settings) {
   render();
 }
 
+function openVMBackup(vm: VM, key: string) {
+  selected = vm;
+  view = "Overview";
+  tab = "Backups";
+  selectRecoveryVM(vm);
+  recoverySelection.Backups.key = key;
+  render();
+}
+
+function openScheduler(group?: string) {
+  selected = undefined;
+  view = "Backups";
+  showScheduler = true;
+  schedulerSelection.key = group ? "group:" + group : "new";
+  render();
+}
+
 function openBackupManagement(vm: VM, key: string) {
+  showScheduler = false;
   selected = undefined;
   view = "Backups";
   backupFilter.vmId = vm.uuid.toLowerCase();
@@ -382,16 +407,9 @@ function backupWorkspace(vm?: VM) {
       tab = "Activity";
       vmTaskSelection = { vm: target.uuid, key: id };
       render();
-    }),
-    switchView: (target, key) => {
-      if (vm) return openBackupManagement(target, key);
-      selected = target;
-      view = "Overview";
-      tab = "Backups";
-      selectRecoveryVM(target);
-      recoverySelection.Backups.key = key;
-      render();
-    },
+    }, openScheduler, vms),
+    switchView: (target, key) => vm ? openBackupManagement(target, key) : openVMBackup(target, key),
+    openScheduler,
   }, tasks, backupFilter, vm);
 }
 
@@ -640,6 +658,7 @@ function renderVM(vm: VM) {
           render();
         },
         () => openBackupManagement(vm, "schedule"),
+        openScheduler,
       ),
     );
   } else if (tab === "Activity") {

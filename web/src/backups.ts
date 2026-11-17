@@ -532,6 +532,7 @@ export function backupView(
     policy: (vm: VM) => HTMLElement;
     schedule: (vm: VM) => HTMLElement;
     switchView: (vm: VM, key: string) => void;
+    openScheduler: () => void;
   },
   jobs: Job[],
   filter: BackupFilter,
@@ -696,7 +697,7 @@ export function backupView(
     sections,
     redraw => {
       if (vm) return button("Open in backup management", () => actions.switchView(vm, selection.key));
-      center = backupCenter(vms, settings, filter, key => { selection.key = key; redraw(); });
+      center = backupCenter(vms, settings, filter, key => { selection.key = key; redraw(); }, actions.openScheduler);
       return center.root;
     },
   );

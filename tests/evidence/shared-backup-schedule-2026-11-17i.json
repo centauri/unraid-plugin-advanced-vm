@@ -1,0 +1,17 @@
+{
+  "version": "2026.11.17i",
+  "packageSHA256": "2d16397a6234afd4b9ad8d54d7fc3e889ddf33ee6cabfad47896f7162930c258",
+  "platform": "Unraid 7.3.4 in a disposable KVM guest with a private libvirt registry and Btrfs pool",
+  "scenario": "tests/integration/shared-backup-schedule-scenario",
+  "capture": "Stopped full backup",
+  "selected": [
+    "alpha",
+    "beta"
+  ],
+  "excluded": [
+    "excluded"
+  ],
+  "outcome": "Two successful tasks at the same scheduled occurrence. Each task ID matched its VM and backup manifest. Both published disk images compared equal to their source. All three source hashes matched and all guests remained stopped. Applying the same schedule again reported no configuration change.",
+  "browser": "98 Chromium tests passed, including editing and removing a shared schedule, links from both VM views, individual schedule replacement, conflict feedback and missing or duplicate VM names.",
+  "recovery": "Scheduler unit tests covered a busy worker, loss of the task journal acknowledgement, restart without duplicate submission, invalidated members and expired occurrences."
+}

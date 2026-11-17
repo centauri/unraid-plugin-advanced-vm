@@ -175,6 +175,7 @@ export type VM = {
   capabilities: Record<string, Capability>;
 };
 export type BackupSchedule = {
+  group?: string;
   keep?: number;
   capture?: string;
   vmId: string;

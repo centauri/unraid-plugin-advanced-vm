@@ -6317,3 +6317,287 @@ test("coverage refreshes visible scheduler status independently of the backup re
   expect(schedules).toBe(visibleReads);
   expect(inventories).toBe(1);
 });
+
+test("shared backup scheduler preserves policies and links central edits to both VM views", async ({
+  page,
+}) => {
+  const other = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const excluded = "cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const isolated = {
+    vmId: excluded,
+    group: "Monthly guests",
+    enabled: false,
+    time: "08:15",
+    timezone: "UTC",
+    weekdays: [1],
+  };
+  const individual = {
+    vmId: other,
+    enabled: true,
+    time: "23:00",
+    timezone: "UTC",
+    weekdays: [5],
+  };
+  let settings: any = {
+    enabled: true,
+    allowChanges: true,
+    monitoring: false,
+    organization: {},
+    revision: "r1",
+    stateDirectory: "/mnt/test/state",
+    backupDirectory: "/mnt/backup/repo",
+    retainBackups: { [other]: 9 },
+    backupShutdownSeconds: { [other]: 120 },
+    backupSchedules: [individual, isolated],
+    snapshotSchedules: [{ ...individual, capture: "snapshot", keep: 4 }],
+  };
+  let writes = 0,
+    rejectNext = false;
+  await page.route("**/api.php*", async (route) => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      const params = new URLSearchParams(req.postData()!);
+      expect(params.get("csrf_token")).toBe("fixture-token");
+      const body = JSON.parse(params.get("payload")!);
+      expect(body.action).toBe("settings.apply");
+      expect(body.revision).toBe(settings.revision);
+      if (rejectNext) {
+        rejectNext = false;
+        return route.fulfill({
+          status: 409,
+          json: { error: "settings changed; refresh before applying" },
+        });
+      }
+      const changed =
+        JSON.stringify(settings.backupSchedules) !==
+        JSON.stringify(body.settings.backupSchedules);
+      if (changed) writes++;
+      settings = { ...body.settings, revision: "r" + (writes + 1) };
+      return route.fulfill({ json: { changed } });
+    }
+    const res = new URL(req.url()).searchParams.get("resource");
+    if (res === "settings") return route.fulfill({ json: settings });
+    if (res === "vms")
+      return route.fulfill({
+        json: [
+          {
+            uuid,
+            name: "Home services",
+            state: "running",
+            active: definition,
+            saved: definition,
+            capabilities: {},
+          },
+          {
+            uuid: other,
+            name: "Windows lab",
+            state: "shut off",
+            saved: definition,
+            capabilities: {},
+          },
+          {
+            uuid: excluded,
+            name: "Build server",
+            state: "shut off",
+            saved: definition,
+            capabilities: {},
+          },
+        ],
+      });
+    return route.fallback();
+  });
+  await page.reload();
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  await page
+    .getByRole("navigation", { name: "Advanced VM navigation" })
+    .getByRole("button", { name: "Backups" })
+    .click();
+  await btn("Backup scheduler").click();
+  await expect(
+    page.getByRole("checkbox", { name: "Build server" }),
+  ).toBeDisabled();
+  await page.getByLabel("Schedule name").fill("Nightly guests");
+  await page.getByLabel("IANA timezone").fill("UTC");
+  await page.getByLabel("Backup time", { exact: true }).fill("02:15");
+  await page.getByLabel("Enable this backup schedule").check();
+  await page.getByRole("checkbox", { name: "Home services" }).check();
+  await expect(
+    page.getByText(/Running VMs without shutdown permission/),
+  ).toContainText("Home services");
+  await page.getByRole("checkbox", { name: "Windows lab" }).check();
+  await expect(btn("Save shared schedule")).toBeDisabled();
+  await page
+    .getByLabel("Replace the individual schedules for the selected VMs")
+    .check();
+  rejectNext = true;
+  await btn("Save shared schedule").click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "refresh before applying" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "Windows lab" }),
+  ).toBeChecked();
+  await btn("Save shared schedule").click();
+  await expect(
+    page.getByRole("heading", { name: "Shared backup schedule" }),
+  ).toBeVisible();
+  await expect(btn("Open VM schedule")).toHaveCount(2);
+  const before = structuredClone(settings.backupSchedules);
+  await btn("Save shared schedule").click();
+  await expect(
+    page.getByText("No changes to save", { exact: true }),
+  ).toBeVisible();
+  expect(settings.backupSchedules).toEqual(before);
+  expect(writes).toBe(1);
+  await page
+    .locator("#avm-root")
+    .screenshot({ path: "dist/shared-backup-scheduler.png" });
+  for (const name of ["Home services", "Windows lab"]) {
+    await page
+      .locator(".avm-schedule-member")
+      .filter({ hasText: name })
+      .getByRole("button", { name: "Open VM schedule" })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Nightly guests" }),
+    ).toBeVisible();
+    await expect(page.getByText(/Selected VMs · /)).toContainText(
+      "Windows lab",
+    );
+    await expect(page.getByText(/Selected VMs · /)).toContainText(
+      "Home services",
+    );
+    await page
+      .getByRole("navigation", { name: "VM sections" })
+      .getByRole("button", { name: "Automation" })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Nightly guests" }),
+    ).toBeVisible();
+    await btn("Open shared schedule").click();
+    await expect(page.getByLabel("Schedule name")).toHaveValue(
+      "Nightly guests",
+    );
+  }
+  await page.getByLabel("Schedule name").fill("Weekend pair");
+  await page.getByLabel("Backup time", { exact: true }).fill("06:10");
+  await btn("Save shared schedule").click();
+  await expect(
+    page.getByRole("navigation", { name: "Backup schedules" }),
+  ).toContainText("Weekend pair");
+  await btn("Back to backup management").click();
+  const rows = page.getByRole("table").getByRole("row");
+  await expect(rows.filter({ hasText: "Home services" })).toContainText(
+    "Weekend pair",
+  );
+  await expect(rows.filter({ hasText: "Windows lab" })).toContainText("06:10");
+  await btn("Backup scheduler").click();
+  await page
+    .getByRole("navigation", { name: "Backup schedules" })
+    .getByRole("button", { name: /Weekend pair/ })
+    .click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  await page.getByRole("checkbox", { name: "Home services" }).uncheck();
+  await btn("Save shared schedule").click();
+  await expect(btn("Open VM schedule")).toHaveCount(1);
+  expect(
+    settings.backupSchedules.find((s: any) => s.vmId === uuid),
+  ).toBeUndefined();
+  await btn("Remove shared schedule").click();
+  await btn("Cancel").click();
+  await expect(btn("Confirm removal")).toHaveCount(0);
+  await btn("Remove shared schedule").click();
+  await btn("Confirm removal").click();
+  await expect(page.getByLabel("Schedule name")).toHaveValue("");
+  expect(settings.backupSchedules).toEqual([isolated]);
+  expect(settings.backupShutdownSeconds).toEqual({ [other]: 120 });
+  expect(settings.retainBackups).toEqual({ [other]: 9 });
+  expect(settings.snapshotSchedules).toEqual([
+    { ...individual, capture: "snapshot", keep: 4 },
+  ]);
+});
+
+test("editing a shared schedule keeps unavailable members and distinguishes duplicate VM names", async ({
+  page,
+}) => {
+  const twin = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const missing = "cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const group = {
+    group: "Archive guests",
+    enabled: false,
+    time: "04:10",
+    timezone: "UTC",
+    weekdays: [6],
+  };
+  let settings: any = {
+    revision: "before",
+    enabled: true,
+    allowChanges: true,
+    organization: {},
+    stateDirectory: "/mnt/test/state",
+    backupSchedules: [
+      { ...group, vmId: uuid },
+      { ...group, vmId: missing },
+    ],
+  };
+  await page.route("**/api.php*", async (route) => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      const payload = JSON.parse(
+        new URLSearchParams(req.postData()!).get("payload")!,
+      );
+      expect(payload.action).toBe("settings.apply");
+      settings = { ...payload.settings, revision: "after" };
+      return route.fulfill({ json: { changed: true } });
+    }
+    const resource = new URL(req.url()).searchParams.get("resource");
+    if (resource === "settings") return route.fulfill({ json: settings });
+    if (resource === "vms")
+      return route.fulfill({
+        json: [uuid, twin].map((id) => ({
+          uuid: id,
+          name: "Worker",
+          state: "shut off",
+          saved: definition,
+          capabilities: {},
+        })),
+      });
+    return route.fallback();
+  });
+  await page.reload();
+  await page
+    .getByRole("navigation", { name: "Advanced VM navigation" })
+    .getByRole("button", { name: "Backups" })
+    .click();
+  await page
+    .getByRole("button", { name: "Backup scheduler", exact: true })
+    .click();
+  await page
+    .getByRole("navigation", { name: "Backup schedules" })
+    .getByRole("button", { name: /Archive guests/ })
+    .click();
+  await expect(
+    page.getByRole("checkbox", { name: "Worker · " + uuid, exact: true }),
+  ).toBeChecked();
+  const other = page.getByRole("checkbox", {
+    name: "Worker · " + twin,
+    exact: true,
+  });
+  await expect(other).not.toBeChecked();
+  const absent = page
+    .locator(".avm-schedule-member")
+    .filter({ hasText: missing });
+  await expect(absent.getByRole("checkbox")).toBeChecked();
+  await expect(absent).toContainText("VM unavailable");
+  await expect(absent.getByRole("button")).toHaveCount(0);
+  await other.check();
+  await page.getByRole("button", { name: "Save shared schedule" }).click();
+  await expect
+    .poll(() => settings.backupSchedules.map((s: any) => s.vmId))
+    .toEqual([uuid, missing, twin]);
+});
