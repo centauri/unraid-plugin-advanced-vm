@@ -26,7 +26,8 @@ with tarfile.open(package) as tar:
  expected = {
      'LICENSE', 'README.md', 'bin/avmd',
      'AdvancedVM.page', 'AdvancedVMSettings.page', 'api.php', 'include/bootstrap.php',
-     'assets/app.js', 'assets/app.css', 'images/unraid-advanced-vm.png', 'locales/en_US.txt', 'locales/nl_NL.txt',
+     'assets/app.js', 'assets/app.css', 'images/unraid-advanced-vm.png', 'icons/unraid-advanced-vm.png',
+     'locales/en_US.txt', 'locales/nl_NL.txt',
      'scripts/rc.avm', 'event/disks_mounted/avm-start', 'event/started/avm-startup',
      'event/unmounting_disks/avm-stop',
  }
@@ -46,6 +47,11 @@ with tarfile.open(package) as tar:
  assert not re.search(rb'^#|\.md\b|\]\(', description, re.M | re.I)
  icon = tar.extractfile(prefix+'images/unraid-advanced-vm.png').read()
  assert icon.startswith(b'\x89PNG\r\n\x1a\n') and struct.unpack_from('>II', icon, 16) == (256, 256)
+ for page in ('AdvancedVMSettings.page', 'AdvancedVM.page'):
+     header = tar.extractfile(prefix+page).read().decode().split('\n---\n', 1)[0]
+     for field, directory in [('Icon', 'images'), ('Tag', 'icons')]:
+         match = re.search(r'^' + field + r'="([^"/]+\.png)"$', header, re.M)
+         assert match and tar.extractfile(prefix+directory+'/'+match[1]).read() == icon, (page, field)
  for name in files:
      if name.startswith('third_party/') or name in ('bin/avmd', 'LICENSE'):
          continue

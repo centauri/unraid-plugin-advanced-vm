@@ -2,7 +2,7 @@
 """Build an immutable local package. Public manifest generation is separate."""
 import argparse, hashlib, io, json, os, pathlib, re, subprocess, tarfile
 root=pathlib.Path(__file__).resolve().parents[1]
-p=argparse.ArgumentParser();p.add_argument('--version',default='2026.11.17e');p.add_argument('--epoch',type=int,default=1794700800);args=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--version',default='2026.11.17f');p.add_argument('--epoch',type=int,default=1794700800);args=p.parse_args()
 if not re.fullmatch(r'[0-9]{4}\.[0-9]{2}\.[0-9]{2}[a-z]?',args.version):p.error('invalid version')
 os.chdir(root)
 subprocess.run(['npm','run','build'],check=True)
@@ -26,6 +26,9 @@ for relative in (
     'assets/app.js', 'assets/app.css', 'images/unraid-advanced-vm.png', 'locales/en_US.txt', 'locales/nl_NL.txt',
 ):
     runtime_files[relative] = (root / 'web' / relative, 0o644)
+
+# Native page titles resolve Tag in icons/, while Settings tiles resolve Icon in images/.
+runtime_files['icons/unraid-advanced-vm.png'] = runtime_files['images/unraid-advanced-vm.png']
 
 # Preserve every pinned module's notice, including the Go runtime notices.
 # Additional files placed in third_party do not become public package contents.

@@ -6,6 +6,8 @@ The permanent install and update URL is [unraid-advanced-vm.plg](https://raw.git
 
 ## Prepare and publish
 
+The editable logo is `web/images/unraid-advanced-vm.svg`. The cube represents a guest VM and the platform beneath it represents the hypervisor on the Unraid host. After changing the vector, export the PNG from the repository root with `inkscape web/images/unraid-advanced-vm.svg --export-width=256 --export-filename=web/images/unraid-advanced-vm.png`. The Settings tile, page titles, Plugin Manager and store listing all use this export.
+
 1. Build the tested tag and compare its package digest with the recorded acceptance digest. Use a new version when the released package changes.
 2. Stage the TXZ and checksum in a prerelease named `unraid-advanced-vm-<version>`. Include the corresponding-source distribution material selected for the release.
 3. Render the manifest and CA wrapper from the release workspace. For example, with the version and output directory set in the shell:

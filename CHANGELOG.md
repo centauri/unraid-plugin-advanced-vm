@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.11.17f — Advanced VM settings icon
+
+Show the Advanced VM logo on the System Settings tile and in native page titles. The Settings tile and Plugin Manager use the same export from the editable vector artwork.
+
 ## 2026.11.17e — Plugin Manager listing
 
 Use standard Unraid title styling, a short description and a local plugin icon. The Community Applications listing uses the same artwork.

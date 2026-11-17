@@ -1,7 +1,7 @@
 Menu="OtherSettings"
 Title="Advanced VM"
-Icon="desktop"
-Tag="desktop"
+Icon="unraid-advanced-vm.png"
+Tag="unraid-advanced-vm.png"
 Markdown="false"
 ---
 <?php
