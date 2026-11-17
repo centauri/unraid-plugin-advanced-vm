@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 import json,pathlib,subprocess
 root=pathlib.Path(__file__).resolve().parents[1];out=root/'third_party';out.mkdir(exist_ok=True)
+# Some transitive modules only supply tools. A clean builder may have their
+# go.mod files without their license texts, even after running all tests.
+subprocess.run(['go', 'mod', 'download', 'all'], cwd=root, check=True)
 text=subprocess.check_output(['go','list','-m','-json','all'],cwd=root,text=True);decoder=json.JSONDecoder();modules=[]
 while text.strip():
  text=text.lstrip();obj,n=decoder.raw_decode(text);text=text[n:];modules.append(obj)
