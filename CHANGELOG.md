@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.11.18a — Direct optical media controls
+
+- Replace separate ISO insert/eject review forms with one CD-ROM media card: native ISO picker, Load ISO and an accessible eject icon. Actions stay on Storage and refresh the observed media after verified completion.
+- Explain live, live-and-saved and next-start scope for the selected drive. Show differing active/saved media and keep drive removal inside Drive settings.
+- Retain server-side validation, CSRF, immutable plans, pool journals and independent verification. Prevent duplicate submissions, cancel unsubmitted work after navigation and require task inspection for uncertain/partial outcomes. Never force guest eject or replay automatically.
+
 ## 2026.11.17q — ISO media on ZFS share datasets
 
 - Accept read-only ISO media on genuine, directly mounted ZFS datasets inside a local pool, including read-only datasets. The same validation serves CD-ROM insertion, adding optical drives and the VM installer wizard.

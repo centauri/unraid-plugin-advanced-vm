@@ -643,6 +643,20 @@ function renderVM(vm: VM) {
         (key) => {
           deviceSelection[area] = key;
         },
+        async () => {
+          const inventory: VM[] = await api("vms");
+          if (selected?.uuid !== vm.uuid || tab !== "Storage") return;
+          vms = inventory;
+          selected = vms.find(item => item.uuid === vm.uuid);
+          render();
+          notify("Optical media refreshed");
+        },
+        (id) => {
+          if (selected?.uuid !== vm.uuid) return;
+          vmTaskSelection = {vm: vm.uuid, key: id};
+          tab = "Activity";
+          render();
+        },
       ),
     );
   } else if (tab === "Snapshots" || tab === "Backups") {

@@ -2881,7 +2881,7 @@ test("console link resolves the UUID and optical controls show live and saved me
     page.getByRole("cell", { name: "/mnt/fast/B.iso", exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText("Unmount the medium inside the guest before ejecting it."),
+    page.getByRole("button", { name: "Eject ISO", exact: true }),
   ).toBeVisible();
 });
 for (const kind of [
@@ -7288,4 +7288,116 @@ test("incremental retention policy is opt-in and shares values across central an
  await page.getByRole("button",{name:"Open in backup management"}).click();await expect(enabled).toBeChecked();await expect(page.getByLabel("Complete chains to keep")).toHaveValue("3");
  await page.getByLabel("Start a new full base every N recovery points").fill("32");await page.getByRole("button",{name:"Save incremental chain policy"}).click();await expect(page.getByText(/combined limit of 48/)).toBeVisible();expect(saves).toBe(1);
  await enabled.uncheck();await page.getByRole("button",{name:"Save incremental chain policy"}).click();await expect.poll(()=>saves).toBe(2);expect(settings.incrementalRetention).toEqual({[other]:{keepChains:2,baseEvery:7}});
+});
+
+async function mediaFixture(page: Page, options: {stopped?: boolean; savedOnly?: boolean; failure?: string; differing?: boolean} = {}) {
+  const optical = {target:"sda", bus:"sata", supported:true, controller:"sata:0", position:"0:0:0", source:"/mnt/fast/old.iso"};
+  const vm = {uuid, name:"Simple media", state:options.stopped ? "shut off":"running", saved:{...definition,optical:[{...optical}]},
+    ...(!options.stopped ? {active:{...definition,optical:options.savedOnly ? [] : [{...optical,source:options.differing ? "/mnt/fast/live.iso" : optical.source}]}} : {}),
+    capabilities:{"media.mount":{available:true,modes:["live","both","config"]},"media.eject":{available:true,modes:["live","both","config"]}}};
+  if(options.stopped) Object.values(vm.capabilities).forEach(c=>c.modes=["config"]);
+  const counts={plans:0,submits:0,polls:0,changes:[] as any[]};
+  let latest: any;
+  await mockHostPathPicker(page);
+  await page.route("**/api.php*",async route=>{
+    const req=route.request(), q=new URL(req.url()).searchParams;
+    if(req.method()==="POST") {
+      expect(req.headers()["x-advanced-vm-csrf"]).toBe("fixture-token");
+      const params=new URLSearchParams(req.postData()!);expect(params.get("csrf_token")).toBe("fixture-token");
+      const body=JSON.parse(params.get("payload")!);
+      if(body.action==="plan") {
+        counts.plans++;counts.changes.push(body.change);
+        if(options.failure==="path") return route.fulfill({status:409,json:{error:"ISO pool unavailable"}});
+        const beforeScopes:any={};
+        if(body.change.mode!=="config") beforeScopes.live={value:vm.active?.optical[0]?.source};
+        if(body.change.mode!=="live") beforeScopes.config={value:vm.saved.optical[0].source};
+        if(options.failure==="drift") beforeScopes.live.value="/mnt/fast/someone-else.iso";
+        latest={id:"e".repeat(32),change:body.change,beforeScopes,expires:new Date(Date.now()+60000).toISOString()};
+        return route.fulfill({json:latest});
+      }
+      if(body.action==="submit") {
+        counts.submits++;expect(body.planId).toBe(latest.id);expect(body.key).toBe(latest.id);
+        if(options.failure==="lost-submit")return route.abort();
+        return route.fulfill({json:{id:"f".repeat(32)}});
+      }
+      throw Error("Unexpected media mutation");
+    }
+    if(q.get("resource")==="vms")return route.fulfill({json:[vm]});
+    if(q.get("resource")==="settings")return route.fulfill({json:{enabled:true,allowChanges:true,stateDirectory:"/mnt/fast/state",organization:{},monitoring:false}});
+    if(q.get("resource")==="task-history") {
+      counts.polls++;expect(q.get("vmId")).toBe(uuid);expect(q.get("taskId")).toBe("f".repeat(32));
+      const failed=options.failure==="refusal";
+      if(!failed){
+        if(latest.change.mode!=="config")vm.active!.optical[0].source=latest.change.value;
+        if(latest.change.mode!=="live")vm.saved.optical[0].source=latest.change.value;
+      }
+      return route.fulfill({json:{jobs:[{id:"f".repeat(32),state:failed?"failed":"succeeded",liveVerified:!failed,savedVerified:!failed,message:failed?"Guest has locked tray":"",plan:latest}]}});
+    }
+    return route.fallback();
+  });
+  await page.reload();
+  await page.getByRole("button",{name:vm.name,exact:true}).click();
+  await page.getByRole("button",{name:"Storage",exact:true}).click();
+  await deviceChoice(page,"Storage","sda").click();
+  return {counts,vm,card:page.getByRole("region",{name:"CD-ROM media",exact:true})};
+}
+
+test("simple ISO controls load from the native picker and eject without review or leaving Storage",async({page})=>{
+  const {counts,card,vm}=await mediaFixture(page);
+  await expect(card.getByLabel("Apply media change")).toHaveValue("both");
+  await card.getByLabel("ISO image path",{exact:true}).click();
+  await card.getByRole("button",{name:"installation.iso",exact:true}).click();
+  expect(counts.submits).toBe(0);
+  await card.getByRole("button",{name:"Load ISO",exact:true}).click();
+  await expect(card.getByText("installation.iso",{exact:true})).toBeVisible();
+  expect(counts.plans).toBe(1);expect(counts.submits).toBe(1);expect(vm.active!.optical[0].source).toBe(vm.saved.optical[0].source);
+  await expect(page.getByRole("button",{name:"Apply reviewed change",exact:true})).toHaveCount(0);
+  await card.getByRole("button",{name:"Eject ISO",exact:true}).click();
+  await expect(card.getByText("Empty drive",{exact:true})).toBeVisible();
+  await expect(card.getByRole("button",{name:"Eject ISO",exact:true})).toBeDisabled();
+  expect(counts.submits).toBe(2);expect(counts.changes[1].value).toBe("");
+  await page.screenshot({path:test.info().outputPath("simple-media.png"),fullPage:true});
+});
+
+for(const options of [{stopped:true},{savedOnly:true},{differing:true}])test("simple ISO controls select applicable scope "+JSON.stringify(options),async({page})=>{
+  const {card,counts,vm}=await mediaFixture(page,options);
+  const mode=options.differing ? "live":"config";
+  await expect(card.getByLabel("Apply media change")).toHaveValue(mode);
+  if(!options.differing)await expect(card.getByLabel("Apply media change").locator("option")).toHaveCount(1);
+  await card.getByRole("button",{name:"Eject ISO",exact:true}).click();
+  await expect.poll(()=>counts.submits).toBe(1);
+  await expect.poll(()=>counts.polls).toBe(1);
+  expect(counts.changes[0].mode).toBe(mode);
+  if(options.differing)expect(vm.saved.optical[0].source).toBe("/mnt/fast/old.iso");
+});
+
+for(const failure of ["path","drift","refusal","lost-submit"])test("simple ISO controls handle "+failure+" without replay",async({page})=>{
+  const {card,counts}=await mediaFixture(page,{failure});
+  await card.getByLabel("ISO image path",{exact:true}).fill("/mnt/fast/replacement.iso");
+  // Two events while a plan is in flight must still produce only one task.
+  await card.getByRole("button",{name:"Load ISO",exact:true}).evaluate((b:HTMLButtonElement)=>{b.click();b.click()});
+  await expect(card.getByRole("status")).toHaveClass(/avm-error/);
+  expect(counts.plans).toBe(1);expect(counts.submits).toBe(["path","drift"].includes(failure)?0:1);
+  if(failure!=="path")await expect(card.getByRole("button",{name:"Load ISO",exact:true})).toBeDisabled();
+  if(failure==="refusal")await expect(card.getByRole("status")).toContainText("Guest has locked tray");
+  if(failure==="drift")await expect(card.getByRole("status")).toContainText("media changed");
+});
+
+test("simple ISO controls cancel an unsubmitted plan after leaving the drive",async({page})=>{
+  const {card,counts}=await mediaFixture(page);
+  let release!:()=>void, waiting=false;
+  const gate=new Promise<void>(resolve=>{release=resolve});
+  await page.route("**/api.php",async route=>{
+    const body=JSON.parse(new URLSearchParams(route.request().postData()||"").get("payload")||"{}");
+    if(body.action==="plan"){waiting=true;await gate;}
+    await route.fallback();
+  });
+  await card.getByLabel("ISO image path",{exact:true}).fill("/mnt/fast/replacement.iso");
+  await card.getByRole("button",{name:"Load ISO",exact:true}).click();
+  await expect.poll(()=>waiting).toBe(true);
+  await page.getByRole("button",{name:"Back to overview",exact:true}).click();
+  release();
+  await expect.poll(()=>counts.plans).toBe(1);
+  await expect(card).toHaveCount(0);
+  expect(counts.submits).toBe(0);
 });

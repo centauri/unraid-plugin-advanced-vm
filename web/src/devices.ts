@@ -10,6 +10,7 @@ import { diskEditor } from "./storage";
 import { networkSourceEditor } from "./saved-hardware";
 import { networkEditor } from "./network";
 import { relocationView } from "./expansion";
+import { opticalMedia } from "./media";
 import type {
   VM,
   Settings,
@@ -55,6 +56,8 @@ export function deviceWorkspace(
   showSnapshots: () => void,
   selected: string,
   remember: (value: string) => void,
+  refreshMedia: () => Promise<void>,
+  showMediaTask: (id: string) => void,
 ) {
   const enabled = settings.allowChanges;
   const sections: Section[] = [];
@@ -200,7 +203,15 @@ export function deviceWorkspace(
         ["ISO image path", (d) => d.source || t("Empty drive")],
         ["Bus", (d) => d.bus],
       ],
-      (id) => [operation("media.mount", id), operation("media.eject", id),storageEdit(vm,settings,id,"media.remove",submitted)],
+      (id) => {
+        const advanced = el("details", "", "avm-card avm-media-settings");
+        advanced.append(el("summary", t("Drive settings")));
+        advanced.addEventListener("toggle", () => {
+          if (advanced.open && advanced.childElementCount === 1)
+            advanced.append(storageEdit(vm,settings,id,"media.remove",submitted));
+        });
+        return [opticalMedia(vm,id,settings,refreshMedia,showMediaTask), advanced];
+      },
     );
   } else {
     devices(

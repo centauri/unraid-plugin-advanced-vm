@@ -177,6 +177,14 @@
 .avm-card button {
   margin: 6px 8px 6px 0;
 }
+.avm-optical-media, .avm-media-settings { grid-column: 1 / -1; }
+.avm-media-current { display:flex; align-items:center; gap:.7rem; flex-wrap:wrap; overflow-wrap:anywhere; }
+.avm-media-current .avm-table { flex-basis:100%; }
+.avm-media-disc { font-size:1.6rem; opacity:.6; }
+.avm-media-actions { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
+#avm-root .avm-media-eject { min-width:2.6rem; min-height:2.6rem; }
+.avm-media-status:empty { display:none; }
+.avm-media-settings > .avm-card { margin-bottom:0; border:0; padding:1rem 0 0; box-shadow:none; }
 .avm-field {
   display: flex;
   align-items: center;

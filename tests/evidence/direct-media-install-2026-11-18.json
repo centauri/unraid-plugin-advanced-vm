@@ -1,0 +1,43 @@
+{
+  "version": "2026.11.18a-beta",
+  "installed": true,
+  "hostUnraid": "7.3.4",
+  "packageSHA256": "3cb798bec621382f724962fbdd72deb2cda064b2b30f18a5718be76bfc1196e8",
+  "checks": {
+    "fullGoRaceSuiteAndVet": "passed",
+    "typescriptLocalesPackagePHPAuthCSRFAssets": "passed",
+    "browserTestsPassed": 117,
+    "directLoadAndEjectWithoutReview": true,
+    "nativeISOPicker": true,
+    "inlineVerifiedRefresh": true,
+    "stoppedAndSavedOnlyScope": true,
+    "differentActiveSavedMediaPreserved": true,
+    "doubleClickSuppressed": true,
+    "driftBlocksSubmission": true,
+    "guestRefusalVisible": true,
+    "lostSubmitNeverReplayed": true,
+    "navigateAwayBeforeSubmitCancels": true
+  },
+  "host": {
+    "nativePluginManagerInstallAndRegistration": true,
+    "installedRuntimeFileHashesMatchPackage": true,
+    "serviceVersionAndCompatibilityVerified": true,
+    "authenticatedWebGUIReadOnlyCheck": {
+      "vm": "W10-tillforge-01",
+      "drive": "hdb",
+      "state": "running",
+      "mode": "live",
+      "ISO": "virtio-win-0.1.271-1.iso",
+      "ejectEnabled": true,
+      "noReviewOrApplyButton": true,
+      "driveRemovalCollapsed": true
+    },
+    "noVMOperationsSubmitted": true,
+    "settingsRevisionAndTaskInventoryUnchanged": true,
+    "protectedVM": "PLSNL 01 MPOS",
+    "protectedSnapshot": "recover to begin",
+    "exactProtectedBaselineUnchanged": true
+  },
+  "screenshotSHA256": "f280221eded46ce1476730bf104e3fc106d21901ec3a0d487f76cee86f625bb7",
+  "validationScope": "New one-click workflow and failure handling tested with browser API fixtures. Existing unchanged libvirt media adapter was validated on the isolated Unraid kernel for saved/live/both insert, replacement and eject in iso-dataset-install-2026-11-17.json. No physical host VM media was altered for this UI release."
+}
