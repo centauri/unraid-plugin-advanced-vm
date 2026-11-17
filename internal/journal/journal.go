@@ -137,27 +137,7 @@ func (s *Store) Get(id string) (model.Job, error) {
 	return j, e
 }
 func (s *Store) List() ([]model.Job, error) {
-	if e := s.check(); e != nil {
-		return nil, e
-	}
-	rows, e := s.db.Query("SELECT body FROM jobs ORDER BY (state IN ('partial','recovery_required')) DESC, updated DESC LIMIT 500")
-	if e != nil {
-		return nil, e
-	}
-	defer rows.Close()
-	out := []model.Job{}
-	for rows.Next() {
-		var b []byte
-		var j model.Job
-		if e = rows.Scan(&b); e != nil {
-			return nil, e
-		}
-		if e = json.Unmarshal(b, &j); e != nil {
-			return nil, e
-		}
-		out = append(out, j)
-	}
-	return out, rows.Err()
+	return s.Recent(context.Background(), "")
 }
 func (s *Store) Create(j model.Job) (model.Job, error) {
 	s.mu.Lock()

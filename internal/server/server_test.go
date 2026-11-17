@@ -50,6 +50,16 @@ func TestRequestBoundaryAndNoopSettings(t *testing.T) {
 	if request("GET", "/v1?resource=backups", "") != 200 {
 		t.Fatal("unconfigured backup inventory failed")
 	}
+	for _, query := range []string{"vmId=invalid", "before=-1", "before=0001", "before=9223372036854775808", "taskId=bad", "taskId=" + strings.Repeat("a", 32) + "&before=1"} {
+		if code := request("GET", "/v1?resource=task-history&"+query, ""); code == 200 {
+			t.Fatalf("invalid task query accepted: %s", query)
+		}
+	}
+	w := httptest.NewRecorder()
+	api.ServeHTTP(w, httptest.NewRequest("GET", "/v1?resource=task-history", nil))
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"jobs":[]}` {
+		t.Fatal(w.Code, w.Body.String())
+	}
 	if r.calls != 0 {
 		t.Fatal("invalid requests executed a command")
 	}

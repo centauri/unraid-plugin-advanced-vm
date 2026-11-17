@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.11.17g — Task journal navigation
+
+Browse retained journal records in Tasks and VM Activity. Recent VM activity now includes older VM-specific tasks and dependency starts even on busy hosts. Schedule links can open a retained task by ID.
+
 ## 2026.11.17f — Advanced VM settings icon
 
 Show the Advanced VM logo on the System Settings tile and in native page titles. The Settings tile and Plugin Manager use the same export from the editable vector artwork.

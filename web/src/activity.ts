@@ -8,6 +8,7 @@ import { t } from "./i18n";
 import { operationNames } from "./operations";
 import { sectionMenu, type Section } from "./sections";
 import type { Job, VM, Settings, Plan, SnapshotInventory } from "./types";
+type TaskPage = { jobs: Job[]; nextBefore?: string };
 type Run = (fn: () => Promise<void>) => Promise<void>;
 function taskTitle(j: Job) {
   const labels: Record<string, string> = {
@@ -490,7 +491,72 @@ export function activityView(
     notice = el("p", "", "avm-error"),
     body = el("div");
   notice.setAttribute("aria-live", "polite");
-  root.append(notice, body);
+  const controls = el("div", "", "avm-actions");
+  const browse = button("Browse task history", () => void readPage([""]));
+  const recent = button("Back to recent tasks", () => {
+    requestNumber++;
+    reading = false;
+    cursors = [];
+    nextBefore = "";
+    selection.key = recentSelection;
+    lastList = "";
+    showControls();
+    update(recentJobs, recentError);
+    browse.focus();
+  });
+  const newer = button("Newer tasks", () => void readPage(cursors.slice(0, -1)));
+  const older = button("Older tasks", () => void readPage([...cursors, nextBefore]));
+  const pageLabel = el("span");
+  pageLabel.setAttribute("role", "status");
+  controls.append(browse, recent, newer, older, pageLabel);
+  root.append(controls, notice, body);
+  let recentJobs: Job[] = [];
+  let recentError = "";
+  let recentSelection = "";
+  let cursors: string[] = [];
+  let nextBefore = "";
+  let reading = false;
+  let requestNumber = 0;
+  let previousLookup: { key: string; job?: Job } | undefined;
+  const scope: Record<string,string> = vmID ? {vmId: vmID} : {};
+  async function history(params: Record<string,string>): Promise<TaskPage> {
+    return api("task-history", undefined, {...scope, ...params});
+  }
+  function showControls() {
+    const archived = cursors.length > 0;
+    controls.hidden = !settings.stateDirectory && !items.length && !archived;
+    browse.hidden = archived;
+    browse.disabled = reading;
+    for (const b of [recent, newer, older]) b.hidden = !archived;
+    newer.disabled = reading || cursors.length < 2;
+    older.disabled = reading || !nextBefore;
+    pageLabel.hidden = !archived;
+    pageLabel.textContent = archived ? t("History page") + " " + cursors.length : "";
+    controls.setAttribute("aria-busy", String(reading));
+  }
+  async function readPage(path: string[], refresh = false) {
+    const generation = ++requestNumber;
+    reading = true;
+    showControls();
+    try {
+      const before = path[path.length - 1];
+      const page = await history(before ? {before} : {});
+      if (!root.isConnected || requestNumber !== generation) return;
+      if (!cursors.length) recentSelection = selection.key;
+      if (!refresh) { selection.key = ""; lastList = ""; }
+      cursors = path;
+      nextBefore = page.nextBefore || "";
+      showJobs(page.jobs);
+    } catch (err) {
+      if (root.isConnected && requestNumber === generation)
+        notice.textContent = (err as Error).message;
+    } finally {
+      if (requestNumber === generation) {
+        reading = false;
+        showControls();
+      }
+    }
+  }
   let active: { stamp: string; node: HTMLElement } | undefined;
   let items: Job[] = [];
   let lastList = "";
@@ -592,7 +658,7 @@ export function activityView(
         .find((n) => n.dataset.sectionKey === focusedKey)
         ?.focus({ preventScroll: true });
   }
-  function update(jobs: Job[], error = "") {
+  function showJobs(jobs: Job[], error = "") {
     notice.textContent = error;
     if (error) {
       body.replaceChildren();
@@ -603,9 +669,9 @@ export function activityView(
     const scoped = vmID
       ? jobs.filter(
           (j) =>
-            j.plan.change.vmId === vmID ||
+            j.plan.change.vmId?.toLowerCase() === vmID.toLowerCase() ||
             (j.plan.change.kind === "startup.start" &&
-              j.plan.before?.order?.split(",").includes(vmID)),
+              j.plan.before?.order?.toLowerCase().split(",").includes(vmID.toLowerCase())),
         )
       : jobs;
     // Plans are immutable. Polling updates stage and outcome without losing a review for another task.
@@ -626,5 +692,35 @@ export function activityView(
     items = scoped;
     display();
   }
-  return { root, update };
+  function update(jobs: Job[], error = "") {
+    recentJobs = jobs;
+    recentError = error;
+    if (cursors.length) return;
+    showJobs(jobs, error);
+    showControls();
+  }
+  async function readRecent(): Promise<Job[] | undefined> {
+    if (cursors.length || reading) {
+      if (!reading && items.some(j => ["queued", "running", "verifying"].includes(j.state)))
+        await readPage(cursors, true);
+      return;
+    }
+    const generation = requestNumber;
+    const latest: Job[] = await api("tasks", undefined, scope);
+    if (generation !== requestNumber || !root.isConnected) return;
+    // Schedule links may point beyond the recent list. Look up only the selected
+    // record and keep VM membership checks on the server.
+    const key = selection.key;
+    if (/^[0-9a-f]{32}$/.test(key) && !latest.some(j => j.id === key)) {
+      if (previousLookup?.key !== key || (previousLookup.job &&
+          !["succeeded","cancelled","failed"].includes(previousLookup.job.state))) {
+        const page = await history({taskId:key});
+        if (generation !== requestNumber || !root.isConnected || key !== selection.key) return;
+        previousLookup = {key, job:page.jobs[0]};
+      }
+      if (previousLookup.job) latest.push(previousLookup.job);
+    }
+    return latest;
+  }
+  return {root, update, readRecent, vmID};
 }

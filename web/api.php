@@ -26,9 +26,9 @@ if ($method === 'POST') {
     if (!is_string($body) || strlen($body) > 262144) { fail(400, 'Invalid request'); }
 } else {
     $resource = $_GET['resource'] ?? '';
-    if (!is_string($resource) || !in_array($resource, ['status','hosts','host-pairing','settings','settings-storage','disk-pools','vms','tasks','metrics','metric-range','history-status','guest-details','history','logs','diagnostics','hardware','usb','networks','disk-growth','guest-capacity','console','snapshots','backups','templates','transfers','schedules'], true)) { fail(404, 'Unknown resource'); }
+    if (!is_string($resource) || !in_array($resource, ['status','hosts','host-pairing','settings','settings-storage','disk-pools','vms','tasks','task-history','metrics','metric-range','history-status','guest-details','history','logs','diagnostics','hardware','usb','networks','disk-growth','guest-capacity','console','snapshots','backups','templates','transfers','schedules'], true)) { fail(404, 'Unknown resource'); }
     $url .= '?resource=' . rawurlencode($resource);
-    if ($resource === 'metric-range' || $resource === 'guest-details' || $resource === 'disk-growth' || $resource === 'guest-capacity' || $resource === 'console' || $resource === 'snapshots' || ($resource === 'backups' && isset($_GET['vmId']))) {
+    if ($resource === 'metric-range' || $resource === 'guest-details' || $resource === 'disk-growth' || $resource === 'guest-capacity' || $resource === 'console' || $resource === 'snapshots' || (in_array($resource, ['backups','tasks','task-history'], true) && isset($_GET['vmId']))) {
         $id = $_GET['vmId'] ?? '';
         if (!is_string($id) || !preg_match('/^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$/D', $id)) { fail(400, 'Invalid VM identity'); }
         $url .= '&vmId=' . rawurlencode($id);
@@ -38,6 +38,13 @@ if ($method === 'POST') {
         $options = \AdvancedVM\consolePreferences();
         if (!is_string($view) || ($view !== 'webui' && empty($options[$view]))) { fail(409, 'Console method unavailable'); }
         $url .= '&view=' . rawurlencode($view);
+    }
+    if ($resource === 'task-history') {
+        foreach (['before' => '/^[1-9][0-9]{0,18}$/D', 'taskId' => '/^[a-fA-F0-9]{32}$/D'] as $key => $pattern) {
+            if (!isset($_GET[$key])) continue;
+            if (!is_string($_GET[$key]) || !preg_match($pattern, $_GET[$key])) { fail(400, 'Invalid task history query'); }
+            $url .= '&' . $key . '=' . rawurlencode($_GET[$key]);
+        }
     }
     if ($resource === 'disk-growth') {
         $target = $_GET['target'] ?? '';

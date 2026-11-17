@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +30,7 @@ import (
 	"unraid-advanced-vm/internal/virt"
 )
 
-const BuildVersion = "2026.11.17f-beta"
+const BuildVersion = "2026.11.17g-beta"
 
 type API struct {
 	overviewSlot chan struct{}
@@ -337,11 +339,42 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 			defer cancel()
 			value, err = a.Virt.List(ctx)
-		case "tasks":
+		case "tasks", "task-history":
+			q := r.URL.Query()
+			vmID, taskID := q.Get("vmId"), q.Get("taskId")
+			history := q.Get("resource") == "task-history"
+			var before int64
+			if vmID != "" && !virt.ValidUUID(vmID) {
+				err = errors.New("invalid VM identity")
+				break
+			}
+			if cursor := q.Get("before"); cursor != "" {
+				before, err = strconv.ParseInt(cursor, 10, 64)
+				if !history || err != nil || before < 1 || strconv.FormatInt(before, 10) != cursor {
+					err = errors.New("invalid task history cursor")
+					break
+				}
+			}
+			if taskID != "" {
+				if _, e := hex.DecodeString(taskID); !history || len(taskID) != 32 || e != nil || before != 0 {
+					err = errors.New("invalid task identity")
+					break
+				}
+			}
 			if a.Settings.Get().StateDirectory == "" {
-				value = []model.Job{}
+				if history {
+					value = journal.HistoryPage{Jobs: []model.Job{}}
+				} else {
+					value = []model.Job{}
+				}
 			} else if err = a.ensure(); err == nil {
-				value, err = a.engine.Store.List()
+				ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+				defer cancel()
+				if history {
+					value, err = a.engine.Store.History(ctx, vmID, strings.ToLower(taskID), before)
+				} else {
+					value, err = a.engine.Store.Recent(ctx, vmID)
+				}
 			}
 		case "metrics":
 			value = map[string]any{"enabled": a.Settings.Get().Monitoring, "samples": a.Collector.Metrics.Recent(120, 2<<20)}

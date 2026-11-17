@@ -66,7 +66,7 @@ let pendingControl: {vm:string; job:string} | undefined;
 let hostTaskSelection = { key: "" },
   vmTaskSelection = { vm: "", key: "" };
 let taskView: ReturnType<typeof activityView> | undefined;
-let refreshingTasks = false;
+const refreshingTasks = new WeakSet<ReturnType<typeof activityView>>();
 let query = "";
 let stateFilter = "All states";
 let groupFilter = "All groups";
@@ -698,14 +698,13 @@ function renderTasks(vmID?: string) {
   void refreshTasks(panel);
 }
 async function refreshTasks(panel: ReturnType<typeof activityView>) {
-  if (refreshingTasks) return;
-  refreshingTasks = true;
+  if (refreshingTasks.has(panel)) return;
+  refreshingTasks.add(panel);
   try {
-    const latest: Job[] = await api("tasks");
-    if (panel !== taskView) return;
-    tasks = latest;
-    taskError = "";
-    panel.update(tasks);
+    const latest = await panel.readRecent();
+    if (!latest || panel !== taskView) return;
+    if (!panel.vmID) { tasks = latest; taskError = ""; }
+    panel.update(latest);
     const control=pendingControl;
     if(control && selected?.uuid===control.vm && tab==="Activity"){
       const job=latest.find(item=>item.id===control.job);
@@ -719,10 +718,11 @@ async function refreshTasks(panel: ReturnType<typeof activityView>) {
     }
   } catch (error) {
     if (panel !== taskView) return;
-    taskError = (error as Error).message;
-    panel.update([], taskError);
+    const message = (error as Error).message;
+    if (!panel.vmID) taskError = message;
+    panel.update([], message);
   } finally {
-    refreshingTasks = false;
+    refreshingTasks.delete(panel);
   }
 }
 function renderSettings() {

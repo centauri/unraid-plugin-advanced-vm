@@ -4375,7 +4375,8 @@ test("automation scopes schedule runs, prerequisites and task links to the selec
   page,
 }) => {
   const parent = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee",
-    job = "snap-job-123";
+    job = "b1".repeat(16);
+  let lookups = 0;
   const requests: string[] = [];
   const schedule = {
     vmId: uuid,
@@ -4465,22 +4466,16 @@ test("automation scopes schedule runs, prerequisites and task links to the selec
         },
       });
     if (q === "tasks")
-      return r.fulfill({
-        json: [
-          {
-            id: "foreign",
-            stage: "complete",
-            state: "succeeded",
-            plan: { change: { vmId: parent, kind: "disk.grow" } },
-          },
-          {
-            id: job,
-            stage: "complete",
-            state: "succeeded",
-            plan: { change: { vmId: uuid, kind: "snapshot.create" } },
-          },
-        ],
-      });
+      return r.fulfill({json:[{id:"foreign",stage:"complete",state:"succeeded",
+        plan:{change:{vmId:parent,kind:"disk.grow"}}}]});
+    if (q === "task-history") {
+      const params = new URL(r.request().url()).searchParams;
+      expect(params.get("taskId")).toBe(job);
+      expect(params.get("vmId")).toBe(uuid);
+      lookups++;
+      return r.fulfill({json:{jobs:[{id:job,stage:"complete",state:"succeeded",
+        plan:{change:{vmId:uuid,kind:"snapshot.create"}}}]}});
+    }
     return r.fallback();
   });
   await page.reload();
@@ -4527,6 +4522,7 @@ test("automation scopes schedule runs, prerequisites and task links to the selec
     "192.0.2.10:443",
   );
   await expect(page.getByLabel(/Selected VM.*already depends/)).toBeDisabled();
+  expect(lookups).toBe(1);
   expect(requests).toEqual([]);
 });
 
@@ -6090,4 +6086,47 @@ test("a backup boot review targets the registered isolated copy of the selected 
   await page.getByRole("button",{name:"Review boot test",exact:true}).click();
   await expect(page.getByRole("button",{name:"Start recovery VM and test boot"})).toBeVisible();
   expect(change).toMatchObject({kind:"restore.boot-test",target:stage,vmId:uuid,mode:"isolated-validation"});
+});
+
+test("VM Activity reads scoped journal pages and returns to the selected recent task", async ({page}) => {
+  const job = (n: number) => ({
+    id: n.toString(16).padStart(32,"0"), state: "succeeded", stage: "complete",
+    message: "Journal entry " + n, plan: {change: {vmId: uuid, kind: "disk.grow"}},
+  });
+  const cursors: string[] = [];
+  let failOlder = true;
+  await page.route("**/api.php*", async r => {
+    const q = new URL(r.request().url()).searchParams;
+    if (q.get("resource") === "tasks") return r.fulfill({json: q.has("vmId") ? [job(90),job(89)] : []});
+    if (q.get("resource") !== "task-history") return r.fallback();
+    expect(r.request().method()).toBe("GET");
+    expect(q.get("vmId")).toBe(uuid);
+    cursors.push(q.get("before") || "");
+    if (q.has("before") && failOlder) {
+      failOlder = false;
+      return r.fulfill({status:409,json:{error:"Operation pool offline"}});
+    }
+    return r.fulfill({json:q.has("before") ? {jobs:[job(1)]} : {jobs:[job(70),job(69)],nextBefore:"69"}});
+  });
+  await page.reload();
+  await page.getByRole("button",{name:"Home services",exact:true}).click();
+  await page.getByRole("navigation",{name:"VM sections"}).getByRole("button",{name:"Activity"}).click();
+  const menu=page.getByRole("navigation",{name:"VM tasks"}), panel=page.getByRole("article");
+  await expect(menu.getByRole("button")).toHaveCount(2);
+  await menu.getByRole("button").nth(1).click();
+  await expect(panel).toContainText("Journal entry 89");
+  await page.getByRole("button",{name:"Browse task history"}).click();
+  await expect(panel).toContainText("Journal entry 70");
+  await expect(page.getByRole("button",{name:"Newer tasks"})).toBeDisabled();
+  await page.getByRole("button",{name:"Older tasks"}).click();
+  await expect(page.getByText("Operation pool offline",{exact:true})).toBeVisible();
+  await expect(panel).toContainText("Journal entry 70");
+  await page.getByRole("button",{name:"Older tasks"}).click();
+  await expect(panel).toContainText("Journal entry 1");
+  await expect(page.getByRole("button",{name:"Older tasks"})).toBeDisabled();
+  await page.getByRole("button",{name:"Newer tasks"}).click();
+  await expect(panel).toContainText("Journal entry 70");
+  await page.getByRole("button",{name:"Back to recent tasks"}).click();
+  await expect(panel).toContainText("Journal entry 89");
+  expect(cursors).toEqual(["","69","69",""]);
 });

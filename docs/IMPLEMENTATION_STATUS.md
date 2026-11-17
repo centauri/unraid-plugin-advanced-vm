@@ -57,7 +57,7 @@ This validates this test configuration and backup point, not general Windows/TPM
 | Phase | Remaining work |
 |---|---|
 | 0–1 | Additional release lines/fixtures, real authenticated browser/theme coverage, full/read-only/replaced mount tests, actual reboot/array lifecycle under a maintenance window and public update lifecycle. |
-| 2 | 24-hour zero-boot-write measurement, native 100-VM/multi-tab stress, broader graphs, pagination and interactive console coverage on additional releases. |
+| 2 | 24-hour zero-boot-write measurement, native 100-VM/multi-tab stress, broader graphs and interactive console coverage on additional releases. Tasks and VM Activity can page through retained journal records. |
 | 3 | Running-guest disk/NIC/resource acceptance, network backend changes, USB integration and guest optical compatibility, CPU priority and remaining device editors. |
 | 4 | Encrypted TPM backend or external secret dependencies, broader snapshot/guest coverage and native channel delivery tests. A Windows 10 BitLocker original-UUID restore passed with a directory-backed software TPM. [Windows BitLocker restore evidence](../tests/evidence/simulated-windows-bitlocker-2026-11-15p.json) |
 | 5 | Additional distributions beyond the tested Debian 12.15 first boot, broader appliance/firmware mappings, additional template hardware, native array cycling and broader readiness coverage. |

@@ -39,6 +39,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
    cases.extend([('GET',range_query+'&window=1h',False,401),('GET',range_query+'&window=24h&source=tail',True,503),('GET',range_query+'&window[]=7d',True,400),('GET',range_query+'&window=7d&source=sql',True,400),('GET',guest_query,False,401),('GET',guest_query,True,503),('GET','?resource=guest-details&vmId[]=x',True,400)])
    disk_query = '?resource=disk-growth&vmId=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
    cases.extend([('GET',disk_query+'&target=vda',False,401),('GET',disk_query,True,400),('GET',disk_query+'&target[]=vda',True,400),('GET',disk_query+'&target=../vd',True,400),('GET',disk_query+'&target=hdc',True,503)])
+   journal_query = '?resource=task-history'
+   cases.extend([('GET',journal_query,False,401),('GET',journal_query+'&before=-1',True,400),('GET',journal_query+'&taskId[]=invalid',True,400),('GET',journal_query+'&vmId=bad',True,400),('GET',journal_query+'&before=51',True,503),('GET','?resource=tasks&vmId[]=bad',True,400)])
    for method,path,authenticated,wanted in cases:
     headers={'Cookie':'PHPSESSID=gatewayfixture'} if authenticated else {}
     conn=http.client.HTTPConnection('127.0.0.1',port,timeout=3);conn.request(method,'/api.php'+path,headers=headers);response=conn.getresponse();body=response.read();conn.close()
