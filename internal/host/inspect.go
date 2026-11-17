@@ -13,6 +13,7 @@ import (
 )
 
 type Report struct {
+	Platform   Platform          `json:"platform"`
 	At         time.Time         `json:"at"`
 	OS         string            `json:"unraid"`
 	PHP        string            `json:"php"`
@@ -44,11 +45,10 @@ func ID() string {
 func Inspect(ctx context.Context, runner virt.Runner) Report {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	out := Report{At: time.Now().UTC(), Advertised: map[string]bool{}, Libvirt: map[string]string{}, Errors: []string{}}
-	b, err := os.ReadFile("/etc/unraid-version")
-	if err == nil {
-		out.OS = version.FindString(string(b))
-	}
+	platform := DetectPlatform()
+	out := Report{Platform: platform, OS: platform.Unraid, At: time.Now().UTC(), Advertised: map[string]bool{}, Libvirt: map[string]string{}, Errors: []string{}}
+	var b []byte
+	var err error
 	for _, item := range []struct {
 		name   string
 		args   []string
@@ -62,7 +62,7 @@ func Inspect(ctx context.Context, runner virt.Runner) Report {
 		*item.target = version.FindString(string(b))
 	}
 	client := virt.Client{Runner: runner}
-	b, err = client.Call(ctx, "version", "--daemon")
+	b, err = client.Call(ctx, "--readonly", "version", "--daemon")
 	if err != nil {
 		out.Errors = append(out.Errors, "libvirt version unavailable")
 	} else {

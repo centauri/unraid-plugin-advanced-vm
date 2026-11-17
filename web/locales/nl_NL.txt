@@ -727,6 +727,7 @@ Open registration task=Registratietaak openen
 Open task=Taak openen
 Open the Unraid VM wizard=Unraid-wizard voor VM’s openen
 Operating system=Besturingssysteem
+Operating system base=Basis van het besturingssysteem
 Operation=Handeling
 Operation unavailable=Handeling niet beschikbaar
 Optical drive=Optisch station
@@ -1329,6 +1330,7 @@ Unmount the disk and stop guest applications using it before live removal The im
 Unmount the medium inside the guest before ejecting it=Ontkoppel het medium in het gastbesturingssysteem voordat u het uitwerpt.
 Unpack the OVA into the transfer directory and select its OVF descriptor=Pak de OVA uit in de overdrachtsmap en kies het OVF-beschrijvingsbestand.
 Unraid catalogue=Unraid-catalogus
+Unraid version=Unraid-versie
 Unraid will leave this VM stopped at startup=Unraid laat deze VM uit bij het opstarten.
 Unsaved changes=Niet-opgeslagen wijzigingen
 Unsupported=Niet ondersteund

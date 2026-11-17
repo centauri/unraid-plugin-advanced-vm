@@ -11,8 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,7 +28,7 @@ import (
 	"unraid-advanced-vm/internal/virt"
 )
 
-const BuildVersion = "2026.11.17b-dev"
+const BuildVersion = "2026.11.17c-beta"
 
 type API struct {
 	overviewSlot chan struct{}
@@ -52,6 +50,7 @@ type API struct {
 	dir                *os.File
 	pool               string
 	ctx                context.Context
+	Platform           host.Platform
 	OSVersion          string
 	Compatible         bool
 }
@@ -66,20 +65,12 @@ func New(ctx context.Context, s *config.Store, v *virt.Client) *API {
 	}}
 	a.Collector = telemetry.NewCollector(s, v)
 	a.notices = host.NewNotifier(ctx, func() bool { v := s.Get(); return v.Enabled && v.Notifications })
-	b, _ := os.ReadFile("/etc/unraid-version")
-	a.OSVersion = strings.TrimSpace(string(b))
-	a.Compatible = SupportedVersion(a.OSVersion)
-	return a
-}
-func SupportedVersion(version string) bool {
-	re := regexp.MustCompile(`version="?(\d+)\.(\d+)`)
-	m := re.FindStringSubmatch(version)
-	if len(m) == 3 {
-		major, _ := strconv.Atoi(m[1])
-		minor, _ := strconv.Atoi(m[2])
-		return major == 7 && minor >= 2
+	a.Platform = host.DetectPlatform()
+	if a.Platform.Unraid != "" {
+		a.OSVersion = fmt.Sprintf("version=%q", a.Platform.Unraid)
 	}
-	return false
+	a.Compatible = a.Platform.ServiceSupported
+	return a
 }
 func (a *API) Close() {
 	a.mu.Lock()
@@ -298,7 +289,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "schedules":
 			value, err = a.scheduleStatus()
 		case "status":
-			value = map[string]any{"version": BuildVersion, "hostId": host.ID(), "osVersion": a.OSVersion, "compatible": a.Compatible, "stage": "development", "metricsBytes": a.Collector.Metrics.Bytes(), "logsBytes": a.Collector.Logs.Bytes(), "externalTelemetry": false, "notificationStatus": a.notices.Status(), "debugUntil": a.Collector.DebugUntil(), "poolConfigured": a.Settings.Get().StateDirectory != "", "tasksBusy": a.engine != nil && a.engine.Busy()}
+			value = map[string]any{"version": BuildVersion, "hostId": host.ID(), "osVersion": a.OSVersion, "compatible": a.Compatible, "platform": a.Platform, "stage": "beta", "metricsBytes": a.Collector.Metrics.Bytes(), "logsBytes": a.Collector.Logs.Bytes(), "externalTelemetry": false, "notificationStatus": a.notices.Status(), "debugUntil": a.Collector.DebugUntil(), "poolConfigured": a.Settings.Get().StateDirectory != "", "tasksBusy": a.engine != nil && a.engine.Busy()}
 		case "transfers":
 			value, err = protection.TransferInventory(r.Context(), a.Settings.Get().TransferDirectory)
 		case "templates":

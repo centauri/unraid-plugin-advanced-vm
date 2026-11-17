@@ -1,6 +1,6 @@
 # Compatibility matrix
 
-Minimum intended OS: Unraid 7.2.0, x86_64. Unknown major versions are read-only. PHP code targets 8.3+. Build tools: Go 1.27, Node.js with pinned frontend dependencies. Runtime: native PHP, virsh, qemu-img and the packaged static Go executable.
+Minimum intended OS: Unraid 7.2.0, x86_64. The 7.x installer and service require a supported 7.x host. The standalone platform report also runs on unsupported hosts. PHP code targets 8.3+. Build tools: Go 1.27, Node.js with pinned frontend dependencies. Runtime: native PHP, virsh, qemu-img and the packaged static Go executable.
 
 | Environment | Source research | Packaged install | Live operations | Restore |
 |---|---|---|---|---|
@@ -8,6 +8,16 @@ Minimum intended OS: Unraid 7.2.0, x86_64. Unknown major versions are read-only.
 | Unraid 7.3.4 | Native inspection: PHP 8.4.27, libvirt 12.2.0, QEMU 10.2.3; native daemon/PHP/page contracts passed | Native cached Plugin Manager lifecycle and bounded supervision passed | See native guest coverage below. Live disk growth unavailable on this stack. Offline growth uses a separate image operation | Stopped UEFI backup/isolated recovery, live BIOS disk backup/isolated recovery and managed disk checkpoints tested |
 | Unraid 7.4 | 7.4.0 isolated kernel, PHP 8.4.27, libvirt 12.2.0, QEMU 10.2.3 | Native install, repeated install, removal and clean reinstall. Verified saved SATA inventory and preserved disk bytes | Not tested | Not tested |
 | macOS arm64 | Development only | Cross-build only | Mocked only | Not implemented |
+
+### Fedora and Unraid 8
+
+Beta 2026.11.17c checks the native Unraid version marker and the distribution metadata in `/etc/os-release`, falling back to `/usr/lib/os-release`. The installer checks before the package download or service drain. The daemon, its startup helper and the restricted SSH receiver check before opening settings or starting work. On a supported host, **Settings → General** and the compatibility download show the detected platform.
+
+Run `avmd --platform` with an unpacked Linux amd64 binary and the system's awk to see the detected base, Unraid version and service eligibility. This command is read-only and also works as an ordinary user on Fedora. Generic Fedora version numbers identify the distribution only. A newer kernel alone does not change eligibility.
+
+The packaged platform probe ran under an unprivileged UID in Fedora 44 x86_64 userspace and in the same environment with simulated Unraid 8 release metadata. Both refused installation and service startup. This exercised the userspace detector on a 7.3.4 host kernel.
+
+Unraid 8 is moving to Fedora-based uCore and a new plugin permission model. Supporting it requires a native install and service lifecycle, WebGUI authentication, scoped libvirt and storage access, and validation with the dedicated QEMU user. Before enabling VM changes, test pool-backed history across restarts, snapshot catalogues and original-UUID recovery of a Windows UEFI/software TPM guest. The 7.x package does not implement the Unraid 8 integration. [Unraid 8 developer Q&A](https://unraid.net/blog/unraid-8-qa)
 
 Do not interpret a capability flag as guest acceptance or a compatibility certification. Native Manager can race plugin changes. Check actual command support and active/saved domain XML on each target. RAW/QCOW2 file disks are the initial target; physical/shared disks and unknown backing chains must be rejected for mutation.
 

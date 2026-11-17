@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.11.17c — Host platform detection
+
+Identify Fedora, Fedora-derived uCore hosts and newer Unraid versions before installing the 7.x package or starting the service. The read-only platform report works without root, libvirt or a configured pool. General settings and downloaded diagnostics include the detected platform.
+
 ## 2026.11.17b — USB device eligibility
 
 Reserve devices with vendor-specific USB interfaces for the host. Their USB class does not identify their function. The reason is shown next to the selected device.

@@ -78,6 +78,7 @@ const stateMoveMessages: Record<string, string> = {
     "Resolve unfinished tasks and retire managed snapshots before changing the state directory.",
 };
 type HostStatus = {
+  platform?: { unraid: string; distribution: string; base: string };
   compatible?: boolean;
   tasksBusy?: boolean;
   debugUntil?: string;
@@ -514,6 +515,10 @@ export function settingsView(
     const serviceOff = () => problem("The service is disabled in General.");
     switch (active.title) {
       case "General":
+        if (status?.platform) {
+          row("Unraid version", orBlank(status.platform.unraid));
+          row("Operating system base", orBlank(status.platform.base));
+        }
         if (!next.enabled) serviceOff();
         else if (!next.allowChanges)
           problem("Experimental VM changes are disabled.");

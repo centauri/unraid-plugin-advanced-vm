@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -11,7 +12,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -39,10 +39,28 @@ func run() error {
 	cfg := flag.String("config", config.BootFile, "settings file")
 	runtime := flag.String("runtime", "/run/unraid-advanced-vm", "RAM runtime directory")
 	version := flag.Bool("version", false, "print version")
+	platformInfo := flag.Bool("platform", false, "print the host platform and service eligibility without writing")
 	inspect := flag.Bool("inspect-host", false, "print a read-only compatibility report without identities or paths")
 	checkRuntime := flag.Bool("check-runtime", false, "validate RAM runtime without writing")
 	defaults := flag.Bool("defaults", false, "print defaults without writing")
 	flag.Parse()
+	if *version {
+		fmt.Println(server.BuildVersion)
+		return nil
+	}
+	if *defaults {
+		return json.NewEncoder(os.Stdout).Encode(config.Defaults())
+	}
+	if *inspect {
+		return json.NewEncoder(os.Stdout).Encode(host.Inspect(context.Background(), virt.ExecRunner{}))
+	}
+	platform := host.DetectPlatform()
+	if *platformInfo {
+		return json.NewEncoder(os.Stdout).Encode(platform)
+	}
+	if !platform.ServiceSupported {
+		return errors.New(platform.Reason)
+	}
 	if *receiveMove != "" {
 		if os.Getenv("SSH_ORIGINAL_COMMAND") != fleet.MoveCommand {
 			return fmt.Errorf("only the restricted offline move command is allowed")
@@ -59,10 +77,6 @@ func run() error {
 		v := &virt.Client{Runner: virt.ExecRunner{}}
 		ctx, cancel := context.WithTimeout(context.Background(), 24*time.Hour)
 		defer cancel()
-		version, e := os.ReadFile("/etc/unraid-version")
-		if e != nil || !server.SupportedVersion(string(version)) {
-			return fmt.Errorf("unsupported destination Unraid version")
-		}
 		stop := context.AfterFunc(ctx, func() { os.Stdin.Close() })
 		defer stop()
 		reload := func() (config.Settings, error) {
@@ -92,19 +106,8 @@ func run() error {
 			if e != nil || !s.Get().Enabled {
 				return fleet.Snapshot{}, fmt.Errorf("inventory service unavailable")
 			}
-			raw, e := os.ReadFile("/etc/unraid-version")
-			if e != nil {
-				return fleet.Snapshot{}, e
-			}
-			return fleet.Collect(ctx, &virt.Client{Runner: virt.ExecRunner{}}, host.ID(), strings.TrimSpace(string(raw)), server.BuildVersion)
+			return fleet.Collect(ctx, &virt.Client{Runner: virt.ExecRunner{}}, host.ID(), platform.Unraid, server.BuildVersion)
 		})
-	}
-	if *version {
-		fmt.Println(server.BuildVersion)
-		return nil
-	}
-	if *defaults {
-		return json.NewEncoder(os.Stdout).Encode(config.Defaults())
 	}
 	if os.Geteuid() != 0 {
 		return fmt.Errorf("the native service requires root")
@@ -112,9 +115,6 @@ func run() error {
 	if *freeze != "" {
 		signal.Ignore(syscall.SIGPIPE) // The coordinator may close stdout before the guard thaws.
 		return virt.FreezeGuard(&virt.Client{Runner: virt.ExecRunner{}}, *freeze, *instance, os.Stdin, os.Stdout)
-	}
-	if *inspect {
-		return json.NewEncoder(os.Stdout).Encode(host.Inspect(context.Background(), virt.ExecRunner{}))
 	}
 	if *checkRuntime {
 		return storage.Runtime(*runtime)

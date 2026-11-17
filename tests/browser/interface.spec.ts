@@ -4641,6 +4641,9 @@ test("global categories retain drafts and show saved values until explicit Apply
   page.on("request", (r) => {
     if (r.url().includes("/api.php") && r.method() === "POST") posts++;
   });
+  await page.route("**/api.php?resource=status", route => route.fulfill({
+    json: { compatible: true, platform: { unraid: "7.3.4", distribution: "unraid-os", base: "slackware" } },
+  }));
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const nav = page.getByRole("navigation", { name: "Settings sections" }),
@@ -4648,6 +4651,8 @@ test("global categories retain drafts and show saved values until explicit Apply
     apply = page.getByRole("button", { name: "Apply changes", exact: true });
   const choose = (name: string) =>
     nav.getByRole("button", { name, exact: true }).click();
+  await expect(facts).toContainText("7.3.4");
+  await expect(facts).toContainText("slackware");
   for (const category of [
     "General",
     "Storage",

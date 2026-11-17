@@ -1,0 +1,39 @@
+{
+  "beta": "2026.11.17c",
+  "packageSHA256": "b3610b7128202f1204f8b274e9073bcbcf349eac683cdce74bc8e1919e29a9ba",
+  "scope": "Platform detection and store preparation",
+  "observations": [
+    {
+      "platform": "Unraid 7.3.4 x86_64",
+      "check": "Read-only packaged avmd --platform",
+      "reportedDistribution": "unraid-os",
+      "reportedBase": "slackware",
+      "serviceSupported": true
+    },
+    {
+      "platform": "Fedora 44 amd64 userspace",
+      "image": "registry.fedoraproject.org/fedora-minimal@sha256:f71389f4775ee6c0b26d917f4487851857f1096f20b5e6144ee03c223e31748a",
+      "execution": "Unprivileged isolated root, private network and mount namespaces, existing 7.3.4 host kernel",
+      "reportedDistribution": "fedora",
+      "reportedBase": "fedora",
+      "serviceSupported": false
+    },
+    {
+      "platform": "Simulated Unraid 8 metadata in the same Fedora 44 userspace",
+      "reportedDistribution": "unraid-os",
+      "reportedBase": "fedora",
+      "serviceSupported": false
+    }
+  ],
+  "checks": [
+    "Fedora and simulated Unraid 8 returned read-only platform and compatibility reports without a configured pool or libvirt.",
+    "Both rejected service startup, runtime setup, SSH inventory, incoming move and the installer preflight before creating runtime or boot directories.",
+    "Both local and store manifests check eligibility before the package FILE.",
+    "Package builds with identical inputs had equal SHA-256 digests.",
+    "Go race tests, vet, TypeScript, localization, PHP gateway checks and all 92 Chromium tests passed."
+  ],
+  "limits": [
+    "No native Unraid 8 kernel, plugin system, WebGUI lifecycle or VM operation was tested.",
+    "Local store preview only. Community Applications validation, scanning and moderator review are pending publication."
+  ]
+}
