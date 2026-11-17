@@ -26,7 +26,7 @@ with tarfile.open(package) as tar:
  expected = {
      'LICENSE', 'README.md', 'bin/avmd',
      'AdvancedVM.page', 'AdvancedVMSettings.page', 'api.php', 'include/bootstrap.php',
-     'assets/app.js', 'assets/app.css', 'locales/en_US.txt', 'locales/nl_NL.txt',
+     'assets/app.js', 'assets/app.css', 'images/unraid-advanced-vm.png', 'locales/en_US.txt', 'locales/nl_NL.txt',
      'scripts/rc.avm', 'event/disks_mounted/avm-start', 'event/started/avm-startup',
      'event/unmounting_disks/avm-stop',
  }
@@ -42,6 +42,10 @@ with tarfile.open(package) as tar:
  assert files == expected, f'Unexpected or missing package files: {sorted(files ^ expected)}'
  description = tar.extractfile(prefix+'README.md').read()
  assert description == (root/'packaging/plugin-description.md').read_bytes()
+ assert description.splitlines()[0] == b'**Unraid Advanced VM**'
+ assert not re.search(rb'^#|\.md\b|\]\(', description, re.M | re.I)
+ icon = tar.extractfile(prefix+'images/unraid-advanced-vm.png').read()
+ assert icon.startswith(b'\x89PNG\r\n\x1a\n') and struct.unpack_from('>II', icon, 16) == (256, 256)
  for name in files:
      if name.startswith('third_party/') or name in ('bin/avmd', 'LICENSE'):
          continue

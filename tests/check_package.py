@@ -5,7 +5,7 @@ for path in (root/'packaging').glob('*.py'):ast.parse(path.read_text())
 for name in ['rc.avm','event-start','event-started','event-stop']:subprocess.run(['sh','-n',str(root/'packaging'/name)],check=True)
 for path in (root/'web').rglob('*.php'):subprocess.run(['php','-l',str(path)],check=True,stdout=subprocess.DEVNULL)
 def check_platform_gate(plg, tmp):
- assert plg.get('max') == '7.999.999'
+ assert plg.get('max') == '7.999.999' and plg.get('icon') == 'unraid-advanced-vm.png'
  steps = plg.findall('FILE')
  assert steps[0].get('Method') == 'install' and steps[0].get('Name') is None
  assert steps[1].get('Name') and steps[1].find('SHA256') is not None
@@ -42,6 +42,8 @@ with tempfile.TemporaryDirectory() as tmp:
  assert plg.get('pluginURL') in readme and 'https://example.test/support' in readme
  assert 'docs/' not in readme and 'implementation status' not in readme
  wrapper=E.parse(tmp/'release/unraid-advanced-vm.xml')
+ assert wrapper.findtext('Icon')=='https://example.test/releases/unraid-advanced-vm.png'
+ assert (tmp/'release/unraid-advanced-vm.png').read_bytes()==(root/'web/images/unraid-advanced-vm.png').read_bytes()
  assert wrapper.findtext('Beta')=='true' and wrapper.findtext('MaxVer')==plg.get('max') and wrapper.findtext('MinVer')==plg.get('min')
  assert E.parse(tmp/'release/ca_profile.xml').find('Profile').text
  for i,node in enumerate(plg.findall('FILE/INLINE')):

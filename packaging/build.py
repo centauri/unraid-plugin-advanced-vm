@@ -2,7 +2,7 @@
 """Build an immutable local package. Public manifest generation is separate."""
 import argparse, hashlib, io, json, os, pathlib, re, subprocess, tarfile
 root=pathlib.Path(__file__).resolve().parents[1]
-p=argparse.ArgumentParser();p.add_argument('--version',default='2026.11.17d');p.add_argument('--epoch',type=int,default=1794700800);args=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--version',default='2026.11.17e');p.add_argument('--epoch',type=int,default=1794700800);args=p.parse_args()
 if not re.fullmatch(r'[0-9]{4}\.[0-9]{2}\.[0-9]{2}[a-z]?',args.version):p.error('invalid version')
 os.chdir(root)
 subprocess.run(['npm','run','build'],check=True)
@@ -23,7 +23,7 @@ runtime_files = {
 }
 for relative in (
     'AdvancedVM.page', 'AdvancedVMSettings.page', 'api.php', 'include/bootstrap.php',
-    'assets/app.js', 'assets/app.css', 'locales/en_US.txt', 'locales/nl_NL.txt',
+    'assets/app.js', 'assets/app.css', 'images/unraid-advanced-vm.png', 'locales/en_US.txt', 'locales/nl_NL.txt',
 ):
     runtime_files[relative] = (root / 'web' / relative, 0o644)
 

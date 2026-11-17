@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.11.17e — Plugin Manager listing
+
+Use standard Unraid title styling, a short description and a local plugin icon. The Community Applications listing uses the same artwork.
+
 ## 2026.11.17d — Store package cleanup
 
 Install only the WebGUI, service, required runtime files, licenses and the short Plugin Manager description. The interface identifies this release as a beta. Development documents and test material stay in the source repository.

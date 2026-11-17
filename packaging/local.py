@@ -13,7 +13,7 @@ expected='unraid-advanced-vm-'+a.version+'-x86_64-1.txz'
 if a.package.name!=expected:p.error('package name must match the version')
 sha=hashlib.sha256(a.package.read_bytes()).hexdigest()
 cache='/boot/config/plugins/unraid-advanced-vm/'+expected
-root=E.Element('PLUGIN',{'name':'unraid-advanced-vm','author':'Unraid Advanced VM contributors','version':a.version,'min':'7.2.0','max':'7.999.999'})
+root=E.Element('PLUGIN',{'name':'unraid-advanced-vm','author':'Unraid Advanced VM contributors','icon':'unraid-advanced-vm.png','version':a.version,'min':'7.2.0','max':'7.999.999'})
 add_platform_check(root)
 E.SubElement(root,'CHANGES').text='Local beta for Unraid 7.2 and later in the 7.x series. Install the verified package from the local cache.'
 f=E.SubElement(root,'FILE',{'Name':cache});E.SubElement(f,'SHA256').text=sha
