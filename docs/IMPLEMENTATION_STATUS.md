@@ -1,6 +1,6 @@
 # Implementation status
 
-Installed beta `2026.11.17n`. File recovery now passes central/per-VM WebGUI checks on the owner's host. Local candidate `2026.11.17o` adds reviewed incremental capture, scheduling and independent reconstruction; it is not installed. See [incremental backups](INCREMENTAL_BACKUPS.md) for validation and limits. The simulated Unraid 7.3.4 host exercises the package, SATA/SCSI editing, guest boot reporting and restore workflows. Isolated 7.2.8 and 7.4.0 installations cover the native plugin lifecycle and VM inventory. The full authenticated WebGUI and array lifecycle on those two versions remain release gates. See [compatibility](COMPATIBILITY.md).
+Installed beta `2026.11.17o`. Incremental capture options and named snapshot blockers pass central/per-VM WebGUI checks on the owner's host. Local candidate `2026.11.17p` adds reviewed whole-chain cleanup, explicit interrupted-cleanup resume and opt-in automatic base rotation/retention. It is not installed. See [chain retention](INCREMENTAL_RETENTION.md). See [incremental backups](INCREMENTAL_BACKUPS.md) for validation and limits. The simulated Unraid 7.3.4 host exercises the package, SATA/SCSI editing, guest boot reporting and restore workflows. Isolated 7.2.8 and 7.4.0 installations cover the native plugin lifecycle and VM inventory. The full authenticated WebGUI and array lifecycle on those two versions remain release gates. See [compatibility](COMPATIBILITY.md).
 
 The ordered single-host release gates and their exit tests are in [First stable single-host release](STABLE_RELEASE_READINESS.md).
 
@@ -68,4 +68,4 @@ The original Dutch design notes and approved build plan remain requirements. Ear
 
 ## File recovery candidate
 
-The local 2026.11.17n candidate adds isolated ext4/NTFS file browsing and export for standalone RAW/QCOW2 backup images. It uses the selected restore pool and preserves source VMs and snapshots. [Scope, isolation and evidence](FILE_RECOVERY.md). Version 2026.11.17m is installed on the owner’s host and its central/per-VM external-copy screens were checked; no external destination is configured there.
+The local 2026.11.17n candidate adds isolated ext4/NTFS file browsing and export for standalone RAW/QCOW2 backup images. It uses the selected restore pool and preserves source VMs and snapshots. [Scope, isolation and evidence](FILE_RECOVERY.md). Version 2026.11.17m was installed on the owner’s host and its central/per-VM external-copy screens were checked; no external destination is configured there.

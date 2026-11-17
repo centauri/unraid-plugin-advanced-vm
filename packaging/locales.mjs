@@ -11,7 +11,7 @@ for (const file of fs.readdirSync('web/src').filter(f=>f.endsWith('.ts'))) {
 // Capability and validation messages from the saved hardware adapter are displayed in the editor.
 const adapter = ['saved_hardware','bridge','network_attachment','storage_edit','usb','boot_order','incremental'].map(name=>fs.readFileSync('internal/virt/'+name+'.go','utf8')).join('\n');
 for (const match of adapter.matchAll(/errors\.New\("([A-Z][^"\n]+)"\)/g)) sources.add(match[1]);
-for (const name of ['clone','restore_boot','create_vm','incremental_jobs','incremental_materialize']) {
+for (const name of ['clone','restore_boot','create_vm','incremental_jobs','incremental_materialize','incremental_retention']) {
  const raw=fs.readFileSync('internal/protection/'+name+'.go','utf8');
  for (const m of raw.matchAll(/errors\.New\("([A-Z][^"\n]+)"\)/g)) sources.add(m[1]);
 }

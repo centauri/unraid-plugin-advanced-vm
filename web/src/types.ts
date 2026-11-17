@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 interface Boot {
-  consoles?: {browser:boolean;remote:boolean;rdp:boolean};
+  consoles?: { browser: boolean; remote: boolean; rdp: boolean };
   csrf: string;
   host?: string;
   catalog: Record<string, string>;
@@ -11,15 +11,29 @@ declare global {
     AVM: Boot;
   }
 }
-export type StorageController = {id:string; bus:string; model?:string; pci?:string; free?:string[]};
-export type OtherStorage = {controller?:string;position?:string;target:string;bus:string;source:string;kind:string};
+export type StorageController = {
+  id: string;
+  bus: string;
+  model?: string;
+  pci?: string;
+  free?: string[];
+};
+export type OtherStorage = {
+  controller?: string;
+  position?: string;
+  target: string;
+  bus: string;
+  source: string;
+  kind: string;
+};
 export type Definition = {
- bootReason?:string;
- usbAssignments?:string[];
- bootOrder?:string[]; bootChoices?:string[];
- otherStorage?:OtherStorage[];
-  controllers?:StorageController[];
-  storageTargets?:Record<string,string[]>;
+  bootReason?: string;
+  usbAssignments?: string[];
+  bootOrder?: string[];
+  bootChoices?: string[];
+  otherStorage?: OtherStorage[];
+  controllers?: StorageController[];
+  storageTargets?: Record<string, string[]>;
   hotplug?: {
     platform: boolean;
     agent: boolean;
@@ -31,7 +45,8 @@ export type Definition = {
     memoryReason: string;
   };
   optical?: {
-    controller?:string; position?:string;
+    controller?: string;
+    position?: string;
     target: string;
     source: string;
     bus: string;
@@ -76,8 +91,9 @@ export type Definition = {
   nics: NIC[];
 };
 export type Disk = {
- displaySource?:string;
- controller?:string; position?:string;
+  displaySource?: string;
+  controller?: string;
+  position?: string;
   hotplugSlot?: boolean;
   offlineGrow?: boolean;
   address?: string;
@@ -131,7 +147,7 @@ export type Networks = {
   }[];
 };
 export type Change = {
- capacityMiB?:number;
+  capacityMiB?: number;
   networkType?: "bridge" | "direct";
   accessVLAN?: number;
   format?: string;
@@ -158,7 +174,8 @@ export type Capability = {
   reason: string;
 };
 export type VM = {
- hostMemoryMiB?:number; hostAvailableMiB?:number;
+  hostMemoryMiB?: number;
+  hostAvailableMiB?: number;
   hasWebUI?: boolean;
   title?: string;
   diskDeviceRevision?: string;
@@ -185,7 +202,7 @@ export type BackupSchedule = {
   weekdays: number[];
 };
 export type Settings = {
- backupTargets?: import("./backup-targets").BackupTarget[];
+  backupTargets?: import("./backup-targets").BackupTarget[];
   receiveBackupCopies?: boolean;
   hosts?: import("./hosts").Peer[];
   startupRules?: Record<
@@ -200,6 +217,10 @@ export type Settings = {
   >;
   backupShutdownSeconds?: Record<string, number>;
   retainBackups?: Record<string, number>;
+  incrementalRetention?: Record<
+    string,
+    { keepChains: number; baseEvery: number }
+  >;
   backupSchedules?: BackupSchedule[];
   snapshotSchedules?: BackupSchedule[];
   revision?: string;
@@ -236,7 +257,8 @@ export type Job = {
     id?: string;
     before?: Record<string, string>;
     change: {
-      extra?:string; capacityMiB?:number;
+      extra?: string;
+      capacityMiB?: number;
       vmId: string;
       kind: string;
       mode?: string;

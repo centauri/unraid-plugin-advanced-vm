@@ -98,6 +98,18 @@ func (c *Client) VerifyBackupCheckpoint(ctx context.Context, id, name string, so
 	}
 	return nil
 }
+
+// Delete exactly one checkpoint through libvirt. Never use --children (which
+// destroys retained tracking) or --metadata (which leaves unowned bitmaps).
+// A timeout is deliberately returned to the journal; the caller must inspect
+// the actual checkpoint inventory instead of replaying this command.
+func (c *Client) DeleteBackupCheckpoint(ctx context.Context, id, name string, source BackupCapture) error {
+	if e := c.VerifyBackupCheckpoint(ctx, id, name, source); e != nil {
+		return e
+	}
+	_, e := c.Call(ctx, "checkpoint-delete", id, name)
+	return e
+}
 func NewIncrementalBoundary(source BackupCapture, dir, socket, token, parent string) (PullBoundary, error) {
 	b, e := NewBoundary(source, dir, socket, token)
 	if e != nil {

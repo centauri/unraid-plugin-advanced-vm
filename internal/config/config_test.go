@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"unraid-advanced-vm/internal/incremental"
 	"unraid-advanced-vm/internal/scheduler"
 )
 
@@ -334,6 +335,29 @@ func TestHistoryIntervalAcceptsWholeMinutesAcrossRestart(t *testing.T) {
 		settings.HistoryFlushHours = minutes / 60
 		if _, err := store.Apply(settings); err == nil {
 			t.Errorf("accepted invalid interval %v minutes", minutes)
+		}
+	}
+}
+
+func TestIncrementalRetentionIsOptInBoundedAndRequiresPools(t *testing.T) {
+	s := Defaults()
+	if len(s.IncrementalRetention) != 0 {
+		t.Fatal("retention enabled by default")
+	}
+	const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	s.IncrementalRetention = map[string]incremental.Retention{id: {Keep: 2, BaseEvery: 7}}
+	if s.Validate() == nil {
+		t.Fatal("retention enabled without durable pools")
+	}
+	s.StateDirectory = "/mnt/ssd/state"
+	s.BackupDirectory = "/mnt/ssd/backups"
+	if e := s.Validate(); e != nil {
+		t.Fatal(e)
+	}
+	for _, policy := range []incremental.Retention{{Keep: 0, BaseEvery: 7}, {Keep: 17, BaseEvery: 2}, {Keep: 2, BaseEvery: 1}, {Keep: 2, BaseEvery: 33}, {Keep: 3, BaseEvery: 17}} {
+		s.IncrementalRetention[id] = policy
+		if s.Validate() == nil {
+			t.Fatal("invalid retention accepted", policy)
 		}
 	}
 }

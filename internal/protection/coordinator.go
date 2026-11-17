@@ -15,6 +15,7 @@ import (
 	"unraid-advanced-vm/internal/backupcopy"
 	"unraid-advanced-vm/internal/filerecovery"
 	"unraid-advanced-vm/internal/fleet"
+	"unraid-advanced-vm/internal/incremental"
 	"unraid-advanced-vm/internal/model"
 	"unraid-advanced-vm/internal/startup"
 	"unraid-advanced-vm/internal/storage"
@@ -24,6 +25,7 @@ import (
 // Coordinator routes existing VM operations unchanged and adds only read-only
 // backup verification and a separate checkpointed stopped-backup workflow.
 type Coordinator struct {
+	ChainPolicy                                             func(string) incremental.Retention
 	fileRun                                                 func(context.Context, *os.File, string, filerecovery.Request, io.Writer) (filerecovery.Reply, error)
 	CopyTargets                                             func() []backupcopy.Target
 	externalOpen                                            func(backupcopy.Target) (backupcopy.Store, error)

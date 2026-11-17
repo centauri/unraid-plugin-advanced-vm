@@ -1,8 +1,12 @@
 # Changelog
 
+## 2026.11.17p — Complete incremental chain retention
+
+Review old complete chains centrally or per VM, retaining verified newer bases and all needed branches. Retire owned libvirt checkpoints individually, quarantine exact files and explicitly resume interrupted cleanup after task inspection. Add a separate opt-in VM policy for scheduled full-base rotation and whole-chain retention (suggested two chains, seven points). Unknown references, incomplete captures, damaged survivors or pool drift block deletion. No recurring boot-device writes. This candidate is local; requested 2026.11.17o is installed and its central/per-VM incremental options are verified.
+
 ## 2026.11.17o — Initial incremental disk backups
 
-Create a full QCOW2 base and capture subsequent changed blocks through libvirt checkpoints. Review the same dependency chain centrally and per VM, schedule continuation, and reconstruct an independent full disk backup for supported restore, file recovery or external copy. All ancestors are preserved. Existing snapshots, RAW disks, missing checkpoints and incomplete scheduled captures are blocked with guidance. Automatic chain pruning, Windows boot qualification and incremental UEFI/TPM recovery remain pending. This candidate is local; 2026.11.17n remains installed.
+Create a full QCOW2 base and capture subsequent changed blocks through libvirt checkpoints. Review the same dependency chain centrally and per VM, schedule continuation, and reconstruct an independent full disk backup for supported restore, file recovery or external copy. All ancestors are preserved. Existing snapshots, RAW disks, missing checkpoints and incomplete scheduled captures are blocked with guidance. Windows boot qualification and incremental UEFI/TPM recovery remain pending. This version is installed; chain pruning is added by the local p candidate.
 
 ## 2026.11.17n — Isolated file recovery
 

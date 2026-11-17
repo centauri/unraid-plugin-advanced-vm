@@ -347,7 +347,13 @@ function backupPanel(
   submitted: () => Promise<void>,
 ) {
   if (set.mode?.startsWith("incremental"))
-    return incrementalDetail(set, settings, submitted);
+    return incrementalDetail(
+      set,
+      settings,
+      submitted,
+      sourceVM,
+      snapshots(set.vmId || ""),
+    );
   const panel = el("article", "", "avm-device-panel"),
     heading = el("header", "", "avm-card avm-device-heading");
   const observation = (kind: string) => {

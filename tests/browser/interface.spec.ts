@@ -7230,3 +7230,62 @@ test("incremental capture automatically explains snapshot restrictions and revie
  await panel.getByRole("button",{name:"Review incremental backup"}).click();expect(reviews[1].mode).toBe("base");
  await panel.getByRole("button",{name:"Create recovery point",exact:true}).click();expect(submitted).toBe(1);
 });
+
+test("whole-chain cleanup is reviewed centrally and per VM and resumes only by explicit action", async ({page})=>{
+ const point={id:"d".repeat(32),vmId:uuid,vmName:"Home services",created:"2026-11-17T12:00:00Z",mode:"incremental",status:"completed",storedBytes:66100,chainLength:2,parentSet:"a".repeat(32),diskTargets:["vda"]};
+ let sets:any[]=[point];const changes:any[]=[];let submits=0;
+ await page.route("**/api.php*",async route=>{
+  const req=route.request(),q=new URL(req.url()).searchParams;
+  if(req.method()==="POST"){
+   const body=JSON.parse(new URLSearchParams(req.postData()||"").get("payload")||"{}");
+   if(body.action==="plan"){changes.push(body.change);return route.fulfill({json:{id:"b".repeat(32),expires:new Date(Date.now()+120000).toISOString(),change:body.change,before:{points:"2"}}})}
+   if(body.action==="submit"){submits++;return route.fulfill({json:{id:body.planId}})}
+  }
+  if(q.get("resource")==="settings")return route.fulfill({json:{enabled:true,allowChanges:true,stateDirectory:"/mnt/ssd/state",backupDirectory:"/mnt/ssd/backups",organization:{}}});
+  if(q.get("resource")==="backups")return route.fulfill({json:{configured:true,directory:"/mnt/ssd/backups",vmId:q.get("vmId")||undefined,sets}});
+  if(q.get("resource")==="snapshots")return route.fulfill({json:{vmId:uuid,complete:true,entries:[],warnings:[]}});
+  return route.fallback();
+ });
+ const central=async()=>{await page.reload();await page.getByRole("navigation",{name:"Advanced VM navigation"}).getByRole("button",{name:"Backups",exact:true}).click()};
+ await central();await expect(page.getByRole("heading",{name:"Incremental chain cleanup"})).toBeVisible();
+ await page.getByRole("button",{name:"Open VM backups"}).click();await expect(page.getByLabel("Complete chains to keep")).toHaveValue("2");
+ await page.getByRole("button",{name:"Open in backup management"}).click();
+ await page.getByLabel("Complete chains to keep").selectOption("1");
+ await page.getByRole("button",{name:"Review old chain cleanup"}).click();
+ expect(changes[0]).toEqual({kind:"backup.prune-chains",mode:"whole-chains",vmId:uuid,target:"",value:"1"});
+ await expect(page.getByText("Recovery points to remove · 2.",{exact:false})).toBeVisible();expect(submits).toBe(0);
+ await page.getByLabel("Complete chains to keep").selectOption("2");await expect(page.getByRole("button",{name:"Remove old chains",exact:true})).toHaveCount(0);
+ sets=[{...point,id:"c".repeat(32),mode:"incremental-retirement",status:"incomplete"}];await central();
+ await expect(page.getByRole("heading",{name:"Interrupted chain cleanup"})).toBeVisible();
+ await expect(page.getByRole("button",{name:"Reconstruct full backup",exact:true})).toHaveCount(0);
+ await page.getByRole("button",{name:"Review interrupted cleanup"}).click();
+ expect(changes[1]).toEqual({kind:"backup.prune-chains",mode:"resume",vmId:uuid,target:"c".repeat(32),value:""});expect(submits).toBe(0);
+ await page.screenshot({path:"test-results/incremental-chain-cleanup.png",fullPage:true});
+ await page.getByRole("button",{name:"Resume chain cleanup",exact:true}).click();expect(submits).toBe(1);
+});
+
+test("incremental retention policy is opt-in and shares values across central and VM views",async({page})=>{
+ const other="bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee";
+ let settings:any={revision:"policy-1",version:1,enabled:true,allowChanges:true,stateDirectory:"/mnt/ssd/state",backupDirectory:"/mnt/ssd/backups",organization:{},incrementalRetention:{[other]:{keepChains:2,baseEvery:7}},retainBackups:{[uuid]:4}};
+ let saves=0,operations=0;
+ await page.route("**/api.php*",async route=>{
+  const req=route.request(),q=new URL(req.url()).searchParams;
+  if(req.method()==="POST"){
+   const body=JSON.parse(new URLSearchParams(req.postData()||"").get("payload")||"{}");
+   if(body.action==="settings.apply"){saves++;settings={...body.settings,revision:"policy-"+(saves+1)};return route.fulfill({json:{changed:true}})}
+   operations++;return route.fulfill({status:409,json:{error:"No operation expected"}});
+  }
+  if(q.get("resource")==="settings")return route.fulfill({json:settings});
+  return route.fallback();
+ });
+ await page.reload();await page.getByRole("button",{name:"Home services",exact:true}).click();await page.getByRole("main").getByRole("button",{name:"Backups",exact:true}).click();
+ await recoveryChoice(page,"Backup sets","VM backup policy").click();
+ const enabled=page.getByLabel("Automatically rotate and clean incremental chains",{exact:true});
+ await expect(enabled).not.toBeChecked();await expect(page.getByLabel("Complete chains to keep")).toBeDisabled();
+ await enabled.check();await page.getByLabel("Complete chains to keep").fill("3");await page.getByLabel("Start a new full base every N recovery points").fill("7");expect(saves).toBe(0);
+ await page.getByRole("button",{name:"Save incremental chain policy"}).click();await expect.poll(()=>saves).toBe(1);
+ expect(settings.incrementalRetention).toEqual({[other]:{keepChains:2,baseEvery:7},[uuid]:{keepChains:3,baseEvery:7}});expect(settings.retainBackups).toEqual({[uuid]:4});expect(operations).toBe(0);
+ await page.getByRole("button",{name:"Open in backup management"}).click();await expect(enabled).toBeChecked();await expect(page.getByLabel("Complete chains to keep")).toHaveValue("3");
+ await page.getByLabel("Start a new full base every N recovery points").fill("32");await page.getByRole("button",{name:"Save incremental chain policy"}).click();await expect(page.getByText(/combined limit of 48/)).toBeVisible();expect(saves).toBe(1);
+ await enabled.uncheck();await page.getByRole("button",{name:"Save incremental chain policy"}).click();await expect.poll(()=>saves).toBe(2);expect(settings.incrementalRetention).toEqual({[other]:{keepChains:2,baseEvery:7}});
+});

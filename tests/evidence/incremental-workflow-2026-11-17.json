@@ -1,7 +1,7 @@
 {
   "candidate": "2026.11.17o-beta",
-  "candidateInstalled": false,
-  "installedVersion": "2026.11.17n-beta",
+  "candidateInstalled": true,
+  "installedVersion": "2026.11.17o-beta",
   "packageSHA256": "09ee11f80ddeb1275f8b89b0a473b0bf54c6f63aa6985c338ea28d10ac2a572b",
   "native": {
     "environment": "Networkless disposable Unraid kernel, private embedded libvirt, disposable Btrfs pool",
@@ -54,5 +54,6 @@
     "no sudden host power-cut test",
     "7.2/7.4 incremental compatibility not qualified"
   ],
-  "production": "Requested n install and file recovery test only. No production incremental checkpoint. Protected VM, disks, snapshot catalogue and settings rechecked after lab work."
+  "production": "Requested n install and file recovery test only. No production incremental checkpoint. Protected VM, disks, snapshot catalogue and settings rechecked after lab work.",
+  "installationEvidence": "incremental-install-2026-11-17.json"
 }

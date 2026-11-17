@@ -15,6 +15,7 @@ import (
 	"sync"
 	"unraid-advanced-vm/internal/backupcopy"
 	"unraid-advanced-vm/internal/fleet"
+	"unraid-advanced-vm/internal/incremental"
 	"unraid-advanced-vm/internal/model"
 	"unraid-advanced-vm/internal/scheduler"
 	"unraid-advanced-vm/internal/startup"
@@ -29,31 +30,32 @@ type Organization struct {
 	Tags  []string `json:"tags"`
 }
 type Settings struct {
-	BackupTargets         []backupcopy.Target     `json:"backupTargets,omitempty"`
-	ReceiveBackupCopies   bool                    `json:"receiveBackupCopies,omitempty"`
-	Hosts                 []fleet.Peer            `json:"hosts,omitempty"`
-	StartupRules          startup.Rules           `json:"startupRules,omitempty"`
-	TransferDirectory     string                  `json:"transferDirectory,omitempty"`
-	TemplateDirectory     string                  `json:"templateDirectory,omitempty"`
-	InstanceDirectory     string                  `json:"instanceDirectory,omitempty"`
-	SnapshotSchedules     []scheduler.Spec        `json:"snapshotSchedules,omitempty"`
-	BackupShutdownSeconds map[string]int          `json:"backupShutdownSeconds,omitempty"`
-	RetainBackups         map[string]int          `json:"retainBackups,omitempty"`
-	BackupSchedules       []scheduler.Spec        `json:"backupSchedules,omitempty"`
-	Version               int                     `json:"version"`
-	Enabled               bool                    `json:"enabled"`
-	AllowChanges          bool                    `json:"allowChanges"`
-	StateDirectory        string                  `json:"stateDirectory"`
-	HistoryDirectory      string                  `json:"historyDirectory,omitempty"`
-	RestoreDirectory      string                  `json:"restoreDirectory,omitempty"`
-	BackupDirectory       string                  `json:"backupDirectory,omitempty"`
-	Monitoring            bool                    `json:"monitoring"`
-	HistoryFlushHours     float64                 `json:"historyFlushHours"`
-	SampleSeconds         int                     `json:"sampleSeconds"`
-	Logging               bool                    `json:"logging"`
-	History               bool                    `json:"history"`
-	Notifications         bool                    `json:"notifications"`
-	Organization          map[string]Organization `json:"organization"`
+	IncrementalRetention  map[string]incremental.Retention `json:"incrementalRetention,omitempty"`
+	BackupTargets         []backupcopy.Target              `json:"backupTargets,omitempty"`
+	ReceiveBackupCopies   bool                             `json:"receiveBackupCopies,omitempty"`
+	Hosts                 []fleet.Peer                     `json:"hosts,omitempty"`
+	StartupRules          startup.Rules                    `json:"startupRules,omitempty"`
+	TransferDirectory     string                           `json:"transferDirectory,omitempty"`
+	TemplateDirectory     string                           `json:"templateDirectory,omitempty"`
+	InstanceDirectory     string                           `json:"instanceDirectory,omitempty"`
+	SnapshotSchedules     []scheduler.Spec                 `json:"snapshotSchedules,omitempty"`
+	BackupShutdownSeconds map[string]int                   `json:"backupShutdownSeconds,omitempty"`
+	RetainBackups         map[string]int                   `json:"retainBackups,omitempty"`
+	BackupSchedules       []scheduler.Spec                 `json:"backupSchedules,omitempty"`
+	Version               int                              `json:"version"`
+	Enabled               bool                             `json:"enabled"`
+	AllowChanges          bool                             `json:"allowChanges"`
+	StateDirectory        string                           `json:"stateDirectory"`
+	HistoryDirectory      string                           `json:"historyDirectory,omitempty"`
+	RestoreDirectory      string                           `json:"restoreDirectory,omitempty"`
+	BackupDirectory       string                           `json:"backupDirectory,omitempty"`
+	Monitoring            bool                             `json:"monitoring"`
+	HistoryFlushHours     float64                          `json:"historyFlushHours"`
+	SampleSeconds         int                              `json:"sampleSeconds"`
+	Logging               bool                             `json:"logging"`
+	History               bool                             `json:"history"`
+	Notifications         bool                             `json:"notifications"`
+	Organization          map[string]Organization          `json:"organization"`
 }
 
 func Defaults() Settings {
@@ -100,6 +102,17 @@ func (s Settings) Validate() error {
 	for id, timeout := range s.BackupShutdownSeconds {
 		if !retentionID.MatchString(id) || timeout < 1 || timeout > 1800 {
 			return errors.New("backup shutdown requires a VM UUID and a timeout of 1 to 1800 seconds")
+		}
+	}
+	if len(s.IncrementalRetention) > 1000 {
+		return errors.New("Too many incremental retention policies.")
+	}
+	for id, p := range s.IncrementalRetention {
+		if !retentionID.MatchString(id) || s.StateDirectory == "" || s.BackupDirectory == "" {
+			return errors.New("Incremental retention requires a VM UUID and selected state and backup pools.")
+		}
+		if e := p.Validate(); e != nil {
+			return e
 		}
 	}
 	if len(s.RetainBackups) > 1000 {

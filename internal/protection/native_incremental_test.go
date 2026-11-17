@@ -384,5 +384,212 @@ func TestNativeIncrementalDataPlane(t *testing.T) {
 	run(model.Change{VMID: id, Kind: "backup.materialize", Mode: "standalone", Target: continued.ID})
 	t.Log("INCREMENTAL_INTERRUPTION_PASS: incomplete boundary retained, owned export ended, automatic continuation blocked, manual continuation and checkpoint-independent reconstruction verified")
 	t.Log("INCREMENTAL_WORKFLOW_PASS: guarded base, delta, independent materialization, shared catalogue and snapshot conflict guard")
+	nativeIncrementalCleanup(t, ctx, b, client, id, dir)
 	t.Log("INCREMENTAL_DATA_PLANE_PASS: two QCOW2 disks, full plus two dirty-bitmap deltas, explicit zeros, interrupted capture, QEMU restart and independent full-image equality")
+}
+
+func nativeIncrementalCleanup(t *testing.T, ctx context.Context, b *embeddedSession, client *virt.Client, id, dir string) {
+	t.Helper()
+	// Discard tracking from the completed, separate data-plane fixtures on this
+	// disposable VM. Production qemu:///system is never used by this runner.
+	names, e := client.BackupCheckpoints(ctx, id)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, name := range names {
+		if _, e = b.command("checkpoint-delete", id, name); e != nil {
+			t.Fatal(e)
+		}
+	}
+	path := filepath.Join(dir, "chain-retention")
+	if e = os.Mkdir(path, 0700); e != nil {
+		t.Fatal(e)
+	}
+	c := &Coordinator{Virt: client, BackupDirectory: func() string { return path }}
+	engine, store := verificationEngine(t, c)
+	c.CheckIdle = store.RetentionIdle
+	c.Unused = client.UnreferencedBackupFiles
+	run := func(ch model.Change) model.Plan {
+		t.Helper()
+		p, e := engine.Preview(ctx, ch)
+		if e != nil {
+			t.Fatal("cleanup preview", e)
+		}
+		j, e := engine.Submit(ctx, p.ID, p.ID)
+		if e != nil {
+			t.Fatal(e)
+		}
+		j = waitForVerification(t, store, j.ID, 40*time.Second)
+		if j.State != "succeeded" {
+			t.Fatal("cleanup workflow", j.Stage, j.State, j.Message)
+		}
+		return p
+	}
+	capture := func(mode, parent string) model.Plan {
+		return run(model.Change{Kind: "backup.incremental", VMID: id, Mode: mode, Target: parent, Value: "crash"})
+	}
+	old := capture("base", "")
+	oldNext := capture("next", old.ID)
+	kept := capture("base", "")
+	keptNext := capture("next", kept.ID)
+
+	// Change guest blocks after the retained checkpoint, before pruning its older
+	// metadata ancestors. The next delta must still include those dirty ranges.
+	beforeCopy := run(model.Change{Kind: "backup.materialize", VMID: id, Mode: "standalone", Target: keptNext.ID})
+	beforeRepo, e := OpenRepository(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	beforeSet, e := beforeRepo.Verify(ctx, beforeCopy.ID)
+	beforeRepo.Close()
+	if e != nil {
+		t.Fatal(e)
+	}
+	expectedImages := map[string]string{}
+	for _, a := range beforeSet.Manifest.Artifacts {
+		if a.Role != "disk" {
+			continue
+		}
+		data, e := os.ReadFile(filepath.Join(path, "set-"+beforeCopy.ID, a.Name))
+		if e != nil {
+			t.Fatal(e)
+		}
+		copy(data[524288:589824], bytes.Repeat([]byte{97}, 65536))
+		expectedImages[a.Target] = incSHA(data)
+	}
+	raw, e := b.command("qemu-monitor-command", id, `{"execute":"query-block"}`)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var blocks struct {
+		Return []struct {
+			QDev string `json:"qdev"`
+		} `json:"return"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		t.Fatal("block inventory")
+	}
+	for _, disk := range blocks.Return {
+		out, e := b.command("qemu-monitor-command", id, "--hmp", fmt.Sprintf("qemu-io -d %s \"write -P 97 524288 65536\"", disk.QDev))
+		if e != nil || len(out) != 0 {
+			t.Fatal(string(out), e)
+		}
+	}
+	cleanup := model.Change{Kind: "backup.prune-chains", Mode: "whole-chains", VMID: id, Value: "1"}
+	preview, e := c.Preview(ctx, cleanup)
+	if e != nil {
+		t.Fatal(e)
+	}
+	// Fail after one checkpoint was actually deleted, before the next command.
+	j := model.Job{ID: model.ID(), Plan: preview}
+	calls := 0
+	if _, _, e = c.RunWorkflow(ctx, j, func(stage string) error {
+		j.Stage = stage
+		if strings.HasPrefix(stage, "chain_checkpoint_") {
+			calls++
+			if calls == 2 {
+				return errors.New("interrupted checkpoint retirement")
+			}
+		}
+		return nil
+	}); e == nil {
+		t.Fatal("checkpoint interruption ignored")
+	}
+	observed, e := c.InspectWorkflow(ctx, j)
+	if e != nil || observed["canResolve"] != true {
+		t.Fatal(observed, e)
+	}
+	r, e := OpenRepository(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Close()
+	for _, point := range []string{old.ID, oldNext.ID, kept.ID, keptNext.ID} {
+		if _, e = r.readIncremental(point); e != nil {
+			t.Fatal("data deleted before tracking confirmed", e)
+		}
+	}
+	run(cleanup)
+	for _, point := range []string{old.ID, oldNext.ID} {
+		if _, e = r.incRoot(point); !os.IsNotExist(e) {
+			t.Fatal("old chain retained", e)
+		}
+	}
+	names, e = client.BackupCheckpoints(ctx, id)
+	if e != nil || len(names) != 2 {
+		t.Fatal(names, e)
+	}
+	after := capture("next", keptNext.ID)
+	materialized := run(model.Change{Kind: "backup.materialize", VMID: id, Mode: "standalone", Target: after.ID})
+	set, e := r.Verify(ctx, materialized.ID)
+	if e != nil || set.Status != "integrity_checked" {
+		t.Fatal(set, e)
+	}
+	m, e := r.readIncremental(after.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, disk := range m.Point.Disks {
+		if expectedImages[disk.Target] != disk.ImageSHA256 {
+			t.Fatal("dirty blocks lost during checkpoint retirement", disk.Target)
+		}
+		for _, a := range set.Manifest.Artifacts {
+			if a.Target == disk.Target && set.Manifest.Checksums[a.Name] != disk.ImageSHA256 {
+				t.Fatal("retained chain reconstruction differs")
+			}
+		}
+	}
+	replacement := capture("base", "")
+	preview, e = c.Preview(ctx, cleanup)
+	if e != nil {
+		t.Fatal(e)
+	}
+	j = model.Job{ID: model.ID(), Plan: preview}
+	if _, _, e = c.RunWorkflow(ctx, j, func(stage string) error {
+		j.Stage = stage
+		if strings.HasPrefix(stage, "chain_unlink_") {
+			return errors.New("interrupted quarantined unlink")
+		}
+		return nil
+	}); e == nil {
+		t.Fatal("quarantine interruption ignored")
+	}
+	observed, e = c.InspectWorkflow(ctx, j)
+	if e != nil || observed["canResolve"] != true {
+		t.Fatal(observed, e)
+	}
+	if _, e = c.Preview(ctx, model.Change{Kind: "backup.incremental", VMID: id, Mode: "auto", Value: "crash"}); e == nil {
+		t.Fatal("capture bypassed pending retirement")
+	}
+	inventory, e := r.List(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	found := false
+	for _, s := range inventory {
+		if s.Mode == "incremental-retirement" && s.ID == preview.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("interrupted cleanup hidden from both backup views")
+	}
+	run(model.Change{Kind: "backup.prune-chains", Mode: "resume", VMID: id, Target: preview.ID})
+	capture("next", replacement.ID)
+	// Opt-in scheduled rotation: two points per chain, retain one complete chain.
+	c.ChainPolicy = func(string) incremental.Retention { return incremental.Retention{Keep: 1, BaseEvery: 2} }
+	rotated := capture("auto", "")
+	if rotated.Before["parent"] != "" {
+		t.Fatal("automatic base rotation did not occur")
+	}
+	names, e = client.BackupCheckpoints(ctx, id)
+	if e != nil || len(names) != 1 || names[0] != "avm-"+rotated.ID {
+		t.Fatal("automatic retention", names, e)
+	}
+	continued := capture("auto", "")
+	if continued.Before["parent"] != rotated.ID {
+		t.Fatal("automatic continuation after cleanup")
+	}
+	run(model.Change{Kind: "backup.materialize", VMID: id, Mode: "standalone", Target: continued.ID})
+	t.Log("INCREMENTAL_CHAIN_CLEANUP_PASS: complete old chains removed, retained checkpoint continued, reconstructed SHA-256 verified, checkpoint and quarantine interruptions inspected, explicit resume and automatic base rotation/retention passed")
 }

@@ -52,6 +52,7 @@ export function retentionEditor(
       }),
     ),
   );
+  card.append(incrementalRetentionEditor(vm, settings, save, action));
   return card;
 }
 
@@ -95,6 +96,78 @@ export function downtimeEditor(
         } else delete policies[vm.uuid];
         if (Object.keys(policies).length) next.backupShutdownSeconds = policies;
         else delete next.backupShutdownSeconds;
+        await save(next);
+      }),
+    ),
+  );
+  return card;
+}
+
+function incrementalRetentionEditor(
+  vm: VM,
+  settings: Settings,
+  save: (next: Settings) => Promise<void>,
+  action: (fn: () => Promise<void>) => Promise<void>,
+) {
+  const card = el("section", "", "avm-card");
+  const policy = settings.incrementalRetention?.[vm.uuid];
+  const enabled = input("", "checkbox");
+  enabled.checked = !!policy;
+  const keep = input(String(policy?.keepChains ?? 2), "number");
+  keep.min = "1";
+  keep.max = "16";
+  keep.step = "1";
+  const every = input(String(policy?.baseEvery ?? 7), "number");
+  every.min = "2";
+  every.max = "32";
+  every.step = "1";
+  const state = () => {
+    keep.disabled = every.disabled = !enabled.checked;
+  };
+  state();
+  enabled.onchange = state;
+  card.append(
+    el("h3", t("Incremental chain policy")),
+    field("Automatically rotate and clean incremental chains", enabled),
+    field("Complete chains to keep", keep),
+    field("Start a new full base every N recovery points", every),
+    el(
+      "p",
+      t(
+        "Disabled by default. Scheduled incremental backups can start a new full base regularly. Only after a new full base is verified are older complete chains beyond the limit removed. Saving the policy deletes nothing.",
+      ),
+    ),
+    el(
+      "p",
+      t(
+        "Each chain includes its base and every branch. Incomplete work, changed storage, unknown checkpoints or a failed replacement pause cleanup. Keep count multiplied by points per chain must not exceed 48.",
+      ),
+    ),
+    button("Save incremental chain policy", () =>
+      action(async () => {
+        const next = structuredClone(settings),
+          policies = { ...next.incrementalRetention };
+        if (enabled.checked) {
+          const k = keep.valueAsNumber,
+            n = every.valueAsNumber;
+          if (
+            !Number.isInteger(k) ||
+            !Number.isInteger(n) ||
+            k < 1 ||
+            k > 16 ||
+            n < 2 ||
+            n > 32 ||
+            k * n > 48
+          )
+            throw Error(
+              t(
+                "Choose 1 to 16 chains and 2 to 32 points per chain, with a combined limit of 48.",
+              ),
+            );
+          policies[vm.uuid] = { keepChains: k, baseEvery: n };
+        } else delete policies[vm.uuid];
+        if (Object.keys(policies).length) next.incrementalRetention = policies;
+        else delete next.incrementalRetention;
         await save(next);
       }),
     ),

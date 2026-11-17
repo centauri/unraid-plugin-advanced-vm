@@ -19,7 +19,7 @@ import (
 )
 
 func incrementalAction(kind string) bool {
-	return kind == "backup.incremental" || kind == "backup.materialize"
+	return kind == "backup.incremental" || kind == "backup.materialize" || kind == "backup.prune-chains"
 }
 func incrementalSourceKey(s virt.BackupCapture) string {
 	type sourceFile struct{ Path, Role, Identity string }
@@ -35,12 +35,16 @@ func (c *Coordinator) reviewIncremental(ctx context.Context, ch model.Change, id
 	if !incrementalAction(ch.Kind) || !vmID.MatchString(ch.VMID) || ch.Extra != "" || ch.Format != "" || ch.NetworkType != "" || ch.AccessVLAN != 0 || ch.CapacityMiB != 0 {
 		return p, errors.New("Invalid incremental backup request.")
 	}
+	if ch.Kind == "backup.prune-chains" {
+		return c.reviewChainCleanup(ctx, ch, id)
+	}
 	if ch.Kind == "backup.materialize" {
 		return c.reviewMaterialize(ctx, ch, id)
 	}
 	if (ch.Mode != "base" && ch.Mode != "next" && ch.Mode != "auto") || (ch.Value != "crash" && ch.Value != "filesystem") || (ch.Mode == "next" && !setID.MatchString(ch.Target)) || (ch.Mode != "next" && ch.Target != "") {
 		return p, errors.New("Select a full base or a completed incremental parent.")
 	}
+	retention := c.chainPolicy(ch.VMID)
 	source, e := c.Virt.CaptureLive(ctx, ch.VMID)
 	if e != nil {
 		return p, e
@@ -84,6 +88,9 @@ func (c *Coordinator) reviewIncremental(ctx context.Context, ch model.Change, id
 		return p, e
 	}
 	defer r.Close()
+	if e = r.noChainRetirement(""); e != nil {
+		return p, e
+	}
 	parent := ch.Target
 	if ch.Mode == "auto" {
 		list, e := r.List(ctx)
@@ -110,17 +117,22 @@ func (c *Coordinator) reviewIncremental(ctx context.Context, ch model.Change, id
 		if e != nil {
 			return p, e
 		}
+		if ch.Mode == "auto" && retention.Keep > 0 && len(chain) >= retention.BaseEvery {
+			parent = ""
+		}
 		if len(chain) >= 64 {
 			return p, errors.New("The incremental chain limit is reached. Create and verify a new full base.")
 		}
-		m := chain[len(chain)-1]
-		if m.Point.VMID != ch.VMID || m.SourceKey != sourceKey {
-			return p, errors.New("VM disk layout or saved configuration changed. Create a new full base.")
+		if parent != "" {
+			m := chain[len(chain)-1]
+			if m.Point.VMID != ch.VMID || m.SourceKey != sourceKey {
+				return p, errors.New("VM disk layout or saved configuration changed. Create a new full base.")
+			}
+			if e = c.Virt.VerifyBackupCheckpoint(ctx, ch.VMID, "avm-"+parent, source); e != nil {
+				return p, e
+			}
+			parentRevision = incrementalRecordDigest(m)
 		}
-		if e = c.Virt.VerifyBackupCheckpoint(ctx, ch.VMID, "avm-"+parent, source); e != nil {
-			return p, e
-		}
-		parentRevision = incrementalRecordDigest(m)
 	}
 	bytes, maxDisk := uint64(64<<20), uint64(0)
 	resources := []string{"vm:" + ch.VMID, "storage-pool:" + pool, scope(path, ch.VMID)}
@@ -133,9 +145,13 @@ func (c *Coordinator) reviewIncremental(ctx context.Context, ch model.Change, id
 	if e = r.space(bytes); e != nil {
 		return p, e
 	}
-	p = model.Plan{ID: id, Change: ch, Revision: model.Revision(source.Revision, sourceKey, identity, path, parent, parentRevision, ch.Value), Expires: time.Now().UTC().Add(2 * time.Minute), Resources: resources, BeforeScopes: map[string]model.ScopeValue{}, Before: map[string]string{"repository": path, "repositoryIdentity": identity, "sourceRevision": source.Revision, "sourceKey": sourceKey, "instance": source.VMRevision, "parent": parent, "parentRevision": parentRevision, "vmName": source.Name, "bytes": fmt.Sprint(bytes)}, Summary: "Capture all writable QCOW2 disks at one live boundary and retain the full dependency chain. Firmware, TPM and guest memory are excluded. Automatic full-backup retention never deletes these points."}
+	p = model.Plan{ID: id, Change: ch, Revision: model.Revision(source.Revision, sourceKey, identity, path, parent, parentRevision, ch.Value, chainPolicyKey(retention)), Expires: time.Now().UTC().Add(2 * time.Minute), Resources: resources, BeforeScopes: map[string]model.ScopeValue{}, Before: map[string]string{"repository": path, "repositoryIdentity": identity, "sourceRevision": source.Revision, "sourceKey": sourceKey, "instance": source.VMRevision, "parent": parent, "parentRevision": parentRevision, "vmName": source.Name, "bytes": fmt.Sprint(bytes), "chainPolicy": chainPolicyKey(retention)}, Summary: "Capture all writable QCOW2 disks at one live boundary and retain the full dependency chain. Firmware, TPM and guest memory are excluded. Automatic full-backup retention never deletes these points."}
 	if parent == "" {
 		p.Summary += " This creates a new full base and starts checkpoint tracking."
+		if policy := retention; policy.Keep > 0 {
+			p.Before["chainKeep"] = fmt.Sprint(policy.Keep)
+			p.Summary += fmt.Sprintf(" After verification, the enabled chain policy keeps %d complete chains and may remove older eligible chains.", policy.Keep)
+		}
 	} else {
 		p.Summary += " Only changed blocks are transferred; verification reconstructs full images on the pool."
 	}
@@ -143,6 +159,9 @@ func (c *Coordinator) reviewIncremental(ctx context.Context, ch model.Change, id
 }
 
 func (c *Coordinator) runIncremental(ctx context.Context, j model.Job, cp func(string) error) (string, string, error) {
+	if j.Plan.Change.Kind == "backup.prune-chains" {
+		return c.runChainCleanup(ctx, j, cp)
+	}
 	if j.Plan.Change.Kind == "backup.materialize" {
 		return c.runMaterialize(ctx, j, cp)
 	}
@@ -392,5 +411,5 @@ func (c *Coordinator) runIncremental(ctx context.Context, j model.Job, cp func(s
 	if e = r.publishIncremental(ctx, root, record); e != nil {
 		return "", "", e
 	}
-	return "INCREMENTAL_COMPLETED", "The disk recovery point passed artifact and reconstruction checks. Its full ancestor chain is preserved. Guest boot recovery has not been tested.", nil
+	return c.afterIncrementalPublication(ctx, j, record, cp)
 }

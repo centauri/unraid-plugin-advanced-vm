@@ -1,0 +1,46 @@
+{
+  "installedVersion": "2026.11.17o-beta",
+  "packageSHA256": "09ee11f80ddeb1275f8b89b0a473b0bf54c6f63aa6985c338ea28d10ac2a572b",
+  "host": {
+    "unraid": "7.3.4",
+    "nativePluginManagerInstall": true,
+    "manifestAndCachedPackageVerified": true,
+    "installedDaemonFrontendPHPAndCataloguesMatchPackage": true
+  },
+  "webGUI": {
+    "authenticated": true,
+    "centralIncrementalCreatorVisible": true,
+    "perVMIncrementalCreatorVisible": true,
+    "centralToVMAndBackPreservesSelection": true,
+    "parentAndConsistencyControlsVisible": true,
+    "scheduledIncrementalModesVisible": true,
+    "namedSnapshotBlocker": "recover to begin",
+    "runningVMRequirementVisible": true,
+    "protectedVMReviewDisabled": true,
+    "noBackupSubmitted": true,
+    "noSettingsSaved": true,
+    "screenshotSHA256": "0e55f2b3058e90d8e2d1a96080a1f6ce1f7ae166e1fee0ae1ad769c50fe1628d"
+  },
+  "protectedVM": {
+    "name": "PLSNL 01 MPOS",
+    "state": "shut off",
+    "savedXMLUnchanged": true,
+    "nativeSnapshotCatalogueUnchanged": true,
+    "diskIdentitySizeAndTimestampsUnchanged": true,
+    "settingsContentUnchanged": true,
+    "taskInventoryUnchanged": false
+  },
+  "limits": [
+    "No production incremental capture was created. The protected VM remains stopped with its native snapshot.",
+    "Real capture, cleanup and continuation tests run only in a separate networkless simulated host."
+  ],
+  "concurrentActivity": {
+    "newTasks": 1,
+    "action": "memory.assign",
+    "mode": "config",
+    "state": "succeeded",
+    "differentVM": true,
+    "effectOnProtectedVM": "none",
+    "submittedByThisTest": false
+  }
+}

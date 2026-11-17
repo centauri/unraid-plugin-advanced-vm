@@ -20,6 +20,7 @@ import (
 	"unraid-advanced-vm/internal/config"
 	"unraid-advanced-vm/internal/fleet"
 	"unraid-advanced-vm/internal/host"
+	"unraid-advanced-vm/internal/incremental"
 	"unraid-advanced-vm/internal/jobs"
 	"unraid-advanced-vm/internal/journal"
 	"unraid-advanced-vm/internal/model"
@@ -31,7 +32,7 @@ import (
 	"unraid-advanced-vm/internal/virt"
 )
 
-const BuildVersion = "2026.11.17o-beta"
+const BuildVersion = "2026.11.17p-beta"
 
 type API struct {
 	overviewSlot chan struct{}
@@ -125,7 +126,13 @@ func (a *API) ensure() error {
 		dir.Close()
 		return e
 	}
-	engine := jobs.New(store, &protection.Coordinator{CopyTargets: func() []backupcopy.Target { return a.Settings.Get().BackupTargets }, MoveHost: host.ID(), MovePeers: func() []fleet.Peer { return a.Settings.Get().Hosts }, TransferDirectory: func() string { return a.Settings.Get().TransferDirectory }, StartupRules: func() startup.Rules { return a.Settings.Get().StartupRules }, TemplateDirectory: func() string { return a.Settings.Get().TemplateDirectory }, InstanceDirectory: func() string { return a.Settings.Get().InstanceDirectory }, SnapshotKeep: func(id string) int { return a.Settings.Get().SnapshotKeep(id) }, SnapshotWritable: a.snapshotWritable(), StateDirectory: func() string { return a.Settings.Get().StateDirectory }, Virt: a.Virt, CheckIdle: store.RetentionIdle, Unused: a.Virt.UnreferencedBackupFiles,
+	engine := jobs.New(store, &protection.Coordinator{ChainPolicy: func(id string) incremental.Retention {
+		s := a.Settings.Get()
+		if !s.Enabled || !s.AllowChanges {
+			return incremental.Retention{}
+		}
+		return s.IncrementalRetention[id]
+	}, CopyTargets: func() []backupcopy.Target { return a.Settings.Get().BackupTargets }, MoveHost: host.ID(), MovePeers: func() []fleet.Peer { return a.Settings.Get().Hosts }, TransferDirectory: func() string { return a.Settings.Get().TransferDirectory }, StartupRules: func() startup.Rules { return a.Settings.Get().StartupRules }, TemplateDirectory: func() string { return a.Settings.Get().TemplateDirectory }, InstanceDirectory: func() string { return a.Settings.Get().InstanceDirectory }, SnapshotKeep: func(id string) int { return a.Settings.Get().SnapshotKeep(id) }, SnapshotWritable: a.snapshotWritable(), StateDirectory: func() string { return a.Settings.Get().StateDirectory }, Virt: a.Virt, CheckIdle: store.RetentionIdle, Unused: a.Virt.UnreferencedBackupFiles,
 		BackupShutdownSeconds: func(id string) int {
 			settings := a.Settings.Get()
 			if !settings.Enabled || !settings.AllowChanges {
@@ -494,7 +501,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				// Check newly selected destinations. An unavailable unchanged pool
 				// must not prevent disabling monitoring or a no-op Apply. Every
 				// storage consumer still validates its own mount before I/O.
-				retentionChanged := false
+				retentionChanged := !reflect.DeepEqual(old.IncrementalRetention, req.Settings.IncrementalRetention)
 				for id, keep := range req.Settings.RetainBackups {
 					if old.RetainBackups[id] != keep {
 						retentionChanged = true

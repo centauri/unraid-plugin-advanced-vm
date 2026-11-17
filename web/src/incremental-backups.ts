@@ -100,7 +100,15 @@ export function incrementalCreator(
       " " +
       t("Reserved working space") +
       " · " +
-      capacityText(Number(p.before.bytes)),
+      capacityText(Number(p.before.bytes)) +
+      (p.before.chainKeep
+        ? " · " +
+          t(
+            "After verification, older eligible chains may be removed. Complete chains to keep",
+          ) +
+          ": " +
+          p.before.chainKeep
+        : ""),
     () => {
       const reasons: string[] = [];
       if (!settings.enabled || !settings.allowChanges)
@@ -145,6 +153,8 @@ export function incrementalDetail(
   set: BackupSet,
   settings: Settings,
   submitted: () => Promise<void>,
+  vm: VM | undefined,
+  snapshots: Promise<SnapshotInventory>,
 ) {
   const panel = el("article", "", "avm-device-panel");
   const heading = el("header", "", "avm-card avm-device-heading");
@@ -161,6 +171,19 @@ export function incrementalDetail(
     el("p", t("Set ID") + " · " + set.id),
   );
   panel.append(heading);
+  if (set.mode === "incremental-retirement") {
+    panel.append(
+      incrementalCleanup(
+        set.vmId || "",
+        settings,
+        submitted,
+        vm,
+        snapshots,
+        set.id,
+      ),
+    );
+    return panel;
+  }
   const info = el("section", "", "avm-card");
   const rows = el("dl", "", "avm-snapshot-meta");
   for (const [label, value] of [
@@ -198,7 +221,7 @@ export function incrementalDetail(
     el(
       "p",
       t(
-        "The full ancestor chain is required. Do not delete individual point directories. Automatic full-backup cleanup preserves every point.",
+        "The full ancestor chain is required. Do not delete individual point directories. Use separate whole-chain cleanup to remove old recovery points.",
       ),
     ),
     el(
@@ -245,6 +268,117 @@ export function incrementalDetail(
     reasons,
     async () => submitted(),
   );
-  panel.append(info);
+  panel.append(
+    info,
+    incrementalCleanup(set.vmId || "", settings, submitted, vm, snapshots),
+  );
+  return panel;
+}
+
+export function incrementalCleanup(
+  vmId: string,
+  settings: Settings,
+  submitted: () => Promise<void>,
+  vm: VM | undefined,
+  snapshots: Promise<SnapshotInventory>,
+  retirementId = "",
+) {
+  const panel = el("section", "", "avm-card");
+  const keep = el("select");
+  for (let n = 1; n <= 16; n++) {
+    const option = el("option", String(n));
+    option.value = String(n);
+    keep.append(option);
+  }
+  keep.value = String(settings.incrementalRetention?.[vmId]?.keepChains ?? 2);
+  let snapshotReason = t(
+    "Checking snapshot restrictions for incremental capture…",
+  );
+  snapshots
+    .then((s) => {
+      snapshotReason = !s.complete
+        ? t("Snapshot inventory is incomplete. Incremental capture is blocked.")
+        : s.entries.length
+          ? t("Existing snapshots block incremental cleanup.") +
+            " " +
+            s.entries.map((x) => x.name).join(", ")
+          : "";
+      panel.dispatchEvent(new Event("change"));
+    })
+    .catch(() => {
+      snapshotReason = t("Snapshot inventory could not be read.");
+      panel.dispatchEvent(new Event("change"));
+    });
+
+  panel.append(
+    el(
+      "h4",
+      t(
+        retirementId
+          ? "Interrupted chain cleanup"
+          : "Incremental chain cleanup",
+      ),
+    ),
+  );
+  if (!retirementId) panel.append(field("Complete chains to keep", keep));
+  panel.append(
+    el(
+      "p",
+      t(
+        retirementId
+          ? "Inspect and resolve the interrupted task first. Resume checks the remaining files against the durable removal record. Checkpoint deletion is never replayed."
+          : "A chain contains a full base and all its branches. Only older complete chains can be removed after a newer full base passes verification. Recent branches, incomplete work and the retained chains are protected.",
+      ),
+    ),
+  );
+  reviewed(
+    panel,
+    retirementId ? "Review interrupted cleanup" : "Review old chain cleanup",
+    retirementId ? "Resume chain cleanup" : "Remove old chains",
+    () => ({
+      kind: "backup.prune-chains",
+      mode: retirementId ? "resume" : "whole-chains",
+      vmId,
+      target: retirementId,
+      value: retirementId ? "" : keep.value,
+    }),
+    (p) =>
+      t("Recovery points to remove") +
+      " · " +
+      p.before.points +
+      ". " +
+      t(
+        "This permanently removes the reviewed recovery points. The retained chains remain available.",
+      ) +
+      " " +
+      t("Chains to remove") +
+      ": " +
+      (p.before.removedChains || "—") +
+      ". " +
+      t("Chains to retain") +
+      ": " +
+      (p.before.keptChains || "—"),
+    () =>
+      !settings.enabled || !settings.allowChanges
+        ? [t("Enable experimental changes in Settings to run this operation.")]
+        : !settings.stateDirectory || !settings.backupDirectory
+          ? [
+              t(
+                "Select backup and operation state directories in Storage settings.",
+              ),
+            ]
+          : !vmId || !vm
+            ? [t("Virtual machine identity is unavailable.")]
+            : vm.state !== "running"
+              ? [
+                  t(
+                    "Chain cleanup requires a running VM to safely retire its backup checkpoints. The plugin does not start the VM automatically.",
+                  ),
+                ]
+              : snapshotReason
+                ? [snapshotReason]
+                : [],
+    async () => submitted(),
+  );
   return panel;
 }

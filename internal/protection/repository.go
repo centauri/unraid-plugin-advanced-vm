@@ -556,6 +556,16 @@ func (r *Repository) List(ctx context.Context) ([]Summary, error) {
 		if e = ctx.Err(); e != nil {
 			return nil, e
 		}
+		if id, ok := strings.CutPrefix(entry.Name(), chainQuarantine); ok && setID.MatchString(id) {
+			summary := Summary{ID: id, Mode: "incremental-retirement", Status: "incomplete", Message: "Interrupted chain cleanup. Inspect its task before explicitly resuming."}
+			if m, q, e := r.readChainRetirement(id); e == nil {
+				q.Close()
+				summary.VMID = m.VMID
+				summary.VMName = m.Kept[0].Name
+			}
+			out = append(out, summary)
+			continue
+		}
 		if id, ok := strings.CutPrefix(entry.Name(), "inc-"); ok && setID.MatchString(id) {
 			out = append(out, r.incrementalSummary(ctx, id))
 			continue

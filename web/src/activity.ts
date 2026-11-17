@@ -24,6 +24,7 @@ function taskTitle(j: Job) {
     "backup.retrieve":"Retrieve external backup",
     "backup.complete": "Stopped VM backup",
     "backup.incremental": "Incremental disk backup",
+    "backup.prune-chains": "Incremental chain cleanup",
     "backup.materialize": "Reconstruct independent backup",
     "backup.verify": "Backup integrity check",
     "disk.create":"Create virtual disk", "disk.connect":"Connect existing disk to a controller","media.add":"Add CD-ROM drive","controller.add":"Add storage controller",

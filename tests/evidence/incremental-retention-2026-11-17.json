@@ -1,0 +1,63 @@
+{
+  "candidate": "2026.11.17p-beta",
+  "candidateInstalled": false,
+  "installedVersion": "2026.11.17o-beta",
+  "packageSHA256": "b358e2c8918dd55e8727e19989830b4c54d1bfe87afaf1a3f98d1412f535e7ef",
+  "native": {
+    "environment": "Networkless disposable Unraid 7.3.4 kernel, embedded libvirt and a disposable Btrfs pool",
+    "qemu": "10.2.3",
+    "libvirt": "12.2.0",
+    "passed": true,
+    "seconds": 54.28,
+    "consoleSHA256": "7b7914686fdfc659d3e79eba08a508ff30d0e7c197e4406626e26abf910b22bb",
+    "testBinarySHA256": "27dc0e74043b65a033c9168419b4760622068360c2bae6b43220217dcebf7ddd",
+    "twoQCOW2Disks": true,
+    "completeOldRootAndDescendantsRemoved": true,
+    "retainedCheckpointContinuesCapture": true,
+    "guestWritesBeforePrunePreservedInNextDelta": true,
+    "reconstructedImagesMatchExpectedSHA256": true,
+    "interruptionBetweenCheckpointDeletes": true,
+    "payloadsPreservedUntilTrackingVerified": true,
+    "interruptionAfterQuarantine": true,
+    "pendingQuarantineBlocksCapture": true,
+    "explicitResumeNoCheckpointReplay": true,
+    "autoBaseRotationAndRetention": true,
+    "materializationAfterAutoCleanup": true,
+    "labRemoved": true
+  },
+  "local": {
+    "makeTest": "passed: full Go race suite, vet, TypeScript, locale, package, PHP/CSRF and asset checks",
+    "finalGo": "changed-package race tests and Linux amd64 vet passed",
+    "browserTests": 108,
+    "browserPassed": 108,
+    "newMessagesTranslatedEnglishDutch": true,
+    "packageRuntimeAllowlist": true,
+    "wholeChainBranchProtection": true,
+    "corruptOrMissingSurvivorBlocksCleanup": true,
+    "incompleteOrUnknownPointsBlockCleanup": true,
+    "heldReferencedOrChangedFilesPreserved": true,
+    "poolLossStopsCleanup": true,
+    "resumeAfterPartialUnlink": true,
+    "policyDisabledByDefault": true,
+    "policyRequiresPoolsAndBoundedCheckpointCount": true,
+    "policyChangeDuringCapturePausesCleanup": true
+  },
+  "ownerHost": {
+    "requestedVersionInstalled": "2026.11.17o-beta",
+    "centralAndVMIncrementalControlsVerified": true,
+    "protectedVM": "PLSNL 01 MPOS",
+    "protectedSnapshot": "recover to begin",
+    "protectedXMLDiskIdentitiesAndSnapshotCatalogueUnchanged": true,
+    "noProductionBackupOrCleanupSubmitted": true,
+    "settingsContentUnchanged": true,
+    "concurrentActivity": "One succeeded saved-memory change on another VM appeared during validation; not submitted by this test. No protected-VM or backup/cleanup change."
+  },
+  "limits": [
+    "Cleanup supports whole independent chains, not interior-point pruning or synthetic-full consolidation.",
+    "Running exclusive QCOW2 sources and an empty snapshot inventory are required.",
+    "Incomplete capture cleanup and unreadable retirement records require manual recovery inspection.",
+    "Only controlled fault injection was used; the production host was never rebooted or power-cut.",
+    "Windows incremental boot recovery, synchronized UEFI/TPM state and 7.2/7.4 checkpoint behavior remain unqualified.",
+    "Completed payload-free retirement audit records remain on the pool and count toward the bounded repository entry limit."
+  ]
+}

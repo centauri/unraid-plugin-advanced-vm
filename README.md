@@ -14,7 +14,7 @@ Choose a managed recovery point in the stopped VM’s **Snapshots** tab. The rev
 
 Use **VM → Backups → Backup downtime** to grant or revoke permission for graceful shutdown during full backups. From **Backups**, stage a complete set with the original UUID, then review registration in **Tasks**. Supported BIOS live sets can be staged as isolated recovery VMs. Enable optional native protection task notifications under **Settings → Notifications**. [Backup recovery](docs/BACKUPS.md) · [Notification delivery](docs/OPERATIONS.md)
 
-Configure automatic backup cleanup under **VM → Backups**. The default suggestion is seven successful enrolled backups. [Backup retention](docs/RETENTION.md)
+Configure automatic backup cleanup under **VM → Backups**. The separate incremental chain policy can rotate full bases and remove complete old chains after verification. [Incremental chain retention](docs/INCREMENTAL_RETENTION.md). The default suggestion is seven successful enrolled backups. [Backup retention](docs/RETENTION.md)
 
 Use **VM → Storage** to insert or eject ISO media, or **Open VM console** to launch the native graphical viewer. [Optical media and consoles](docs/OPTICAL_MEDIA.md)
 
