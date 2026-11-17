@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <CommunityApplications>
-  <Profile>Unraid Advanced VM: native VM organization, capability-aware management and recovery. Currently a development project; see implementation status before use.</Profile>
+  <Profile>Unraid Advanced VM provides VM hardware management, snapshots, backups and recovery for Unraid 7.2 and later in the 7.x series.</Profile>
 </CommunityApplications>

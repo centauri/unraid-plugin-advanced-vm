@@ -102,7 +102,7 @@ async function action(fn: () => Promise<void>) {
 const header = el("header", "", "avm-header");
 const title = el("div");
 title.append(el("h1", "Advanced VM"));
-header.append(title, el("span", t("Development build"), "avm-badge"));
+header.append(title, el("span", t("Beta"), "avm-badge"));
 const nav = el("nav", "", "avm-nav");
 nav.setAttribute("aria-label", t("Advanced VM navigation"));
 const content = el("main");
@@ -180,7 +180,7 @@ function render() {
       content.append(
         card(
           view,
-          "This workflow is not implemented in the current development build.",
+          "This view is unavailable.",
         ),
       );
   }
@@ -633,7 +633,7 @@ function renderVM(vm: VM) {
     content.append(
       card(
         tab,
-        "This workflow is not implemented in the current development build.",
+        "This view is unavailable.",
       ),
     );
 }

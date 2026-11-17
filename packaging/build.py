@@ -2,7 +2,7 @@
 """Build an immutable local package. Public manifest generation is separate."""
 import argparse, hashlib, io, json, os, pathlib, re, subprocess, tarfile
 root=pathlib.Path(__file__).resolve().parents[1]
-p=argparse.ArgumentParser();p.add_argument('--version',default='2026.11.17c');p.add_argument('--epoch',type=int,default=1794700800);args=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--version',default='2026.11.17d');p.add_argument('--epoch',type=int,default=1794700800);args=p.parse_args()
 if not re.fullmatch(r'[0-9]{4}\.[0-9]{2}\.[0-9]{2}[a-z]?',args.version):p.error('invalid version')
 os.chdir(root)
 subprocess.run(['npm','run','build'],check=True)
@@ -10,17 +10,42 @@ dist=root/'dist';dist.mkdir(exist_ok=True)
 env=dict(os.environ,CGO_ENABLED='0',GOOS='linux',GOARCH='amd64')
 subprocess.run(['go','build','-trimpath','-buildvcs=false','-ldflags=-s -w -buildid=','-o',str(dist/'avmd'),'./cmd/avmd'],env=env,check=True)
 base='usr/local/emhttp/plugins/unraid-advanced-vm/'
-items={base+'bin/avmd':(dist/'avmd',0o755),base+'scripts/rc.avm':(root/'packaging/rc.avm',0o755),base+'event/disks_mounted/avm-start':(root/'packaging/event-start',0o755),base+'event/started/avm-startup':(root/'packaging/event-started',0o755),base+'event/unmounting_disks/avm-stop':(root/'packaging/event-stop',0o755),base+'LICENSE':(root/'LICENSE',0o644),base+'README.md':(root/'README.md',0o644)}
-items[base+'CHANGELOG.md']=(root/'CHANGELOG.md',0o644)
-for folder in ['web','docs','third_party']:
- for path in sorted((root/folder).rglob('*')):
-  relative_path=path.relative_to(root/folder)
-  # Finder/editor/VCS metadata is local workspace state, never plugin content.
-  if any(part.startswith('.') for part in relative_path.parts):continue
-  if path.is_symlink():raise RuntimeError('Package inputs must not be symlinks: '+str(relative_path))
-  if path.is_file() and not (folder=='web' and 'src' in path.parts):
-   relative=str(path.relative_to(root/folder));destination=base+(relative if folder=='web' else folder+'/'+relative)
-   items[destination]=(path,0o644)
+# Package only the files used by the installed plugin. The repository README,
+# engineering documentation and test assets belong to the source checkout.
+runtime_files = {
+    'bin/avmd': (dist / 'avmd', 0o755),
+    'scripts/rc.avm': (root / 'packaging/rc.avm', 0o755),
+    'event/disks_mounted/avm-start': (root / 'packaging/event-start', 0o755),
+    'event/started/avm-startup': (root / 'packaging/event-started', 0o755),
+    'event/unmounting_disks/avm-stop': (root / 'packaging/event-stop', 0o755),
+    'README.md': (root / 'packaging/plugin-description.md', 0o644),
+    'LICENSE': (root / 'LICENSE', 0o644),
+}
+for relative in (
+    'AdvancedVM.page', 'AdvancedVMSettings.page', 'api.php', 'include/bootstrap.php',
+    'assets/app.js', 'assets/app.css', 'locales/en_US.txt', 'locales/nl_NL.txt',
+):
+    runtime_files[relative] = (root / 'web' / relative, 0o644)
+
+# Preserve every pinned module's notice, including the Go runtime notices.
+# Additional files placed in third_party do not become public package contents.
+module_list = subprocess.check_output(
+    ['go', 'list', '-m', '-f', '{{if not .Main}}{{.Path}} {{.Version}}{{end}}', 'all'],
+    cwd=root, text=True,
+)
+notices = ['Go-toolchain-LICENSE.txt', 'Go-toolchain-PATENTS.txt']
+for line in module_list.splitlines():
+    if line.strip():
+        module, version = line.split()
+        notices.append(module.replace('/', '_') + '-' + version + '.txt')
+for name in notices:
+    runtime_files['third_party/' + name] = (root / 'third_party' / name, 0o644)
+
+items = {}
+for relative, (path, mode) in runtime_files.items():
+    if path.resolve(strict=True) != path or not path.is_file():
+        raise RuntimeError('Expected a regular package file: ' + relative)
+    items[base + relative] = (path, mode)
 package=dist/f'unraid-advanced-vm-{args.version}-x86_64-1.txz'
 with tarfile.open(package,'w:xz',format=tarfile.GNU_FORMAT) as tar:
  directories=set()

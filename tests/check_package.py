@@ -38,6 +38,9 @@ with tempfile.TemporaryDirectory() as tmp:
  assert len(plg.findall('FILE/SHA256'))==1
  files=plg.findall('FILE');assert files[1].find('SHA256') is not None and files[1].get('Run') is None
  assert '/sbin/upgradepkg --install-new' in files[2].find('INLINE').text
+ readme=(tmp/'release/README.md').read_text()
+ assert plg.get('pluginURL') in readme and 'https://example.test/support' in readme
+ assert 'docs/' not in readme and 'implementation status' not in readme
  wrapper=E.parse(tmp/'release/unraid-advanced-vm.xml')
  assert wrapper.findtext('Beta')=='true' and wrapper.findtext('MaxVer')==plg.get('max') and wrapper.findtext('MinVer')==plg.get('min')
  assert E.parse(tmp/'release/ca_profile.xml').find('Profile').text

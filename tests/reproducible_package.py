@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check final artifact repeatability, install scope, modes and static ELF."""
-import hashlib,json,pathlib,struct,subprocess,tarfile
+import hashlib,json,pathlib,re,struct,subprocess,tarfile
 root=pathlib.Path(__file__).resolve().parents[1]
 # Use the artifact reported by this build even when older packages exist in dist.
 build=['python3',str(root/'packaging/build.py')]
@@ -23,6 +23,28 @@ with tarfile.open(package) as tar:
  assert struct.unpack_from('<H',binary,18)[0]==62,'Not amd64'
  offset=struct.unpack_from('<Q',binary,32)[0];size,count=struct.unpack_from('<HH',binary,54)
  for i in range(count):assert struct.unpack_from('<I',binary,offset+i*size)[0]!=3,'Dynamic interpreter present'
- for required in ['LICENSE','CHANGELOG.md','README.md','AdvancedVM.page','AdvancedVMSettings.page','api.php','assets/app.js','assets/app.css','locales/en_US.txt','locales/nl_NL.txt','scripts/rc.avm','event/disks_mounted/avm-start','event/unmounting_disks/avm-stop']:
-  assert tar.getmember(prefix+required).isfile(),required
+ expected = {
+     'LICENSE', 'README.md', 'bin/avmd',
+     'AdvancedVM.page', 'AdvancedVMSettings.page', 'api.php', 'include/bootstrap.php',
+     'assets/app.js', 'assets/app.css', 'locales/en_US.txt', 'locales/nl_NL.txt',
+     'scripts/rc.avm', 'event/disks_mounted/avm-start', 'event/started/avm-startup',
+     'event/unmounting_disks/avm-stop',
+ }
+ # Compare the archive to the separately generated, pinned legal inventory.
+ notice_index = (root/'third_party/README.md').read_text().splitlines()
+ for line in notice_index:
+     if line.startswith('- '):
+         notice = line.rsplit(': ', 1)[1]
+         name = 'third_party/' + notice
+         assert tar.extractfile(prefix+name).read() == (root/name).read_bytes(), name
+         expected.add(name)
+ files = {member.name[len(prefix):] for member in members if member.isfile()}
+ assert files == expected, f'Unexpected or missing package files: {sorted(files ^ expected)}'
+ description = tar.extractfile(prefix+'README.md').read()
+ assert description == (root/'packaging/plugin-description.md').read_bytes()
+ for name in files:
+     if name.startswith('third_party/') or name in ('bin/avmd', 'LICENSE'):
+         continue
+     data = tar.extractfile(prefix+name).read()
+     assert not re.search(rb'(?:docs/|tests/evidence/)[^\s"<>]*\.md\b|sourceMappingURL=', data, re.I), name
 print('Reproducible static Linux amd64 package verified:',after)

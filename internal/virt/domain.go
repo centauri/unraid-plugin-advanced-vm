@@ -658,7 +658,7 @@ func Capabilities(v model.VM) map[string]model.Capability {
 	}
 	m["nic.bridge"] = bridgeCap
 	for _, k := range []string{"restore", "clone", "import", "export"} {
-		m[k] = model.Capability{Reason: "This operation is not enabled in the current development build"}
+		m[k] = model.Capability{Reason: "This action is unavailable here."}
 	}
 	m["resource.prepare"] = model.Capability{Available: v.State == "shut off" && v.Saved.Hotplug.Platform, Modes: []string{"config"}, Reason: "Stop the VM to reserve capacity."}
 	for _, kind := range []string{"cpu.hotplug", "memory.hotplug"} {

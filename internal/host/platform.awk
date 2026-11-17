@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Shared by the native installer and the diagnostic binary. Read OS metadata as
-# data, without sourcing it. The test harness supplies an isolated root.
+# data, without sourcing it.
 function read_fields(path, fields,    line, eq, key, val, q, n) {
     while ((n = (getline line < path)) > 0) {
         eq = index(line, "=")

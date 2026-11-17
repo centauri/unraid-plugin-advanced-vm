@@ -29,4 +29,13 @@ wrapper=E.Element('Plugin')
 for tag,value in [('Name','Unraid Advanced VM'),('PluginURL',base+'/'+name+'.plg'),('Support',a.support_url),('Project',a.project_url),('Overview','Manage VM hardware, snapshots and backups on Unraid 7.2 and later in the 7.x series. Review live and saved changes before applying them.'),('Category','Tools:Utilities'),('MinVer','7.2.0'),('MaxVer','7.999.999'),('Beta','true'),('License','GPL-2.0-only')]:E.SubElement(wrapper,tag).text=value
 E.indent(wrapper);E.ElementTree(wrapper).write(a.output/(name+'.xml'),encoding='utf-8',xml_declaration=True)
 profile=E.Element('CommunityApplications');E.SubElement(profile,'Profile').text='Unraid Advanced VM: native VM management, capability-aware changes and recovery.';E.SubElement(profile,'WebPage').text=a.project_url;E.SubElement(profile,'Forum').text=a.support_url;E.indent(profile);E.ElementTree(profile).write(a.output/'ca_profile.xml',encoding='utf-8',xml_declaration=True)
-print('Rendered development metadata. No files were uploaded or submitted.')
+description = (pathlib.Path(__file__).with_name('plugin-description.md')).read_text().strip()
+(a.output / 'README.md').write_text(
+    description + '\n\n## Installation and support\n\n'
+    + 'Install from **Apps** or paste the following URL into **Plugins → Install Plugin**. '
+    + 'Use **Plugins → Check for Updates** for later releases.\n\n'
+    + '```text\n' + plugin.get('pluginURL') + '\n```\n\n'
+    + 'Include the plugin version, Unraid version and the affected action when reporting a problem. '
+    + '[Support](' + a.support_url + ')\n'
+)
+print('Prepared beta distribution files.')

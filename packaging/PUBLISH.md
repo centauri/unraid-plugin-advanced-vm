@@ -23,5 +23,5 @@ The permanent install and update URL is [unraid-advanced-vm.plg](https://raw.git
      --output "$output_dir"
    ```
 
-4. Publish the prerelease and verify the release asset anonymously. Update `plugins/unraid-advanced-vm/unraid-advanced-vm.plg` and `templates/unraid-advanced-vm.xml` in the public repository. Preserve its existing multi-app profile and other templates.
+4. Publish the prerelease and verify the release asset anonymously. Copy the rendered manifest and user README to `plugins/unraid-advanced-vm/` and the wrapper to `templates/unraid-advanced-vm.xml` in the public repository. Preserve its existing multi-app profile and other templates.
 5. Download the manifest at the permanent URL without credentials. Follow its package URL, recompute the digest and compare it with the manifest, release checksum and tested package. Check that the CA wrapper points to this same manifest. Run Validate and Scan when submitting the listing through Community Applications.

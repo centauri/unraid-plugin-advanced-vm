@@ -33,7 +33,7 @@ export function diskEditor(
         t(
           (!attach && selected?.detachReason) ||
             cap?.reason ||
-            "This operation is not enabled in the current development build",
+            "This action is unavailable here.",
         ),
       ),
     );

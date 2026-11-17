@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.11.17d — Store package cleanup
+
+Install only the WebGUI, service, required runtime files, licenses and the short Plugin Manager description. The interface identifies this release as a beta. Development documents and test material stay in the source repository.
+
 ## 2026.11.17c — Host platform detection
 
 Identify Fedora, Fedora-derived uCore hosts and newer Unraid versions before installing the 7.x package or starting the service. The read-only platform report works without root, libvirt or a configured pool. General settings and downloaded diagnostics include the detected platform.
