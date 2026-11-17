@@ -160,6 +160,12 @@ export function backupScheduler(
               blocked.map(label).join(", "),
           );
       }
+      if (mode.value.startsWith("incremental-"))
+        reasons.push(
+          t(
+            "Incremental schedules create a full base first, then preserve all dependent points. Missing checkpoints or incomplete captures pause continuation. QCOW2 disks and an empty snapshot inventory are required.",
+          ),
+        );
       if (singles.length)
         reasons.push(
           t("Individual schedules to replace") +

@@ -1,8 +1,12 @@
 # Changelog
 
+## 2026.11.17o — Initial incremental disk backups
+
+Create a full QCOW2 base and capture subsequent changed blocks through libvirt checkpoints. Review the same dependency chain centrally and per VM, schedule continuation, and reconstruct an independent full disk backup for supported restore, file recovery or external copy. All ancestors are preserved. Existing snapshots, RAW disks, missing checkpoints and incomplete scheduled captures are blocked with guidance. Automatic chain pruning, Windows boot qualification and incremental UEFI/TPM recovery remain pending. This candidate is local; 2026.11.17n remains installed.
+
 ## 2026.11.17n — Isolated file recovery
 
-Browse clean ext4 and NTFS volumes from verified local RAW/QCOW2 backups, centrally or per VM. Export an ordinary file to a new restore-pool directory with independent checksum verification. A temporary, unprivileged VM isolates filesystem parsing from the host. Encrypted volumes, unsupported images and unsafe paths are blocked. Interrupted output stays incomplete and is never replayed automatically. This candidate is local; 2026.11.17m remains installed on the owner’s server.
+Browse clean ext4 and NTFS volumes from verified local RAW/QCOW2 backups, centrally or per VM. Export an ordinary file to a new restore-pool directory with independent checksum verification. A temporary, unprivileged VM isolates filesystem parsing from the host. Encrypted volumes, unsupported images and unsafe paths are blocked. Interrupted output stays incomplete and is never replayed automatically. Installed and verified centrally and per VM on the owner’s server.
 
 ## 2026.11.17m — NAS and S3 backup destinations
 

@@ -23,6 +23,8 @@ function taskTitle(j: Job) {
     "backup.files.export": "Export recovered file",
     "backup.retrieve":"Retrieve external backup",
     "backup.complete": "Stopped VM backup",
+    "backup.incremental": "Incremental disk backup",
+    "backup.materialize": "Reconstruct independent backup",
     "backup.verify": "Backup integrity check",
     "disk.create":"Create virtual disk", "disk.connect":"Connect existing disk to a controller","media.add":"Add CD-ROM drive","controller.add":"Add storage controller",
     "disk.relocate": "Live disk relocation",

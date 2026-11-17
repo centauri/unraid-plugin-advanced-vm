@@ -1,6 +1,6 @@
 # Backup extension sequence
 
-Status after installing 2026.11.17n: restricted SSH, mounted NAS and S3-compatible external copies and retrieval are implemented. See [NAS and S3 backup copies](NAS_S3_BACKUP_COPIES.md) for verified behavior and limits. Initial isolated ext4/NTFS file recovery is implemented and verified centrally and per VM on the owner's host; see [file recovery](FILE_RECOVERY.md). The incremental data plane and chain contract now pass isolated native tests; production job, UI and retention integration remain open. Existing backups remain independent full sets. See [incremental backup status](INCREMENTAL_BACKUPS.md).
+Status after installing 2026.11.17n: restricted SSH, mounted NAS and S3-compatible external copies and retrieval are implemented. See [NAS and S3 backup copies](NAS_S3_BACKUP_COPIES.md) for verified behavior and limits. Initial isolated ext4/NTFS file recovery is implemented and verified centrally and per VM on the owner's host; see [file recovery](FILE_RECOVERY.md). The local o candidate integrates the incremental data plane with durable jobs, both backup views, scheduling and independent full-set reconstruction. Chain pruning and incremental guest boot qualification remain open. The installed n release still creates independent full sets. See [incremental backup status](INCREMENTAL_BACKUPS.md).
 
 ## Destination qualification
 
@@ -20,9 +20,9 @@ Acceptance: boot the helper against backup copies only, recover selected Linux a
 
 ## Incremental sets
 
-Introduce a new manifest contract before writing dependent disk data. Record the exact parent set, checkpoint/bitmap identity, virtual capacity, changed/zero extents and per-artifact checksums. Old code must refuse an unsupported schema. Start with tested QCOW2 active layers; RAW needs a separately validated strategy. Do not infer libvirt checkpoint/snapshot coexistence from version alone.
+The o candidate implements a separate version 2 contract before writing dependent disk data. Record the exact parent set, checkpoint/bitmap identity, virtual capacity, changed/zero extents and per-artifact checksums. Old code must refuse an unsupported schema. Start with tested QCOW2 active layers; RAW needs a separately validated strategy. Do not infer libvirt checkpoint/snapshot coexistence from version alone.
 
-Capture all writable disks at one backup boundary. A lost checkpoint or inconsistent bitmap must require a new full backup; it must not invalidate a previously completed chain. Reconstruct and independently verify a selected restore point before calling it recoverable. External copies must include and verify all referenced ancestors before publishing a dependent child. Retention must protect every required ancestor and unresolved operation, with a tested full/synthetic-full consolidation procedure before removing a base.
+Capture all writable disks at one backup boundary. A lost checkpoint or inconsistent bitmap must require a new full backup; it must not invalidate a previously completed chain. Reconstruct and independently verify a selected restore point before calling it recoverable. The current external-copy route requires reconstruction into a standalone full set. Direct dependent remote chains remain unsupported. Retention must protect every required ancestor and unresolved operation, with a tested full/synthetic-full consolidation procedure before removing a base.
 
 Acceptance: full plus multiple incrementals with changed data and explicit zeroing, multi-disk points, interrupted capture/publication, guest and coordinator restart, native snapshot coexistence, corrupt/missing parent, unchanged source, exact reconstructed-image comparison and boot validation. Show the chain dependency and storage estimate in both backup views. Preserve existing full-backup and source-retention behavior throughout migration.
 

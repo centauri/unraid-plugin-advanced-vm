@@ -363,6 +363,7 @@ func TestScheduledBackupHonorsOnlyThisVMsPowerPolicy(t *testing.T) {
 	}
 	for _, test := range []struct{ uuid, state, capture, want string }{
 		{allowed, "running", "", "graceful-full"}, {allowed, "shut off", "", "stopped-full"}, {denied, "running", "", "stopped-full"},
+		{allowed, "running", "incremental-filesystem", "auto"}, {allowed, "running", "incremental-crash", "auto"}, {denied, "running", "incremental-crash", "auto"},
 		{allowed, "running", "live-filesystem", "live-disks"}, {allowed, "running", "snapshot", "external"},
 	} {
 		a := API{Settings: store, Virt: &virt.Client{Runner: schedulePowerProbe{test.state, allowed}}}

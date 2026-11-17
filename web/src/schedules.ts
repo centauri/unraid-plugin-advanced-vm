@@ -54,10 +54,18 @@ export const backupModes = [
   ["", "Stopped VM backup"],
   ["live-filesystem", "Freeze guest filesystems"],
   ["live-crash", "Crash-consistent disk copy"],
+  ["incremental-filesystem", "Incremental with filesystem quiescing"],
+  ["incremental-crash", "Incremental crash-consistent capture"],
 ];
 
 export function scheduleTime(s: BackupSchedule) {
-  return [s.weekdays.length === 7 ? t("Daily") : s.weekdays.map(d => t(weekdays[d])).join(", "), s.time, s.timezone].join(" · ");
+  return [
+    s.weekdays.length === 7
+      ? t("Daily")
+      : s.weekdays.map((d) => t(weekdays[d])).join(", "),
+    s.time,
+    s.timezone,
+  ].join(" · ");
 }
 
 export function scheduleEditor(
@@ -88,14 +96,33 @@ export function scheduleEditor(
   );
   const existing = settings[key]?.find((s) => s.vmId === vm.uuid);
   if (!snapshot && existing?.group) {
-    section.replaceChildren(el("h3", t("Shared backup schedule")), el("h4", existing.group),
-      el("p", scheduleTime(existing)), el("p", t(backupModes.find(([mode]) => mode === (existing.capture || ""))![1])));
-    const members = (settings.backupSchedules || []).filter(s => s.group === existing.group);
-    const labels = members.map(member => inventory.find(v => v.uuid.toLowerCase() === member.vmId)?.name || member.vmId);
+    section.replaceChildren(
+      el("h3", t("Shared backup schedule")),
+      el("h4", existing.group),
+      el("p", scheduleTime(existing)),
+      el(
+        "p",
+        t(backupModes.find(([mode]) => mode === (existing.capture || ""))![1]),
+      ),
+    );
+    const members = (settings.backupSchedules || []).filter(
+      (s) => s.group === existing.group,
+    );
+    const labels = members.map(
+      (member) =>
+        inventory.find((v) => v.uuid.toLowerCase() === member.vmId)?.name ||
+        member.vmId,
+    );
     section.append(el("p", t("Selected VMs") + " · " + labels.join(", ")));
-    if (openShared) section.append(button("Open shared schedule", () => openShared(existing.group!)));
+    if (openShared)
+      section.append(
+        button("Open shared schedule", () => openShared(existing.group!)),
+      );
     const layout = el("div", "", "avm-automation-panels");
-    layout.append(section, scheduleActivity(vm.uuid, "backup", existing, openTask));
+    layout.append(
+      section,
+      scheduleActivity(vm.uuid, "backup", existing, openTask),
+    );
     return layout;
   }
   const draft: BackupSchedule = structuredClone(
@@ -117,13 +144,18 @@ export function scheduleEditor(
       reasons.push("Select an operation state directory in Storage settings.");
     if (!snapshot && !settings.backupDirectory)
       reasons.push("Select a backup directory in Storage settings.");
-    if (snapshot || draft.capture?.startsWith("live-")) {
+    if (
+      snapshot ||
+      draft.capture?.startsWith("live-") ||
+      draft.capture?.startsWith("incremental-")
+    ) {
       if (vm.state !== "running")
         reasons.push(
           "The VM must be running at the scheduled time for this capture.",
         );
       else if (
-        draft.capture === "live-filesystem" &&
+        (draft.capture === "live-filesystem" ||
+          draft.capture === "incremental-filesystem") &&
         vm.active?.hotplug?.agent === false
       )
         reasons.push(
@@ -139,6 +171,10 @@ export function scheduleEditor(
           : "A full backup requires a fully stopped VM or a running VM with shutdown permission.",
       );
     }
+    if (draft.capture?.startsWith("incremental-"))
+      reasons.push(
+        "Incremental schedules create a full base first, then preserve all dependent points. Missing checkpoints or incomplete captures pause continuation. QCOW2 disks and an empty snapshot inventory are required.",
+      );
     for (const reason of reasons)
       conditions.append(el("p", t(reason), "avm-guidance avm-blocked"));
   }

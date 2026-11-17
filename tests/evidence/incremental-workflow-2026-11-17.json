@@ -1,0 +1,58 @@
+{
+  "candidate": "2026.11.17o-beta",
+  "candidateInstalled": false,
+  "installedVersion": "2026.11.17n-beta",
+  "packageSHA256": "09ee11f80ddeb1275f8b89b0a473b0bf54c6f63aa6985c338ea28d10ac2a572b",
+  "native": {
+    "environment": "Networkless disposable Unraid kernel, private embedded libvirt, disposable Btrfs pool",
+    "unraid": "7.3.4",
+    "kernel": "6.18.58-Unraid",
+    "qemu": "10.2.3",
+    "libvirt": "12.2.0",
+    "consoleSHA256": "4497c9c8d8b83f7a63e2d6b37b00dd513ed00dfbff7c75a1f8394b89b9193de9",
+    "testSeconds": 14.72,
+    "passed": true,
+    "twoQCOW2Disks": true,
+    "dirtyAndExplicitZeroRanges": true,
+    "independentBoundarySHA256Match": true,
+    "qemuRestartBetweenPoints": true,
+    "reopenStoredArtifacts": true,
+    "durableJobEngineBaseDeltaMaterialization": true,
+    "initialAutoModeCreatesBase": true,
+    "autoSelectsNewestCompletedParent": true,
+    "interruptedCaptureNotPublished": true,
+    "ownedExportEndedOnFailure": true,
+    "incompletePointBlocksSchedule": true,
+    "manualContinuationFromLastCompletedPoint": true,
+    "missingCheckpointBlocksCapture": true,
+    "storedChainRestoresWithoutCheckpoint": true,
+    "stoppedVMSharingDiskBlocksCapture": true,
+    "snapshotChainMutationBlocked": true,
+    "labRemoved": true
+  },
+  "local": {
+    "makeTest": "passed (race, vet, TypeScript, native locales, package and PHP boundaries)",
+    "browserRegression": "104 passed initially; two fixture/selector failures corrected and targeted tests rerun",
+    "newBrowserCases": [
+      "same-point central/VM navigation and reviewed materialization",
+      "automatic snapshot reasons and parent selection"
+    ],
+    "retentionPreservesAllAncestors": true,
+    "corruptMissingSymlinkedParentsRejected": true,
+    "materializationInterruptionBoundaries": true,
+    "poolLossFailsClosed": true,
+    "scheduleDoesNotSelectShutdownMode": true
+  },
+  "limits": [
+    "QCOW2 standalone writable disks only",
+    "existing snapshots block capture",
+    "no automatic incremental chain pruning or checkpoint retirement",
+    "full-image scratch and reconstruction I/O",
+    "no incremental guest boot or Windows/BitLocker qualification",
+    "no synchronized UEFI/TPM state",
+    "no direct remote dependent chains",
+    "no sudden host power-cut test",
+    "7.2/7.4 incremental compatibility not qualified"
+  ],
+  "production": "Requested n install and file recovery test only. No production incremental checkpoint. Protected VM, disks, snapshot catalogue and settings rechecked after lab work."
+}

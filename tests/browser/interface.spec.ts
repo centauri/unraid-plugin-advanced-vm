@@ -2352,7 +2352,7 @@ test("running VM and disabled changes cannot begin stopped backup", async ({
     page.getByText(
       "Enable experimental changes in Settings to run this operation.",
       { exact: true },
-    ),
+    ).first(),
   ).toBeVisible();
 });
 
@@ -7162,4 +7162,71 @@ test("file recovery shares volume browsing and verified exports between central 
  await page.getByRole("button",{name:"Open in backup management"}).click();await expect(panel).toContainText("/mnt/ssd/restore/files-1/files/bewijs.txt");
  await page.screenshot({path:"test-results/backup-file-recovery.png",fullPage:true});
  await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+});
+
+test("incremental points link both ways and require a reviewed independent reconstruction", async ({page}) => {
+ const set={id:"d".repeat(32),vmId:uuid,vmName:"Linux test",created:"2026-11-17T12:00:00Z",mode:"incremental",status:"completed",storedBytes:66100,virtualBytes:16*1024*1024,chainLength:2,parentSet:"a".repeat(32),diskTargets:["vda"]};
+ const reviews:any[]=[], submits:any[]=[];
+ await page.route("**/api.php*",async route=>{
+  const req=route.request(),q=new URL(req.url()).searchParams;
+  if(req.method()==="POST"){
+   const body=JSON.parse(new URLSearchParams(req.postData()||"").get("payload")||"{}");
+   if(body.action==="plan"){reviews.push(body.change);return route.fulfill({json:{id:"b".repeat(32),expires:new Date(Date.now()+120000).toISOString(),change:body.change,before:{bytes:String(64*1024*1024)}}})}
+   if(body.action==="submit"){submits.push(body);return route.fulfill({json:{id:body.planId}})}
+  }
+  if(q.get("resource")==="settings")return route.fulfill({json:{enabled:true,allowChanges:true,stateDirectory:"/mnt/ssd/state",backupDirectory:"/mnt/ssd/backups",restoreDirectory:"/mnt/ssd/restore",organization:{}}});
+  if(q.get("resource")==="backups")return route.fulfill({json:{configured:true,directory:"/mnt/ssd/backups",vmId:q.get("vmId")||undefined,sets:[set]}});
+  return route.fallback();
+ });
+ await page.reload();await page.getByRole("navigation",{name:"Advanced VM navigation"}).getByRole("button",{name:"Backups",exact:true}).click();
+ const panel=page.getByRole("article");
+ await expect(panel).toContainText("Incremental recovery point");await expect(panel).toContainText("Required recovery points");await expect(panel).toContainText(set.parentSet);
+ await expect(panel.getByRole("button",{name:"Review file export"})).toHaveCount(0);
+ await expect(panel.getByRole("button",{name:"Review external copy"})).toHaveCount(0);
+ await panel.getByRole("button",{name:"Open VM backups"}).click();await expect(panel).toContainText(set.id);
+ await page.getByRole("button",{name:"Open in backup management"}).click();await expect(panel).toContainText(set.id);
+ expect(submits).toHaveLength(0);
+ await panel.getByRole("button",{name:"Review independent full backup"}).click();
+ await expect(panel).toContainText("64 MiB");
+ expect(reviews).toEqual([{kind:"backup.materialize",mode:"standalone",vmId:uuid,target:set.id,value:""}]);
+ await page.screenshot({path:"test-results/incremental-recovery-point.png",fullPage:true});
+ await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+ await panel.getByRole("button",{name:"Reconstruct full backup",exact:true}).click();expect(submits).toHaveLength(1);
+});
+
+test("incremental capture automatically explains snapshot restrictions and reviews the selected parent",async({page})=>{
+ let snapshots:any[]=[{id:"native-one",name:"recover to begin",source:"native"}];
+ const reviews:any[]=[];let submitted=0;
+ const parent={id:"a".repeat(32),vmId:uuid,vmName:"Linux test",created:"2026-11-17T12:00:00Z",mode:"incremental-base",status:"completed",storedBytes:4096};
+ await page.route("**/api.php*",async route=>{
+  const req=route.request(),q=new URL(req.url()).searchParams;
+  if(req.method()==="POST"){
+   const body=JSON.parse(new URLSearchParams(req.postData()||"").get("payload")||"{}");
+   if(body.action==="plan"){reviews.push(body.change);return route.fulfill({json:{id:"b".repeat(32),expires:new Date(Date.now()+120000).toISOString(),change:body.change,before:{bytes:String(64*1024*1024)}}})}
+   if(body.action==="submit"){submitted++;return route.fulfill({json:{id:body.planId}})}
+  }
+  if(q.get("resource")==="settings")return route.fulfill({json:{enabled:true,allowChanges:true,stateDirectory:"/mnt/ssd/state",backupDirectory:"/mnt/ssd/backups",organization:{}}});
+  if(q.get("resource")==="vms")return route.fulfill({json:[{uuid,name:"Linux test",state:"running",saved:definition,active:definition,capabilities:{}}]});
+  if(q.get("resource")==="backups")return route.fulfill({json:{configured:true,directory:"/mnt/ssd/backups",vmId:q.get("vmId")||undefined,sets:[parent]}});
+  if(q.get("resource")==="snapshots")return route.fulfill({json:{vmId:uuid,complete:true,entries:snapshots,warnings:[]}});
+  return route.fallback();
+ });
+ const open=async()=>{
+  await page.reload();await page.getByRole("button",{name:"Linux test",exact:true}).click();
+  await page.getByRole("button",{name:"Backups",exact:true}).last().click();
+  await recoveryChoice(page,"Backup sets",/^Create backup/).click();
+ };
+ await open();
+ const panel=page.locator("section.avm-card").filter({has:page.getByRole("heading",{name:"Incremental disk backup",exact:true})});
+ await expect(panel).toContainText("Existing snapshots block incremental capture. recover to begin");
+ await expect(panel.getByRole("button",{name:"Review incremental backup"})).toBeDisabled();expect(reviews).toHaveLength(0);
+ snapshots=[];await open();
+ await expect(panel.getByRole("button",{name:"Review incremental backup"})).toBeEnabled();
+ await expect(panel.getByLabel("Incremental parent",{exact:true})).toHaveValue(parent.id);
+ await panel.getByRole("button",{name:"Review incremental backup"}).click();
+ expect(reviews[0]).toEqual({kind:"backup.incremental",mode:"next",vmId:uuid,target:parent.id,value:"crash"});
+ await panel.getByLabel("Incremental parent",{exact:true}).selectOption("");
+ await expect(panel.getByRole("button",{name:"Create recovery point",exact:true})).toHaveCount(0);
+ await panel.getByRole("button",{name:"Review incremental backup"}).click();expect(reviews[1].mode).toBe("base");
+ await panel.getByRole("button",{name:"Create recovery point",exact:true}).click();expect(submitted).toBe(1);
 });

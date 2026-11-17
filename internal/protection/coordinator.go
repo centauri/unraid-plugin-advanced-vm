@@ -63,6 +63,12 @@ func (c *Coordinator) repository(path string) (*Repository, error) {
 func (c *Coordinator) SupportsReadOnly(kind string) bool                   { return kind == "backup.verify" }
 func (c *Coordinator) VM(ctx context.Context, id string) (model.VM, error) { return c.Virt.VM(ctx, id) }
 func (c *Coordinator) Preview(ctx context.Context, ch model.Change) (model.Plan, error) {
+	if incrementalAction(ch.Kind) {
+		return c.reviewIncremental(ctx, ch, model.ID())
+	}
+	if e := c.guardIncrementalGraph(ctx, ch); e != nil {
+		return model.Plan{}, e
+	}
 	if fileAction(ch.Kind) {
 		return c.reviewFiles(ctx, ch, model.ID())
 	}
@@ -132,12 +138,18 @@ func (c *Coordinator) Preview(ctx context.Context, ch model.Change) (model.Plan,
 	return c.Virt.Preview(ctx, ch)
 }
 func (c *Coordinator) Apply(ctx context.Context, ch model.Change, scope string) error {
+	if e := c.guardIncrementalGraph(ctx, ch); e != nil {
+		return e
+	}
 	return c.Virt.Apply(ctx, ch, scope)
 }
 func (c *Coordinator) Verify(ctx context.Context, ch model.Change, scope string) (bool, error) {
 	return c.Virt.Verify(ctx, ch, scope)
 }
 func (c *Coordinator) ApplyPlan(ctx context.Context, p model.Plan, scope string) error {
+	if e := c.guardIncrementalGraph(ctx, p.Change); e != nil {
+		return e
+	}
 	return c.Virt.ApplyPlan(ctx, p, scope)
 }
 func (c *Coordinator) VerifyPlan(ctx context.Context, p model.Plan, scope string) (bool, error) {

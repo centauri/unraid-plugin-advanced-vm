@@ -2,7 +2,7 @@
 """Build an immutable local package. Public manifest generation is separate."""
 import argparse, hashlib, io, json, os, pathlib, re, subprocess, tarfile
 root=pathlib.Path(__file__).resolve().parents[1]
-p=argparse.ArgumentParser();p.add_argument('--version',default='2026.11.17n');p.add_argument('--epoch',type=int,default=1794700800);args=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--version',default='2026.11.17o');p.add_argument('--epoch',type=int,default=1794700800);args=p.parse_args()
 if not re.fullmatch(r'[0-9]{4}\.[0-9]{2}\.[0-9]{2}[a-z]?',args.version):p.error('invalid version')
 os.chdir(root)
 subprocess.run(['npm','run','build'],check=True)

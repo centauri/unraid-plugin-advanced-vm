@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import { backupFiles } from "./backup-files";
+import { incrementalCreator, incrementalDetail } from "./incremental-backups";
 import { externalBackups } from "./external-backups";
 import { backupCenter, type BackupFilter } from "./backup-center";
 import { reviewed } from "./provisioning";
@@ -34,6 +35,9 @@ export type BackupInventory = {
     diskTargets?: string[];
     recoveryRoles?: string[];
     copySource?: string;
+    parentSet?: string;
+    chainLength?: number;
+    virtualBytes?: number;
     storedBytes: number;
     message?: string;
   }[];
@@ -342,6 +346,8 @@ function backupPanel(
   snapshots: (id: string) => Promise<SnapshotInventory>,
   submitted: () => Promise<void>,
 ) {
+  if (set.mode?.startsWith("incremental"))
+    return incrementalDetail(set, settings, submitted);
   const panel = el("article", "", "avm-device-panel"),
     heading = el("header", "", "avm-card avm-device-heading");
   const observation = (kind: string) => {
@@ -586,7 +592,7 @@ function backupPanel(
   }
   actions.append(
     externalCopyPanel(set, settings, directory, jobs, submitted),
-    backupFiles(set,settings,jobs,directory),
+    backupFiles(set, settings, jobs, directory),
     cleanupPanel(set),
     complete && settings.stateDirectory
       ? integrityPanel(set, submitted)
@@ -661,6 +667,15 @@ export function backupView(
                   "Live disk backup",
                   "This operation requires a running VM.",
                 ),
+          );
+          root.append(
+            incrementalCreator(
+              vm,
+              settings,
+              sets,
+              snapshots(vm.uuid),
+              submitted,
+            ),
           );
           if (running && !seconds)
             root.append(

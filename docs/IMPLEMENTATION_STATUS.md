@@ -1,6 +1,6 @@
 # Implementation status
 
-Installed beta `2026.11.17n`. File recovery now passes central/per-VM WebGUI checks on the owner's host. Incremental backup data-plane validation is described separately in [incremental backups](INCREMENTAL_BACKUPS.md); it is not an enabled backup mode. The simulated Unraid 7.3.4 host exercises the package, SATA/SCSI editing, guest boot reporting and restore workflows. Isolated 7.2.8 and 7.4.0 installations cover the native plugin lifecycle and VM inventory. The full authenticated WebGUI and array lifecycle on those two versions remain release gates. See [compatibility](COMPATIBILITY.md).
+Installed beta `2026.11.17n`. File recovery now passes central/per-VM WebGUI checks on the owner's host. Local candidate `2026.11.17o` adds reviewed incremental capture, scheduling and independent reconstruction; it is not installed. See [incremental backups](INCREMENTAL_BACKUPS.md) for validation and limits. The simulated Unraid 7.3.4 host exercises the package, SATA/SCSI editing, guest boot reporting and restore workflows. Isolated 7.2.8 and 7.4.0 installations cover the native plugin lifecycle and VM inventory. The full authenticated WebGUI and array lifecycle on those two versions remain release gates. See [compatibility](COMPATIBILITY.md).
 
 The ordered single-host release gates and their exit tests are in [First stable single-host release](STABLE_RELEASE_READINESS.md).
 

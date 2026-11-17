@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -248,5 +249,140 @@ func TestNativeIncrementalDataPlane(t *testing.T) {
 			}
 		}
 	}
+
+	repository := filepath.Join(dir, "repository")
+	if e = os.Mkdir(repository, 0700); e != nil {
+		t.Fatal(e)
+	}
+	coordinator := &Coordinator{Virt: client, BackupDirectory: func() string { return repository }}
+	// A stopped second definition must not share a disk whose bitmap metadata
+	// this workflow would modify. No second guest is started.
+	otherID := restoreUUID(model.ID())
+	otherXML := strings.Replace(domain, id, otherID, 1)
+	startName := strings.Index(otherXML, "<name>")
+	endName := strings.Index(otherXML, "</name>")
+	otherXML = otherXML[:startName] + "<name>avm-shared-" + model.ID()[:8] + otherXML[endName:]
+	if _, e = b.command("define", write("shared-domain.xml", otherXML)); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = coordinator.Preview(ctx, model.Change{VMID: id, Kind: "backup.incremental", Mode: "base", Value: "crash"}); e == nil {
+		t.Fatal("shared source admitted")
+	}
+	if _, e = b.command("undefine", otherID); e != nil {
+		t.Fatal(e)
+	}
+	firstAuto, e := coordinator.Preview(ctx, model.Change{VMID: id, Kind: "backup.incremental", Mode: "auto", Value: "crash"})
+	if e != nil || firstAuto.Before["parent"] != "" {
+		t.Fatal("initial automatic base", e)
+	}
+	engine, store := verificationEngine(t, coordinator)
+	run := func(ch model.Change) model.Plan {
+		p, e := engine.Preview(ctx, ch)
+		if e != nil {
+			t.Fatal("workflow preview", e)
+		}
+		j, e := engine.Submit(ctx, p.ID, p.ID)
+		if e != nil {
+			t.Fatal(e)
+		}
+		j = waitForVerification(t, store, j.ID, 30*time.Second)
+		if j.State != "succeeded" {
+			t.Fatal("workflow", j.State, j.Code, j.Message)
+		}
+		t.Log("durable task", ch.Kind, j.Code)
+		return p
+	}
+	base := run(model.Change{VMID: id, Kind: "backup.incremental", Mode: "base", Value: "crash"})
+	raw, e := b.command("qemu-monitor-command", id, `{"execute":"query-block"}`)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var guestBlocks struct {
+		Return []struct {
+			QDev string `json:"qdev"`
+		} `json:"return"`
+	}
+	if json.Unmarshal(raw, &guestBlocks) != nil {
+		t.Fatal("block identities", string(raw))
+	}
+	for _, disk := range guestBlocks.Return {
+		if out, e := b.command("qemu-monitor-command", id, "--hmp", fmt.Sprintf("qemu-io -d %s \"write -P 44 131072 65536\"", disk.QDev)); e != nil || len(out) != 0 {
+			t.Fatal(string(out), e)
+		}
+	}
+	next := run(model.Change{VMID: id, Kind: "backup.incremental", Mode: "next", Target: base.ID, Value: "crash"})
+	independent := run(model.Change{VMID: id, Kind: "backup.materialize", Mode: "standalone", Target: next.ID})
+	r, e := OpenRepository(repository)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Close()
+	restored, e := r.Verify(ctx, independent.ID)
+	if e != nil || restored.Status != "integrity_checked" {
+		t.Fatal(restored, e)
+	}
+	last, e := r.readIncremental(next.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, disk := range last.Point.Disks {
+		for _, a := range restored.Manifest.Artifacts {
+			if a.Target == disk.Target && restored.Manifest.Checksums[a.Name] != disk.ImageSHA256 {
+				t.Fatal("materialized digest mismatch")
+			}
+		}
+	}
+	list, e := r.List(ctx)
+	if e != nil || len(list) != 3 {
+		t.Fatal("shared catalogue", list, e)
+	}
+	if _, e := coordinator.Preview(ctx, model.Change{VMID: id, Kind: "snapshot.create", Mode: "external", Target: "blocked"}); e == nil || !strings.Contains(e.Error(), "checkpoint tracking") {
+		t.Fatal("snapshot chain guard", e)
+	}
+	auto, e := coordinator.Preview(ctx, model.Change{VMID: id, Kind: "backup.incremental", Mode: "auto", Value: "crash"})
+	if e != nil || auto.Before["parent"] != next.ID {
+		t.Fatal("scheduled continuation", auto, e)
+	}
+	if _, e = r.Read(next.ID); !os.IsNotExist(e) {
+		t.Fatal("dependent point masquerades as independent v1 set", e)
+	}
+	// Fail after libvirt accepted the boundary, before any completion marker.
+	// Reopening the repository simulates coordinator loss; inspect must observe
+	// the retained checkpoint and incomplete artifacts without replaying them.
+	interrupted := model.Job{ID: model.ID(), Plan: auto}
+	_, _, e = coordinator.RunWorkflow(ctx, interrupted, func(stage string) error {
+		if stage == "incremental_capture_vda" {
+			return errors.New("injected coordinator interruption")
+		}
+		return nil
+	})
+	if e == nil {
+		t.Fatal("interruption ignored")
+	}
+	if _, e = r.readIncremental(auto.ID); e == nil {
+		t.Fatal("interrupted capture published")
+	}
+	observed, e := coordinator.InspectWorkflow(ctx, interrupted)
+	if e != nil || observed["canResolve"] != true || observed["outcomes"].(map[string]string)["point"] != "incomplete" {
+		t.Fatal(observed, e)
+	}
+	if _, e = coordinator.Preview(ctx, auto.Change); e == nil || !strings.Contains(e.Error(), "incomplete") {
+		t.Fatal("schedule resumed incomplete capture", e)
+	}
+	// A reviewed manual continuation still uses the last complete parent.
+	continued := run(model.Change{VMID: id, Kind: "backup.incremental", Mode: "next", Target: next.ID, Value: "crash"})
+	if m, e := r.readIncremental(continued.ID); e != nil || m.Point.Parent != next.ID {
+		t.Fatal(m, e)
+	}
+	if _, e = b.command("checkpoint-delete", id, "avm-"+continued.ID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = coordinator.Preview(ctx, model.Change{VMID: id, Kind: "backup.incremental", Mode: "next", Target: continued.ID, Value: "crash"}); e == nil {
+		t.Fatal("missing checkpoint accepted")
+	}
+	// Deleting tracking metadata cannot invalidate already captured restore data.
+	run(model.Change{VMID: id, Kind: "backup.materialize", Mode: "standalone", Target: continued.ID})
+	t.Log("INCREMENTAL_INTERRUPTION_PASS: incomplete boundary retained, owned export ended, automatic continuation blocked, manual continuation and checkpoint-independent reconstruction verified")
+	t.Log("INCREMENTAL_WORKFLOW_PASS: guarded base, delta, independent materialization, shared catalogue and snapshot conflict guard")
 	t.Log("INCREMENTAL_DATA_PLANE_PASS: two QCOW2 disks, full plus two dirty-bitmap deltas, explicit zeros, interrupted capture, QEMU restart and independent full-image equality")
 }

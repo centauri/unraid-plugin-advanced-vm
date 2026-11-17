@@ -172,6 +172,11 @@ func (s Spec) Change() (model.Change, error) {
 		ch.Value = "crash"
 	case "live-filesystem":
 		ch.Value = "filesystem"
+	case "incremental-crash", "incremental-filesystem":
+		ch.Kind = "backup.incremental"
+		ch.Mode = "auto"
+		ch.Value = strings.TrimPrefix(s.Capture, "incremental-")
+		return ch, nil
 	default:
 		return model.Change{}, errors.New("unknown scheduled capture policy")
 	}

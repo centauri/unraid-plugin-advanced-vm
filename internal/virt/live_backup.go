@@ -154,14 +154,16 @@ type backupExport struct {
 	Backup  string `xml:"backup,attr"`
 	Type    string `xml:"type,attr,omitempty"`
 	Export  string `xml:"exportname,attr,omitempty"`
+	Bitmap  string `xml:"exportbitmap,attr,omitempty"`
 	Scratch *struct {
 		File string `xml:"file,attr"`
 	} `xml:"scratch,omitempty"`
 }
 type PullBoundary struct {
-	XMLName xml.Name `xml:"domainbackup"`
-	Mode    string   `xml:"mode,attr"`
-	Server  struct {
+	XMLName     xml.Name `xml:"domainbackup"`
+	Mode        string   `xml:"mode,attr"`
+	Incremental string   `xml:"incremental,omitempty"`
+	Server      struct {
 		Transport string `xml:"transport,attr"`
 		Socket    string `xml:"socket,attr"`
 	} `xml:"server"`
@@ -216,7 +218,7 @@ func (c *Client) CheckPull(ctx context.Context, id, instance string, p PullBound
 		return err
 	}
 	var got PullBoundary
-	if xml.Unmarshal(b, &got) != nil || got.Mode != "pull" || got.Server != p.Server {
+	if xml.Unmarshal(b, &got) != nil || got.Mode != "pull" || got.Server != p.Server || got.Incremental != p.Incremental {
 		return errors.New("active backup endpoint does not match this task")
 	}
 	expected := map[string]backupExport{}
@@ -230,7 +232,7 @@ func (c *Client) CheckPull(ctx context.Context, id, instance string, p PullBound
 			continue
 		}
 		want, ok := expected[x.Name]
-		if !ok || x.Export != want.Export || x.Scratch == nil || *x.Scratch != *want.Scratch {
+		if !ok || x.Export != want.Export || x.Bitmap != want.Bitmap || x.Scratch == nil || *x.Scratch != *want.Scratch {
 			return errors.New("active backup export mapping changed")
 		}
 		delete(expected, x.Name)

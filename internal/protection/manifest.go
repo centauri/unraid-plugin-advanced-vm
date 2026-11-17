@@ -189,6 +189,9 @@ func decodeDocument(raw []byte, dst any) error {
 // Summary is intentionally compact: listing 1,000 sets must not retain 1,000
 // complete manifests or perform disk-image reads.
 type Summary struct {
+	ParentSet        string `json:"parentSet,omitempty"`
+	ChainLength      int    `json:"chainLength,omitempty"`
+	VirtualBytes     int64  `json:"virtualBytes,omitempty"`
 	CopySource       string `json:"copySource,omitempty"`
 	retentionOwner   string
 	hold             string

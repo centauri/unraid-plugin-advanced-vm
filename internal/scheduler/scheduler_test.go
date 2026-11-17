@@ -327,3 +327,17 @@ func TestDurabilityAfterConnectionReplacement(t *testing.T) {
 		t.Fatalf("durability after reconnect: journal %q, synchronous %d", mode, syncLevel)
 	}
 }
+
+func TestIncrementalSchedulesNeverSelectShutdownCapture(t *testing.T) {
+	for _, capture := range []string{"incremental-crash", "incremental-filesystem"} {
+		s := spec()
+		s.Capture = capture
+		if e := Validate([]Spec{s}); e != nil {
+			t.Fatal(e)
+		}
+		change, e := s.Occurrence(time.Now())
+		if e != nil || change.Kind != "backup.incremental" || change.Mode != "auto" || change.Target != "" || change.Value != strings.TrimPrefix(capture, "incremental-") {
+			t.Fatal(change, e)
+		}
+	}
+}

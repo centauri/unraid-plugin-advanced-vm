@@ -17,6 +17,9 @@ import (
 )
 
 func (c *Coordinator) SupportsWorkflow(kind string) bool {
+	if incrementalAction(kind) {
+		return true
+	}
 	return fileAction(kind) || kind == "backup.retrieve" || kind == "backup.copy" || kind == "vm.create" || kind == "restore.boot-test" || kind == "vm.clone" || virt.ControlAction(kind) || kind == "vm.relocate" || kind == "disk.relocate" || virt.ResourceAction(kind) || kind == "vm.import" || kind == "vm.export" || kind == "startup.start" || templateAction(kind) || kind == "snapshot.restore" || checkpointAction(kind) || kind == "backup.live" || kind == "backup.complete" || kind == "restore.stage" || kind == "restore.define"
 }
 func (c *Coordinator) captureBackup(ctx context.Context, id string) (virt.BackupCapture, error) {
@@ -134,6 +137,19 @@ func (c *Coordinator) captureDestination(kind string) string {
 	return c.BackupDirectory()
 }
 func (c *Coordinator) CheckWorkflow(ctx context.Context, p model.Plan) error {
+	if incrementalAction(p.Change.Kind) {
+		fresh, e := c.reviewIncremental(ctx, p.Change, p.ID)
+		if e != nil {
+			return e
+		}
+		if fresh.Revision != p.Revision {
+			return errors.New("Incremental backup review changed.")
+		}
+		return nil
+	}
+	if e := c.guardIncrementalGraph(ctx, p.Change); e != nil {
+		return e
+	}
 	if fileAction(p.Change.Kind) {
 		fresh, e := c.reviewFiles(ctx, p.Change, p.ID)
 		if e != nil {
@@ -313,6 +329,9 @@ func (c *Coordinator) CheckWorkflow(ctx context.Context, p model.Plan) error {
 	return nil
 }
 func (c *Coordinator) RunWorkflow(ctx context.Context, j model.Job, checkpoint func(string) error) (string, string, error) {
+	if incrementalAction(j.Plan.Change.Kind) {
+		return c.runIncremental(ctx, j, checkpoint)
+	}
 	if fileAction(j.Plan.Change.Kind) {
 		return c.runFiles(ctx, j, checkpoint)
 	}
@@ -472,6 +491,9 @@ func (c *Coordinator) RunWorkflow(ctx context.Context, j model.Job, checkpoint f
 	return c.afterPublication(ctx, r, j, m, keep, checkpoint)
 }
 func (c *Coordinator) InspectWorkflow(ctx context.Context, j model.Job) (map[string]any, error) {
+	if incrementalAction(j.Plan.Change.Kind) {
+		return c.inspectIncremental(ctx, j)
+	}
 	if fileAction(j.Plan.Change.Kind) {
 		return c.inspectFiles(j.Plan)
 	}

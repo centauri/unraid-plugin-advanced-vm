@@ -556,6 +556,10 @@ func (r *Repository) List(ctx context.Context) ([]Summary, error) {
 		if e = ctx.Err(); e != nil {
 			return nil, e
 		}
+		if id, ok := strings.CutPrefix(entry.Name(), "inc-"); ok && setID.MatchString(id) {
+			out = append(out, r.incrementalSummary(ctx, id))
+			continue
+		}
 		if !strings.HasPrefix(entry.Name(), "set-") {
 			continue
 		}
