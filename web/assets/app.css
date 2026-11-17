@@ -472,3 +472,9 @@
 #avm-root .avm-schedule-member small { overflow-wrap: anywhere; }
 #avm-root .avm-schedule-members ~ .avm-guidance { white-space: pre-line; }
 #avm-root .avm-toggle[hidden] { display: none; }
+
+#avm-root .avm-resource-vm { padding: .65rem 0; border-top: 1px solid var(--avm-line); }
+#avm-root .avm-resource-vm h4 { margin: .3rem 0; }
+#avm-root .avm-resource-row { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; justify-content: space-between; padding: .35rem 0; }
+#avm-root .avm-resource-row small { display: block; overflow-wrap: anywhere; }
+#avm-root .avm-resource-detail, #avm-root .avm-resource-row > div { min-width: 0; overflow-wrap: anywhere; }

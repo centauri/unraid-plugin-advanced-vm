@@ -6,12 +6,24 @@ import (
 	"syscall"
 )
 
-func FreeBytes(path string) uint64 {
+type PoolSpace struct {
+	Total     uint64 `json:"total"`
+	Available uint64 `json:"available"`
+}
+
+func ReadPoolSpace(path string) *PoolSpace {
 	var st syscall.Statfs_t
 	if syscall.Statfs(path, &st) != nil {
-		return 0
+		return nil
 	}
-	return uint64(st.Bavail) * uint64(st.Bsize)
+	return &PoolSpace{uint64(st.Blocks) * uint64(st.Bsize), uint64(st.Bavail) * uint64(st.Bsize)}
+}
+
+func FreeBytes(path string) uint64 {
+	if space := ReadPoolSpace(path); space != nil {
+		return space.Available
+	}
+	return 0
 }
 func RequireSpace(path string, bytes uint64) error {
 	var st syscall.Statfs_t

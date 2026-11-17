@@ -55,6 +55,7 @@ func pciAddress(a XMLPCIAddress) string {
 }
 
 type XMLDomain struct {
+	DomainID string `xml:"id,attr"`
 	Title    string `xml:"title"`
 	Template struct {
 		WebUI   string `xml:"webui,attr"`
@@ -150,7 +151,7 @@ type XMLDomain struct {
 			Target struct {
 				Dev string `xml:"dev,attr"`
 			} `xml:"target"`
-			VLAN      *struct{} `xml:"vlan"`
+			VLAN      *inventoryVLAN `xml:"vlan"`
 			Bandwidth struct {
 				Inbound  *model.Bandwidth `xml:"inbound"`
 				Outbound *model.Bandwidth `xml:"outbound"`
@@ -160,11 +161,12 @@ type XMLDomain struct {
 				Address string `xml:"address,attr"`
 			} `xml:"mac"`
 			Source struct {
-				Mode    string        `xml:"mode,attr"`
-				Bridge  string        `xml:"bridge,attr"`
-				Dev     string        `xml:"dev,attr"`
-				Network string        `xml:"network,attr"`
-				Address XMLPCIAddress `xml:"address"`
+				Mode      string        `xml:"mode,attr"`
+				Bridge    string        `xml:"bridge,attr"`
+				Dev       string        `xml:"dev,attr"`
+				Network   string        `xml:"network,attr"`
+				PortGroup string        `xml:"portgroup,attr"`
+				Address   XMLPCIAddress `xml:"address"`
 			} `xml:"source"`
 			Managed string `xml:"managed,attr"`
 			Model   struct {

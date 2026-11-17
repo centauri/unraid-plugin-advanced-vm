@@ -6601,3 +6601,115 @@ test("editing a shared schedule keeps unavailable members and distinguishes dupl
     .poll(() => settings.backupSchedules.map((s: any) => s.vmId))
     .toEqual([uuid, missing, twin]);
 });
+
+test("central pools, bridges and VLANs open the matching VM device", async ({
+  page,
+}) => {
+  const fixture = JSON.parse(
+    fs.readFileSync(
+      "tests/fixtures/unraid-7.3.4/resource-overview.json",
+      "utf8",
+    ),
+  );
+  const lab = process.env.AVM_RESOURCE_FIXTURE_DIR;
+  const report = lab
+    ? JSON.parse(fs.readFileSync(lab + "/resources.json", "utf8"))
+    : fixture.resources;
+  const vmList = lab
+    ? JSON.parse(fs.readFileSync(lab + "/vms.json", "utf8"))
+    : fixture.vms;
+  let reads = 0,
+    fail = false,
+    dropVM = false;
+  await page.route("**/api.php*", async (route) => {
+    const req = route.request();
+    expect(req.method()).toBe("GET");
+    const res = new URL(req.url()).searchParams.get("resource");
+    if (res === "resource-overview") {
+      reads++;
+      if (fail)
+        return route.fulfill({
+          status: 503,
+          json: { error: "Inventory temporarily unavailable" },
+        });
+      return route.fulfill({ json: report });
+    }
+    if (res === "vms") return route.fulfill({ json: dropVM ? [] : vmList });
+    return route.fallback();
+  });
+  await page.reload();
+  const b = (name: string) => page.getByRole("button", { name, exact: true });
+  await b("Storage and network").click();
+  const menu = page.getByRole("navigation", {
+    name: "Pools, bridges and VLANs",
+  });
+  const pick = async (name: string) =>
+    menu.getByRole("button", { name: new RegExp("^" + name + " ") }).click();
+  const detail = page.locator(".avm-resource-detail");
+  const device = page.locator(".avm-section-choice[aria-current=true]");
+  await pick("/mnt/data-pool");
+  await expect(
+    detail.getByRole("heading", { name: "resource-alpha" }),
+  ).toBeVisible();
+  await expect(
+    detail.getByRole("heading", { name: "resource-beta" }),
+  ).toBeVisible();
+  await expect(
+    detail.getByText("/mnt/data-pool/domains/next.raw", { exact: true }),
+  ).toBeVisible();
+  await expect(detail.getByText("Free space", { exact: false })).toBeVisible();
+  await page
+    .locator("#avm-root")
+    .screenshot({ path: "dist/resource-overview-pool.png" });
+  await detail.getByRole("button", { name: "Backing image · sda" }).click();
+  await expect(device).toContainText("sda");
+  await expect(
+    page.getByRole("heading", { name: "resource-alpha", exact: true }),
+  ).toBeVisible();
+  await b("Back to storage and network").click();
+  await expect(
+    menu.getByRole("button", { name: /^\/mnt\/data-pool / }),
+  ).toHaveAttribute("aria-current", "true");
+  await pick("VLAN 23 · br-two");
+  await expect(detail.getByText("Saved only")).toBeVisible();
+  await pick("VLAN 23 · br-one");
+  await expect(detail.getByText("Active only")).toBeVisible();
+  await page
+    .locator("#avm-root")
+    .screenshot({ path: "dist/resource-overview-vlan.png" });
+  await detail
+    .getByRole("button", { name: "Network adapter · 52:54:00:97:00:01" })
+    .click();
+  await expect(device).toContainText("52:54:00:97:00:01");
+  await b("Back to storage and network").click();
+  await pick("br-vlan");
+  await expect(
+    detail.getByRole("heading", { name: "resource-beta" }),
+  ).toBeVisible();
+  await pick("br-idle");
+  await expect(
+    detail.getByText("No VM devices reference this resource."),
+  ).toBeVisible();
+  fail = true;
+  await b("Refresh inventory").click();
+  await expect(
+    page.getByText(/Host resource inventory unavailable/),
+  ).toBeVisible();
+  await expect(menu).toHaveCount(0);
+  fail = false;
+  await b("Refresh inventory").click();
+  await pick("VLAN 77 · bond0");
+  dropVM = true;
+  await detail.getByRole("button", { name: /Network adapter/ }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "VM unavailable" }),
+  ).toBeVisible();
+  await expect(menu).toBeVisible();
+  expect(reads).toBe(5);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+});

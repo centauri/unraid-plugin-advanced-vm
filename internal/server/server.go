@@ -30,7 +30,7 @@ import (
 	"unraid-advanced-vm/internal/virt"
 )
 
-const BuildVersion = "2026.11.17i-beta"
+const BuildVersion = "2026.11.17j-beta"
 
 type API struct {
 	overviewSlot chan struct{}
@@ -244,7 +244,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(w, 200, pools)
 			return
 		}
-		if resource == "usb" || resource == "metric-range" || resource == "guest-details" || resource == "guest-capacity" || resource == "hardware" || resource == "console" || resource == "history-status" {
+		if resource == "resource-overview" || resource == "usb" || resource == "metric-range" || resource == "guest-details" || resource == "guest-capacity" || resource == "hardware" || resource == "console" || resource == "history-status" {
 			select {
 			case a.readSlots <- struct{}{}:
 				defer func() { <-a.readSlots }()
@@ -254,7 +254,11 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			var value any
 			var err error
-			if resource == "usb" {
+			if resource == "resource-overview" {
+				ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
+				defer cancel()
+				value, err = a.Virt.ResourceOverview(ctx)
+			} else if resource == "usb" {
 				value, err = a.Virt.USBInventory(r.Context())
 			} else if resource == "history-status" {
 				value = a.Collector.FlushStatus(r.Context())

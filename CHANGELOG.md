@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.11.17j — Central storage and network overview
+
+Select a local pool, bridge or VLAN to see its VMs and device attachments. The overview distinguishes current use from the saved configuration, shows empty resources and links directly to the matching VM device.
+
 ## 2026.11.17i — Shared backup schedules
 
 Select multiple VMs in one named backup schedule. Each selected VM links back to the same schedule in Backups and Automation. The scheduler backs up members in sequence and checks each VM’s own downtime and retention rules.

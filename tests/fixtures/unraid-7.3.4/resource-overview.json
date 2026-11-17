@@ -1,0 +1,418 @@
+{
+  "resources": {
+    "at": "2026-11-17T17:28:53.583850341Z",
+    "resources": [
+      {
+        "kind": "bridge",
+        "name": "br-idle",
+        "uses": []
+      },
+      {
+        "kind": "bridge",
+        "name": "br-one",
+        "uses": [
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "resource-alpha",
+            "kind": "nic",
+            "device": "52:54:00:97:00:01",
+            "source": "br-one",
+            "live": true,
+            "saved": false
+          }
+        ]
+      },
+      {
+        "kind": "bridge",
+        "name": "br-two",
+        "uses": [
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "resource-alpha",
+            "kind": "nic",
+            "device": "52:54:00:97:00:01",
+            "source": "br-two",
+            "live": false,
+            "saved": true
+          }
+        ]
+      },
+      {
+        "kind": "bridge",
+        "name": "br-vlan",
+        "uses": [
+          {
+            "vmId": "92222222-dddd-4444-aaaa-222222222222",
+            "vmName": "resource-beta",
+            "kind": "nic",
+            "device": "52:54:00:97:00:02",
+            "source": "br-vlan",
+            "live": false,
+            "saved": true
+          }
+        ]
+      },
+      {
+        "kind": "pool",
+        "name": "/mnt/data-pool",
+        "filesystem": "btrfs",
+        "space": {
+          "total": 536870912,
+          "available": 451936256
+        },
+        "uses": [
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "resource-alpha",
+            "kind": "backing",
+            "device": "sda",
+            "source": "/mnt/data-pool/domains/base.raw",
+            "live": true,
+            "saved": false
+          },
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "resource-alpha",
+            "kind": "disk",
+            "device": "sda",
+            "source": "/mnt/data-pool/domains/next.raw",
+            "live": false,
+            "saved": true
+          },
+          {
+            "vmId": "92222222-dddd-4444-aaaa-222222222222",
+            "vmName": "resource-beta",
+            "kind": "disk",
+            "device": "sda",
+            "source": "/mnt/data-pool/domains/base.raw",
+            "live": false,
+            "saved": true
+          }
+        ]
+      },
+      {
+        "kind": "pool",
+        "name": "/mnt/ssd-pool",
+        "filesystem": "btrfs",
+        "space": {
+          "total": 4294967296,
+          "available": 3740069888
+        },
+        "uses": [
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "resource-alpha",
+            "kind": "disk",
+            "device": "sda",
+            "source": "/mnt/ssd-pool/domains/overlay.qcow2",
+            "live": true,
+            "saved": false
+          },
+          {
+            "vmId": "92222222-dddd-4444-aaaa-222222222222",
+            "vmName": "resource-beta",
+            "kind": "cdrom",
+            "device": "sdb",
+            "source": "/mnt/ssd-pool/domains/utility.iso",
+            "live": false,
+            "saved": true
+          }
+        ]
+      },
+      {
+        "kind": "vlan",
+        "name": "bond0",
+        "vlan": 77,
+        "uses": [
+          {
+            "vmId": "92222222-dddd-4444-aaaa-222222222222",
+            "vmName": "resource-beta",
+            "kind": "nic",
+            "device": "52:54:00:97:00:02",
+            "source": "br-vlan",
+            "live": false,
+            "saved": true
+          }
+        ]
+      },
+      {
+        "kind": "vlan",
+        "name": "br-one",
+        "vlan": 1,
+        "uses": []
+      },
+      {
+        "kind": "vlan",
+        "name": "br-one",
+        "vlan": 23,
+        "uses": [
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "resource-alpha",
+            "kind": "nic",
+            "device": "52:54:00:97:00:01",
+            "source": "br-one",
+            "live": true,
+            "saved": false
+          }
+        ]
+      },
+      {
+        "kind": "vlan",
+        "name": "br-two",
+        "vlan": 1,
+        "uses": []
+      },
+      {
+        "kind": "vlan",
+        "name": "br-two",
+        "vlan": 23,
+        "uses": [
+          {
+            "vmId": "91111111-dddd-4444-aaaa-111111111111",
+            "vmName": "resource-alpha",
+            "kind": "nic",
+            "device": "52:54:00:97:00:01",
+            "source": "br-two",
+            "live": false,
+            "saved": true
+          }
+        ]
+      },
+      {
+        "kind": "vlan",
+        "name": "br-two",
+        "vlan": 303,
+        "uses": []
+      }
+    ],
+    "warnings": []
+  },
+  "vms": [
+    {
+      "uuid": "91111111-dddd-4444-aaaa-111111111111",
+      "name": "resource-alpha",
+      "state": "paused",
+      "saved": {
+        "controllers": [
+          {
+            "id": "usb:0",
+            "bus": "usb",
+            "model": "qemu-xhci"
+          },
+          {
+            "id": "sata:0",
+            "bus": "sata"
+          },
+          {
+            "id": "pci:0",
+            "bus": "pci",
+            "model": "pcie-root"
+          },
+          {
+            "id": "pci:1",
+            "bus": "pci",
+            "model": "pcie-root-port"
+          },
+          {
+            "id": "pci:2",
+            "bus": "pci",
+            "model": "pcie-root-port"
+          },
+          {
+            "id": "pci:3",
+            "bus": "pci",
+            "model": "pcie-root-port"
+          },
+          {
+            "id": "pci:4",
+            "bus": "pci",
+            "model": "pcie-root-port"
+          }
+        ],
+        "vcpus": 1,
+        "maxVcpus": 1,
+        "memoryKiB": 131072,
+        "maxMemoryKiB": 131072,
+        "disks": [
+          {
+            "controller": "sata:0",
+            "target": "sda",
+            "source": "/mnt/data-pool/domains/next.raw",
+            "format": "raw",
+            "bus": "sata",
+            "readOnly": false,
+            "backing": false,
+            "capacity": 0
+          }
+        ],
+        "nics": [
+          {
+            "bridgePort": {
+              "vlan": 23
+            },
+            "mac": "52:54:00:97:00:01",
+            "bridge": "br-two",
+            "model": "virtio",
+            "link": "up",
+            "type": "bridge"
+          }
+        ],
+        "machine": "pc-q35-10.2"
+      },
+      "active": {
+        "controllers": [
+          {
+            "id": "usb:0",
+            "bus": "usb",
+            "model": "qemu-xhci"
+          },
+          {
+            "id": "sata:0",
+            "bus": "sata"
+          },
+          {
+            "id": "pci:0",
+            "bus": "pci",
+            "model": "pcie-root"
+          },
+          {
+            "id": "pci:1",
+            "bus": "pci",
+            "model": "pcie-root-port"
+          },
+          {
+            "id": "pci:2",
+            "bus": "pci",
+            "model": "pcie-root-port"
+          },
+          {
+            "id": "pci:3",
+            "bus": "pci",
+            "model": "pcie-root-port"
+          },
+          {
+            "id": "pci:4",
+            "bus": "pci",
+            "model": "pcie-root-port"
+          }
+        ],
+        "vcpus": 1,
+        "maxVcpus": 1,
+        "memoryKiB": 131072,
+        "maxMemoryKiB": 131072,
+        "disks": [
+          {
+            "controller": "sata:0",
+            "target": "sda",
+            "source": "/mnt/ssd-pool/domains/overlay.qcow2",
+            "format": "qcow2",
+            "bus": "sata",
+            "readOnly": false,
+            "backing": true,
+            "capacity": 8388608
+          }
+        ],
+        "nics": [
+          {
+            "bridgePort": {
+              "vlan": 23,
+              "tap": "vnet0"
+            },
+            "mac": "52:54:00:97:00:01",
+            "bridge": "br-one",
+            "model": "virtio",
+            "link": "up",
+            "type": "bridge"
+          }
+        ],
+        "machine": "pc-q35-10.2"
+      },
+      "capabilities": {}
+    },
+    {
+      "uuid": "92222222-dddd-4444-aaaa-222222222222",
+      "name": "resource-beta",
+      "state": "shut off",
+      "saved": {
+        "controllers": [
+          {
+            "id": "usb:0",
+            "bus": "usb",
+            "model": "qemu-xhci"
+          },
+          {
+            "id": "sata:0",
+            "bus": "sata"
+          },
+          {
+            "id": "pci:0",
+            "bus": "pci",
+            "model": "pcie-root"
+          },
+          {
+            "id": "pci:1",
+            "bus": "pci",
+            "model": "pcie-root-port"
+          },
+          {
+            "id": "pci:2",
+            "bus": "pci",
+            "model": "pcie-root-port"
+          },
+          {
+            "id": "pci:3",
+            "bus": "pci",
+            "model": "pcie-root-port"
+          },
+          {
+            "id": "pci:4",
+            "bus": "pci",
+            "model": "pcie-root-port"
+          }
+        ],
+        "optical": [
+          {
+            "controller": "sata:0",
+            "position": "0:0:1",
+            "target": "sdb",
+            "source": "/mnt/ssd-pool/domains/utility.iso",
+            "bus": "sata",
+            "supported": true
+          }
+        ],
+        "vcpus": 1,
+        "maxVcpus": 1,
+        "memoryKiB": 131072,
+        "maxMemoryKiB": 131072,
+        "disks": [
+          {
+            "controller": "sata:0",
+            "target": "sda",
+            "source": "/mnt/data-pool/domains/base.raw",
+            "format": "raw",
+            "bus": "sata",
+            "readOnly": false,
+            "backing": false,
+            "capacity": 0
+          }
+        ],
+        "nics": [
+          {
+            "bridgePort": {
+              "vlan": 0
+            },
+            "mac": "52:54:00:97:00:02",
+            "bridge": "br-vlan",
+            "model": "virtio",
+            "link": "up",
+            "type": "bridge"
+          }
+        ],
+        "machine": "pc-q35-10.2"
+      },
+      "active": null,
+      "capabilities": {}
+    }
+  ]
+}

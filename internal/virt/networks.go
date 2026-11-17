@@ -118,6 +118,8 @@ func networkAt(ctx context.Context, root string) (model.Networks, error) {
 			dev.LinkIndex, _ = strconv.Atoi(raw)
 		}
 		if masterErr == nil {
+			_, tapErr := os.Stat(filepath.Join(path, "tun_flags"))
+			dev.Tap = tapErr == nil
 			if master, e := os.Readlink(filepath.Join(path, "master")); e == nil {
 				dev.Master = filepath.Base(master)
 			}

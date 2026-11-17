@@ -8,6 +8,8 @@ This repository includes native PHP pages, a TypeScript interface and a static G
 
 In **VM → Storage**, select a disk or controller to disconnect, move or remove it. **VM → Overview → Pending changes** shows which saved settings take effect at the next full start. Create a Linux or Windows installer VM from the main overview, clone a supported stopped VM or boot-test an isolated recovery copy. [Storage](docs/DISKS.md) · [Provisioning](docs/PROVISIONING.md) · [Boot testing](docs/RECOVERY.md)
 
+Open **Storage and network** to see which VMs use a local pool, bridge or VLAN. Select a device to open it in the VM, then return to the same resource. [Reading the host inventory](docs/RESOURCE_OVERVIEW.md)
+
 Choose a managed recovery point in the stopped VM’s **Snapshots** tab. The review identifies the selected point and the new point that preserves the VM’s previous disk contents. The VM stays stopped after restore. The same tab controls snapshot timing, weekdays, timezone and keep count. [Snapshot restore and rotation](docs/SNAPSHOTS.md)
 
 Use **VM → Backups → Backup downtime** to grant or revoke permission for graceful shutdown during full backups. From **Backups**, stage a complete set with the original UUID, then review registration in **Tasks**. Supported BIOS live sets can be staged as isolated recovery VMs. Enable optional native protection task notifications under **Settings → Notifications**. [Backup recovery](docs/BACKUPS.md) · [Notification delivery](docs/OPERATIONS.md)

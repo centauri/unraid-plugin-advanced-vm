@@ -71,6 +71,7 @@ type Disk struct {
 	ChainKnown   bool     `json:"chainKnown"`
 }
 type NetworkInterface struct {
+	Tap         bool   `json:"-"`
 	LinkIndex   int    `json:"-"`
 	Master      string `json:"master,omitempty"`
 	Filtering   bool   `json:"filtering,omitempty"`

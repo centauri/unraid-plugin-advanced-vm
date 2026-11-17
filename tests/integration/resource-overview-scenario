@@ -1,0 +1,78 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Runs only inside the disposable, network-isolated kernel with two virtual data devices.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* && -z $(ip route show default) ]]
+[[ -z $(virsh list --all --uuid) && $(findmnt -n -T /mnt/ssd-pool -o SOURCE) == /dev/vdb && $(blockdev --getsize64 /dev/vdc) == 536870912 ]]
+trap 'echo "RESOURCE_TEST_FAILURE $LINENO"; cat /run/resources.json 2>/dev/null | head -c 2400' ERR
+mkdir /mnt/data-pool
+mount -t btrfs /dev/vdc /mnt/data-pool
+mkdir /mnt/data-pool/domains
+for br in br-one br-two br-vlan br-idle;do ip link add "$br" type bridge;ip link set "$br" up;done
+ip link set br-one type bridge vlan_filtering 1
+ip link set br-two type bridge vlan_filtering 1
+bridge vlan add dev br-two vid 303 self
+ip link add link bond0 name bond0.77 type vlan id 77
+ip link set bond0.77 master br-vlan
+ip link set bond0.77 up
+data=/mnt/data-pool/domains
+ssd=/mnt/ssd-pool/domains
+truncate -s 8M "$data/base.raw"
+qemu-img create -q -f qcow2 -F raw -b "$data/base.raw" "$ssd/overlay.qcow2"
+truncate -s 2M "$data/next.raw"
+truncate -s 1M "$ssd/utility.iso"
+active_id=91111111-dddd-4444-aaaa-111111111111
+saved_id=92222222-dddd-4444-aaaa-222222222222
+define(){
+  local name=$1 id=$2 path=$3 format=$4 bridge=$5 tag=$6 extra=$7 vlan=""
+  if [[ -n $tag ]];then vlan="<vlan><tag id='$tag'/></vlan>";fi
+  cat >/run/resource-domain.xml <<XML
+<domain type='kvm'><name>$name</name><uuid>$id</uuid><memory unit='MiB'>128</memory><vcpu>1</vcpu><os><type arch='x86_64' machine='q35'>hvm</type></os><devices>
+<disk type='file' device='disk'><driver name='qemu' type='$format'/><source file='$path'/><target dev='sda' bus='sata'/></disk>
+<interface type='bridge'><mac address='52:54:00:97:00:0${id:1:1}'/><source bridge='$bridge'/>$vlan<model type='virtio'/></interface>$extra</devices></domain>
+XML
+  virsh define --validate /run/resource-domain.xml
+}
+define resource-alpha "$active_id" "$ssd/overlay.qcow2" qcow2 br-one 23 ""
+virsh start --paused "$active_id"
+define resource-alpha "$active_id" "$data/next.raw" raw br-two 23 ""
+define resource-beta "$saved_id" "$data/base.raw" raw br-vlan "" "<disk type='file' device='cdrom'><driver name='qemu' type='raw'/><source file='$ssd/utility.iso'/><target dev='sdb' bus='sata'/><readonly/></disk>"
+snapshot(){
+ virsh dumpxml "$active_id"; virsh dumpxml "$active_id" --inactive; virsh dumpxml "$saved_id" --inactive
+ sha256sum "$data/"* "$ssd/overlay.qcow2" "$ssd/utility.iso" /boot/config/plugins/unraid-advanced-vm/settings.json
+}
+snapshot >/run/before
+get(){ curl -fsS --max-time 32 --unix-socket /run/unraid-advanced-vm/api.sock "http://localhost/v1?resource=$1"; }
+get tasks >/run/jobs
+get resource-overview >/run/resources.json
+jq -e --arg a "$active_id" --arg b "$saved_id" '
+ def rows($kind;$name;$tag): .resources[] | select(.kind==$kind and .name==$name and (.vlan//0)==$tag) | .uses;
+ def containsUse($id;$kind;$live;$saved): any(.[]; .vmId==$id and .kind==$kind and .live==$live and .saved==$saved);
+ .warnings==[] and
+ (rows("pool";"/mnt/ssd-pool";0) | length==2 and containsUse($a;"disk";true;false) and containsUse($b;"cdrom";false;true)) and
+ (rows("pool";"/mnt/data-pool";0) | length==3 and containsUse($a;"backing";true;false) and containsUse($a;"disk";false;true) and containsUse($b;"disk";false;true)) and
+ (rows("bridge";"br-one";0) | length==1 and containsUse($a;"nic";true;false)) and
+ (rows("bridge";"br-two";0) | length==1 and containsUse($a;"nic";false;true)) and
+ (rows("vlan";"br-one";23) | length==1 and containsUse($a;"nic";true;false)) and
+ (rows("vlan";"br-two";23) | length==1 and containsUse($a;"nic";false;true)) and
+ (rows("vlan";"bond0";77) | length==1 and containsUse($b;"nic";false;true)) and
+ (rows("vlan";"br-two";303) | length==0) and
+ (rows("bridge";"br-idle";0) | length==0) and
+ all(.resources[]|select(.kind=="pool");.space.available>0 and .space.total>=.space.available)
+' /run/resources.json
+# The live tap can change independently of libvirt. The saved network stays the same.
+tap=$(virsh domiflist "$active_id" | awk '$3=="br-one"{print $1}')
+[[ -n $tap ]]
+bridge vlan del dev "$tap" vid 23
+bridge vlan add dev "$tap" vid 42 pvid untagged
+get resource-overview | jq -e --arg a "$active_id" '
+ any(.resources[];.kind=="vlan" and .name=="br-one" and .vlan==42 and any(.uses[];.vmId==$a and .live)) and
+ all(.resources[]|select(.kind=="vlan" and .name=="br-one" and .vlan==23);all(.uses[];.live==false))'
+snapshot >/run/after
+cmp /run/before /run/after
+get tasks | cmp /run/jobs -
+get vms | jq -c 'map({uuid,name,state,saved,active,capabilities:{}})' >/run/resource-vms.json
+echo "RESOURCE_VMS $(base64 -w0 /run/resource-vms.json)"
+echo "RESOURCE_DATA $(base64 -w0 /run/resources.json)"
+echo "VERIFIED Two pools, overlay and base, mounted media, live and saved NICs, duplicate VLAN IDs, VLAN uplink, external tap change and unused bridge. No VM, disk, job or settings change from inventory."

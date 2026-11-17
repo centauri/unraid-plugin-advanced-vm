@@ -16,6 +16,7 @@ import { automationView } from "./automation";
 import { templatesView } from "./templates";
 import { downtimeEditor, retentionEditor } from "./retention";
 import { scheduleEditor } from "./schedules";
+import { resourceOverview } from "./resource-overview";
 import { backupScheduler } from "./backup-scheduler";
 import { backupView } from "./backups";
 import { snapshotView } from "./snapshots";
@@ -50,6 +51,7 @@ let selected: VM | undefined;
 let view = boot.view || "Overview";
 let tab = "Overview";
 let hardwareSection = "Processor";
+const resourceSelection = { key: "" };
 let deviceSelection = { vm: "", Storage: "", Network: "" };
 const templateSelection = { key: "" },
   transferSelection = { key: "" };
@@ -115,6 +117,7 @@ function renderNav() {
   nav.replaceChildren();
   for (const name of [
     "Overview",
+    "Storage and network",
     "Templates",
     "Import / Export",
     "Backups",
@@ -160,6 +163,28 @@ function render() {
   switch (view) {
     case "Overview":
       renderOverview();
+      break;
+    case "Storage and network":
+      content.append(resourceOverview(resourceSelection, (id, area, key) => void action(async () => {
+        const current: VM[] = await api("vms");
+        if (selected || view !== "Storage and network") return;
+        const vm = current.find(x => x.uuid.toLowerCase() === id);
+        if (!vm || vm.error) throw Error(t("VM unavailable"));
+        const deviceKeys = [vm.active, vm.saved].flatMap(d => d ? [
+          ...(d.disks || []).map(x => "disk:" + x.target),
+          ...(d.optical || []).map(x => "optical:" + x.target),
+          ...(d.otherStorage || []).map(x => "other:" + x.target),
+          ...(d.nics || []).map(x => "nic:" + x.mac),
+        ] : []);
+        const match = deviceKeys.find(k => (area === "Network" ? k.toLowerCase() : k) === key);
+        if (!match) throw Error(t("The device has changed. Refresh the resource overview."));
+        vms = current;
+        selected = vm;
+        tab = area;
+        deviceSelection = { vm: vm.uuid, Storage: "", Network: "" };
+        deviceSelection[area] = match;
+        render();
+      })));
       break;
     case "Settings":
       renderSettings();
@@ -416,7 +441,7 @@ function backupWorkspace(vm?: VM) {
 function renderVM(vm: VM) {
   const top = el("div", "", "avm-toolbar");
   top.append(
-    button("Back to overview", () => {
+    button(view==="Storage and network" ? "Back to storage and network" : "Back to overview", () => {
       selected = undefined;
       render();
     }),

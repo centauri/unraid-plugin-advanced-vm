@@ -38,7 +38,7 @@ manager=/usr/local/emhttp/plugins/dynamix.plugin.manager/scripts/plugin
 install(){ "$manager" install /lab/unraid-advanced-vm.plg >/run/install.log 2>&1 || { tail -20 /run/install.log;return 1; }; }
 api(){ curl -fsS --max-time 10 --unix-socket /run/unraid-advanced-vm/api.sock "http://localhost/v1?resource=$1"; }
 install;for i in {1..50};do [[ -S /run/unraid-advanced-vm/api.sock ]] && break;sleep .2;done
-api status|jq -e '(.version=="2026.11.17i-beta") and .compatible and .platform.serviceSupported'
+api status|jq -e '(.version=="2026.11.17j-beta") and .compatible and .platform.serviceSupported'
 php -l "$avm/api.php"
 disk=/mnt/ssd-pool/compat/fixture.raw; truncate -s 4M "$disk";echo 'compatibility test'|dd of="$disk" conv=notrunc status=none
 before=$(sha256sum "$disk")

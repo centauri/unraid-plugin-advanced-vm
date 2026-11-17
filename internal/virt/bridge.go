@@ -26,6 +26,15 @@ type portChild struct {
 	Inner   string     `xml:",innerxml"`
 }
 
+type bridgeVLANPort struct {
+	Name  string `json:"ifname"`
+	VLANs []struct {
+		ID    int      `json:"vlan"`
+		End   int      `json:"vlanEnd"`
+		Flags []string `json:"flags"`
+	} `json:"vlans"`
+}
+
 func simpleBridgePort(dev deviceXML) (*model.BridgePort, error) {
 	n := dev.node
 	if n.Type != "bridge" || !slices.Contains([]string{"virtio", "virtio-net", "e1000", "e1000e"}, n.AdapterModel.Type) {
@@ -243,14 +252,7 @@ func (c *Client) verifyPort(ctx context.Context, s bridgeState, n model.NIC) err
 	if e != nil {
 		return e
 	}
-	var ports []struct {
-		Name  string `json:"ifname"`
-		VLANs []struct {
-			ID    int      `json:"vlan"`
-			End   int      `json:"vlanEnd"`
-			Flags []string `json:"flags"`
-		} `json:"vlans"`
-	}
+	var ports []bridgeVLANPort
 	if e = json.Unmarshal(raw, &ports); e != nil {
 		return e
 	}

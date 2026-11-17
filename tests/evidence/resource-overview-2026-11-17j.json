@@ -1,0 +1,11 @@
+{
+  "version": "2026.11.17j",
+  "packageSHA256": "29e3b1ab021812168fa89538da749c9e42f50e377ac83da6d61edc484e92fb6d",
+  "platform": "Disposable Unraid 7.3.4 KVM host with two virtual Btrfs pools, isolated Linux networking, a private libvirt registry and two synthetic guests.",
+  "scenario": "tests/integration/resource-overview-scenario",
+  "storage": "The active paused guest used a QCOW2 overlay on ssd-pool and a RAW backing file on data-pool. Its saved configuration pointed at a different RAW image on data-pool. The stopped guest referenced the shared base and had an optical image on ssd-pool. Both pools returned capacity.",
+  "network": "VLAN 23 on br-one and br-two produced separate active and saved references. The stopped guest's bridge with a VLAN 77 uplink resolved to bond0. The unused bridge and VLAN were listed. Changing the active tap from VLAN 23 to 42 outside libvirt was visible on the next read.",
+  "integrity": "Active and saved VM XML, image and settings checksums, and the task list matched before and after inventory reads. The simulator powered off and its generated storage was removed. The designated production VM configuration, snapshot catalogue and disk chain matched the separate read-only baseline.",
+  "browser": "99 Chromium tests passed. The resource overview test used inventory and VM responses captured from the installed simulator package. It covered disk and adapter navigation, return selection, live versus saved use, duplicate VLAN numbers across bridges, an unused bridge, a missing VM, refresh errors, narrow layout and GET-only requests.",
+  "package": "Two local builds had identical SHA-256 digests. Go race tests, vet, TypeScript, locale, package and PHP gateway checks passed."
+}
