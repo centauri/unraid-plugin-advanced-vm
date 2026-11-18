@@ -65,6 +65,9 @@ func (c *Coordinator) repository(path string) (*Repository, error) {
 func (c *Coordinator) SupportsReadOnly(kind string) bool                   { return kind == "backup.verify" }
 func (c *Coordinator) VM(ctx context.Context, id string) (model.VM, error) { return c.Virt.VM(ctx, id) }
 func (c *Coordinator) Preview(ctx context.Context, ch model.Change) (model.Plan, error) {
+	if ch.LinkState != "" && ch.Kind != "nic.attach" {
+		return model.Plan{}, errors.New("Link state is only accepted when adding an adapter.")
+	}
 	if incrementalAction(ch.Kind) {
 		return c.reviewIncremental(ctx, ch, model.ID())
 	}

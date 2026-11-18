@@ -117,6 +117,8 @@ export type Bandwidth = {
   floor: number;
 };
 export type NIC = {
+  reconnectable?: boolean;
+  reconnectReason?: string;
   sourceEditReason?: string;
   bridgePort?: { vlan: number; tap?: string };
   hostDevice?: string;
@@ -147,6 +149,7 @@ export type Networks = {
   }[];
 };
 export type Change = {
+  linkState?: "up" | "down";
   capacityMiB?: number;
   networkType?: "bridge" | "direct";
   accessVLAN?: number;

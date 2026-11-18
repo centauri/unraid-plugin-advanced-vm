@@ -44,13 +44,13 @@ func (e *Engine) runWorkflow(ctx context.Context, j model.Job, b CheckpointedWor
 	if fault != nil {
 		return
 	}
-	if j.Plan.Change.Kind == "nic.bridge" {
-		if code == "BRIDGE_PARTIAL" && err != nil && j.Plan.Change.Mode == "both" {
+	if j.Plan.Change.Kind == "nic.bridge" || j.Plan.Change.Kind == "nic.reconnect" {
+		if (code == "BRIDGE_PARTIAL" || code == "NETWORK_PARTIAL") && err != nil && j.Plan.Change.Mode == "both" {
 			j.LiveVerified = true
 			e.record(&j, "partial", j.Stage, code, message)
 			return
 		}
-		if code == "BRIDGE_VERIFIED" && err == nil {
+		if (code == "BRIDGE_VERIFIED" || code == "NETWORK_RECONNECTED") && err == nil {
 			j.LiveVerified = j.Plan.Change.Mode != "config"
 			j.SavedVerified = j.Plan.Change.Mode != "live"
 			e.record(&j, "succeeded", "complete", code, message)

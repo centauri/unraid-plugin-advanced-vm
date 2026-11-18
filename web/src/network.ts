@@ -76,6 +76,7 @@ export function networkEditor(
     both: "Apply live and save",
     config: "Save for next full stop/start",
   };
+  if (attach && modes.includes("both")) mode.value = "both";
   if (!attach) {
     modeLabels.live = "Remove from the running VM only";
     modeLabels.both = "Remove live and from the saved configuration";
@@ -99,6 +100,9 @@ export function networkEditor(
       "avm-field-help",
     ),
   );
+  const connected = el("input");
+  connected.type = "checkbox";
+  connected.checked = true;
   const connection = el("p"),
     impact = el("p", "", "avm-guidance avm-blocked");
   const hint = el("p"),
@@ -124,6 +128,13 @@ export function networkEditor(
               networkType:
                 n.type === "direct" ? ("direct" as const) : ("bridge" as const),
               ...(n.bridgePort?.vlan ? { accessVLAN: n.bridgePort.vlan } : {}),
+            }
+          : {}),
+        ...(attach
+          ? {
+              linkState: connected.checked
+                ? ("up" as const)
+                : ("down" as const),
             }
           : {}),
         ...(attach && destination()?.direct && !destination()?.bridge
@@ -169,7 +180,8 @@ export function networkEditor(
       ];
       if (change.accessVLAN)
         rows.push(["Access VLAN", String(change.accessVLAN)]);
-      if (attach) rows.push(["Link state", t("down")]);
+      if (attach)
+        rows.push(["Link state", t(connected.checked ? "up" : "down")]);
       for (const [name, value] of rows) {
         const row = el("tr");
         row.append(el("th", t(name)), el("td", value));
@@ -189,7 +201,9 @@ export function networkEditor(
           "p",
           attach
             ? t(
-                "The adapter starts with its link down. Configure the guest before enabling connectivity.",
+                connected.checked
+                  ? "Connect the adapter when it is added. The guest needs the network driver and IP configuration for this network."
+                  : "The adapter is added with its link disconnected. Connect it when the guest is ready.",
               )
             : t(
                 "Removing this adapter can interrupt guest connectivity. Live removal requires guest cooperation.",
@@ -254,10 +268,11 @@ export function networkEditor(
       generate,
       field("Guest PCI address", slot),
       button("Refresh network choices", load),
+      field("Connect adapter", connected),
       el(
         "p",
         t(
-          "The adapter starts with its link down. Configure the guest before enabling connectivity.",
+          "Connect the adapter when it is added. The guest needs the network driver and IP configuration for this network.",
         ),
       ),
     );
@@ -280,6 +295,10 @@ export function networkEditor(
   if (!enabled)
     controls.append(el("p", t("VM changes are disabled in Settings")));
   controls.append(review, preview);
+  connected.addEventListener("change", () => {
+    invalidate();
+    choose();
+  });
   function invalidate() {
     generation++;
     preview.replaceChildren();

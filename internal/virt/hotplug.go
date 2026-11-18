@@ -15,7 +15,7 @@ import (
 )
 
 func ResourceAction(kind string) bool {
-	return usbAction(kind) || StorageEdit(kind) || storageAddition(kind) || kind == "nic.bridge" || savedHardwareAction(kind) || kind == "resource.prepare" || kind == "cpu.hotplug" || kind == "memory.hotplug"
+	return usbAction(kind) || StorageEdit(kind) || storageAddition(kind) || kind == "nic.reconnect" || kind == "nic.bridge" || savedHardwareAction(kind) || kind == "resource.prepare" || kind == "cpu.hotplug" || kind == "memory.hotplug"
 }
 
 type guestUnits struct {
@@ -116,6 +116,9 @@ func (c *Client) ReviewResource(ctx context.Context, ch model.Change, id string)
 	}
 	if storageAddition(ch.Kind) {
 		return c.reviewStorageAddition(ctx, ch, id)
+	}
+	if ch.Kind == "nic.reconnect" {
+		return c.reviewReconnect(ctx, ch, id)
 	}
 	if ch.Kind == "nic.bridge" {
 		return c.reviewBridge(ctx, ch, id)
@@ -262,6 +265,9 @@ func (c *Client) RunResource(ctx context.Context, p model.Plan, cp func(string) 
 	if storageAddition(p.Change.Kind) {
 		return c.runStorageAddition(ctx, p, cp)
 	}
+	if p.Change.Kind == "nic.reconnect" {
+		return c.runReconnect(ctx, p, cp)
+	}
 	if p.Change.Kind == "nic.bridge" {
 		return c.runBridge(ctx, p, cp)
 	}
@@ -362,6 +368,9 @@ func (c *Client) InspectResource(ctx context.Context, p model.Plan) (map[string]
 	}
 	if storageAddition(p.Change.Kind) {
 		return c.inspectStorageAddition(ctx, p)
+	}
+	if p.Change.Kind == "nic.reconnect" {
+		return c.inspectReconnect(ctx, p)
 	}
 	if p.Change.Kind == "nic.bridge" {
 		return c.inspectBridge(ctx, p)

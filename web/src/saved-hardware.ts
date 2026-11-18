@@ -39,7 +39,9 @@ export function savedMemoryEditor(
   const maximum = input(String(vm.saved.maxMemoryKiB / 1024), "number");
   const limit = Math.min(
     vm.saved.hotplug?.limitKiB ? vm.saved.hotplug.limitKiB / 1024 : 2 ** 30,
-    vm.hostMemoryMiB ? Math.max(vm.hostMemoryMiB, vm.saved.maxMemoryKiB/1024) : 2 ** 30,
+    vm.hostMemoryMiB
+      ? Math.max(vm.hostMemoryMiB, vm.saved.maxMemoryKiB / 1024)
+      : 2 ** 30,
   );
   const blocked = conditions(vm, settings, "memory.assign");
   for (const control of [initial, maximum]) {
@@ -49,8 +51,8 @@ export function savedMemoryEditor(
     control.disabled = !!blocked.length;
   }
   panel.append(
-    capacityField("Startup memory", initial,"MiB"),
-    capacityField("Maximum memory", maximum,"MiB"),
+    capacityField("Startup memory", initial, "MiB"),
+    capacityField("Maximum memory", maximum, "MiB"),
     el(
       "p",
       t(
@@ -115,15 +117,21 @@ export function networkSourceEditor(
   const sourceKey = (n: typeof saved) =>
     n ? (n.type || "") + ":" + (n.bridge || n.hostDevice || "") : "";
   const current = sourceKey(saved || active);
-  const cap = vm.capabilities["nic.bridge"];
+  const cap = vm.capabilities["nic.bridge"],
+    reconnectCap = vm.capabilities["nic.reconnect"];
   const blocked = conditions(
     vm,
     settings,
-    cap?.available ? "nic.bridge" : "nic.source",
+    cap?.available
+      ? "nic.bridge"
+      : reconnectCap?.available
+        ? "nic.reconnect"
+        : "nic.source",
   );
   let inventory: Networks["interfaces"] = [],
     inventoryReason = "",
-    generation = 0;
+    generation = 0,
+    modeTouched = false;
   vlan.min = "1";
   vlan.max = "4094";
   vlan.step = "1";
@@ -149,7 +157,7 @@ export function networkSourceEditor(
   }
   function scopeControls() {
     const to = destination(),
-      liveOK = !!(
+      bridgeLive = !!(
         vm.state === "running" &&
         cap?.available &&
         cap.modes?.includes("live") &&
@@ -161,6 +169,20 @@ export function networkSourceEditor(
             n.name === active.bridgePort?.tap && n.master === active.bridge,
         )
       );
+    const reconnectLive = !!(
+      vm.state === "running" &&
+      reconnectCap?.available &&
+      active?.reconnectable &&
+      (to?.bridge || to?.direct) &&
+      (active.type === "direct" || to?.direct)
+    );
+    const liveOK = bridgeLive || reconnectLive;
+    const reconnectSaved = !!(
+      reconnectLive &&
+      saved?.reconnectable &&
+      saved.address === active?.address &&
+      saved.model === active?.model
+    );
     const savedBridge = !!(
       cap?.available &&
       saved?.bridgePort &&
@@ -177,43 +199,57 @@ export function networkSourceEditor(
     const old = mode.value;
     mode.replaceChildren();
     const modes = [
-      ...(savedOK ? ["config"] : []),
       ...(liveOK ? ["live"] : []),
-      ...(liveOK && savedBridge ? ["both"] : []),
+      ...((bridgeLive && savedBridge) || reconnectSaved ? ["both"] : []),
+      ...(savedOK ? ["config"] : []),
     ];
     for (const v of modes) {
       const opt = el("option", t(modeNames[v]));
       opt.value = v;
       mode.append(opt);
     }
-    if (modes.includes(old)) mode.value = old;
+    if (modeTouched && modes.includes(old)) mode.value = old;
+    else if (modes.includes("both")) mode.value = "both";
     mode.disabled = modes.length < 2;
     vlanField.hidden = !(
-      to?.accessVLAN && (mode.value === "live" ? liveOK : savedBridge)
+      to?.accessVLAN && (mode.value !== "config" ? liveOK : savedBridge)
     );
     help.textContent = t(
       vm.state === "shut off"
         ? "The VM is stopped. Saved network settings apply at its next start."
-        : liveOK
-          ? "A live switch can briefly interrupt traffic. Live-only changes last until the VM stops."
-          : active?.type === "direct" || to?.direct
-            ? "Changing a direct or macvtap connection requires a full VM stop and start."
-            : !active
-              ? "This adapter is absent from the running VM. A full stop and start is required."
-              : "This connection cannot be switched live. Use a full VM stop and start for a supported saved change.",
+        : reconnectLive && mode.value !== "config"
+          ? "The VM keeps running. The adapter is briefly disconnected and reattached with the same MAC and PCI address. The guest must accept unplug and may need to renew its IP address."
+          : bridgeLive
+            ? "A live switch can briefly interrupt traffic. Live-only changes last until the VM stops."
+            : active?.type === "direct" || to?.direct
+              ? active?.reconnectReason ||
+                "This adapter cannot be safely reconnected live. Prepare a supported hotplug port during a full stop/start."
+              : !active
+                ? "This adapter is absent from the running VM. A full stop and start is required."
+                : "This connection cannot be switched live. Use a full VM stop and start for a supported saved change.",
     );
-    if (vm.state === "shut off" && saved?.type === "direct")
-      help.textContent +=
-        " " +
-        t(
-          "Changing a direct or macvtap connection requires a full VM stop and start.",
-        );
+
     if (liveOK && mode.value === "config")
       help.textContent +=
         " " + t("Saved changes take effect at the next full VM start.");
   }
   function change() {
     const [type, name] = choice.value.split(":");
+    if (
+      mode.value !== "config" &&
+      active?.reconnectable &&
+      (active.type === "direct" || type === "direct")
+    )
+      return {
+        kind: "nic.reconnect",
+        vmId: vm.uuid,
+        mode: mode.value,
+        target: mac,
+        value: name || "",
+        extra: "",
+        networkType: type as "direct" | "bridge",
+        accessVLAN: !vlanField.hidden ? Number(vlan.value) : 0,
+      };
     const bridge = !!(
       cap?.available &&
       type === "bridge" &&
@@ -246,8 +282,9 @@ export function networkSourceEditor(
       return [t("Enter an access VLAN from 1 to 4094.")];
     const matches = (n: typeof saved) =>
       sourceKey(n) === choice.value &&
-      (ch.kind !== "nic.bridge" ||
-        (n?.bridgePort?.vlan || 0) === Number(ch.extra));
+      (!["nic.bridge", "nic.reconnect"].includes(ch.kind) ||
+        (n?.bridgePort?.vlan || 0) ===
+          (ch.kind === "nic.reconnect" ? ch.accessVLAN : Number(ch.extra)));
     if (
       (ch.mode === "live" || matches(saved)) &&
       (ch.mode === "config" || matches(active))
@@ -312,6 +349,7 @@ export function networkSourceEditor(
     defaultTag();
   });
   mode.addEventListener("change", () => {
+    modeTouched = true;
     scopeControls();
     defaultTag();
   });
@@ -328,11 +366,15 @@ export function networkSourceEditor(
     panel,
     "Review network change",
     () =>
-      mode.value === "live"
-        ? "Switch live network"
-        : mode.value === "both"
-          ? "Switch live network and save"
-          : "Save network connection",
+      change().kind === "nic.reconnect"
+        ? mode.value === "both"
+          ? "Reconnect live network and save"
+          : "Reconnect live network"
+        : mode.value === "live"
+          ? "Switch live network"
+          : mode.value === "both"
+            ? "Switch live network and save"
+            : "Save network connection",
     change,
     (p) => p.before.change,
     reasons,

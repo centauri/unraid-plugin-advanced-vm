@@ -60,6 +60,13 @@ func (c *Client) attachmentIdentity(ctx context.Context, ch model.Change) (strin
 	return s.attachmentIdentity(ch)
 }
 
+func attachmentLink(ch model.Change) string {
+	if ch.LinkState == "up" {
+		return "up"
+	}
+	return "down"
+}
+
 // The caller validates the MAC, host interface, VLAN and prepared PCI slot.
 func attachmentXML(ch model.Change) string {
 	kind, source := "bridge", fmt.Sprintf(`<source bridge="%s"/>`, ch.Value)
@@ -70,7 +77,7 @@ func attachmentXML(ch model.Change) string {
 	if ch.AccessVLAN != 0 {
 		source += fmt.Sprintf(`<vlan><tag id="%d"/></vlan>`, ch.AccessVLAN)
 	}
-	return fmt.Sprintf(`<interface type="%s"><mac address="%s"/>%s<model type="virtio"/><link state="down"/><address type="pci" domain="0x0000" bus="0x%s" slot="0x%s" function="0x0"/></interface>`, kind, ch.Target, source, ch.Extra[5:7], ch.Extra[8:10])
+	return fmt.Sprintf(`<interface type="%s"><mac address="%s"/>%s<model type="virtio"/><link state="%s"/><address type="pci" domain="0x0000" bus="0x%s" slot="0x%s" function="0x0"/></interface>`, kind, ch.Target, source, attachmentLink(ch), ch.Extra[5:7], ch.Extra[8:10])
 }
 
 func (c *Client) verifyAttachmentPort(ctx context.Context, ch model.Change, n model.NIC) error {

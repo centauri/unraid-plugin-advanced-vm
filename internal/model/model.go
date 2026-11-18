@@ -96,6 +96,8 @@ type BridgePort struct {
 	Tap  string `json:"tap,omitempty"`
 }
 type NIC struct {
+	Reconnectable    bool        `json:"reconnectable"`
+	ReconnectReason  string      `json:"reconnectReason,omitempty"`
 	HostTarget       string      `json:"-"`
 	DirectMode       string      `json:"-"`
 	HasVLAN          bool        `json:"-"`
@@ -231,6 +233,7 @@ func (vm VM) RevisionFor(change Change) string {
 }
 
 type Change struct {
+	LinkState   string `json:"linkState,omitempty"`
 	CapacityMiB int64  `json:"capacityMiB,omitempty"`
 	NetworkType string `json:"networkType,omitempty"`
 	AccessVLAN  int    `json:"accessVLAN,omitempty"`

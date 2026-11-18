@@ -65,7 +65,8 @@ declare -A seen
 while true; do
     for path in /sys/class/net/*; do
         read -r mac <"$path/address" || continue
-        [[ -z ${seen[$mac]:-} ]] || continue
+        read -r index <"$path/ifindex" || continue
+        [[ ${seen[$mac]:-} != "$index" ]] || continue
         case "$mac" in
             52:54:00:42:01:10) subnet=10;;
             52:54:00:42:01:23) subnet=23;;
@@ -75,7 +76,7 @@ while true; do
         nic=${path##*/}
         ip link set "$nic" up
         ip address add "192.0.$subnet.2/24" dev "$nic"
-        seen[$mac]=1
+        seen[$mac]=$index
         echo "GUEST_NIC $mac $nic"
     done
     sleep .25
@@ -86,7 +87,7 @@ chmod 0755 "$guest/init"
 cat >/run/attach-vm.xml <<XML
 <domain type='kvm'><name>Adapter attachment lab</name><uuid>$id</uuid><memory unit='MiB'>384</memory><vcpu>1</vcpu>
 <features><acpi/><apic/></features><os><type arch='x86_64' machine='pc'>hvm</type><kernel>/lab/grow-kernel</kernel><initrd>/lab/attach-initrd</initrd><cmdline>console=ttyS0 rdinit=/init panic=1</cmdline></os>
-<devices><controller type='pci' index='0' model='pci-root'/><serial type='file'><source path='/run/net-guest.log'/><target port='0'/></serial></devices></domain>
+<devices><memballoon model='none'/><controller type='pci' index='0' model='pci-root'/><serial type='file'><source path='/run/net-guest.log'/><target port='0'/></serial></devices></domain>
 XML
 start_guest(){
     : >/run/net-guest.log

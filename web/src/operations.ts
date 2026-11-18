@@ -15,6 +15,7 @@ export const operationNames: Record<string, string> = {
   "memory.assign": "Edit startup memory",
   "nic.bridge": "Change bridge or access VLAN",
   "nic.source": "Edit network connection",
+  "nic.reconnect": "Reconnect live network",
   "memory.hotplug": "Add a live memory module",
   "disk.relocate": "Live disk relocation",
   "vm.relocate": "Offline VM relocation",

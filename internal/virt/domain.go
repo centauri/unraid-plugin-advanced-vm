@@ -659,6 +659,26 @@ func Capabilities(v model.VM) map[string]model.Capability {
 		}
 	}
 	m["nic.bridge"] = bridgeCap
+	reconnectCap := model.Capability{Modes: []string{}, Reason: "Live reconnection requires a removable adapter on a prepared PCI port."}
+	if running && v.Active != nil {
+		for _, n := range v.Active.NICs {
+			if n.Reconnectable {
+				reconnectCap.Available = true
+				if len(reconnectCap.Modes) == 0 {
+					reconnectCap.Modes = []string{"live"}
+				}
+				for _, saved := range v.Saved.NICs {
+					if saved.Reconnectable && saved.MAC == n.MAC && saved.Model == n.Model && saved.Address == n.Address {
+						if len(reconnectCap.Modes) == 1 {
+							reconnectCap.Modes = append(reconnectCap.Modes, "both")
+						}
+						break
+					}
+				}
+			}
+		}
+	}
+	m["nic.reconnect"] = reconnectCap
 	for _, k := range []string{"restore", "clone", "import", "export"} {
 		m[k] = model.Capability{Reason: "This action is unavailable here."}
 	}

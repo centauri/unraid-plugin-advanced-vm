@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.11.18c — Connected NIC hotplug and live macvtap changes
+
+- Prefer live-and-saved network changes on supported running VMs. New adapters connect immediately by default, with an explicit option to keep the link disconnected.
+- Reconnect macvtap/bond/VLAN destinations live, including bridge/direct conversion, preserving MAC, PCI address, model and link state. Explain the brief connection interruption and required guest hot-unplug support.
+- Recognize existing conventional PCI bridges and i440fx slot 2. Retain explicit preparation guidance when no live-capable slot is available.
+- Journal detach, attach and saved-update stages; verify actual connections and preserve external edits. Interrupted work requires inspection and is never replayed automatically.
+
 ## 2026.11.18b — Direct VM power controls
 
 - Start, gracefully shut down and resume directly from Power, with inline progress and automatic state refresh on the current VM tab.

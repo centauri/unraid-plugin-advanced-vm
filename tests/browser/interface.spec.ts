@@ -1389,10 +1389,11 @@ test("network adapters require a real bridge and common prepared slots, with imm
     target: "02:22:33:44:55:66",
     value: "br0",
     extra: "0000:03:00.0",
+    linkState: "up",
   });
   await expect(
     page.locator(".avm-preview").filter({ hasText: "Reviewed change" }),
-  ).toContainText("Link statedown");
+  ).toContainText("Link stateup");
   await page.screenshot({
     path: "dist/network-adapter-review.png",
     fullPage: true,
@@ -5198,10 +5199,11 @@ test("live bridge and access VLAN reviews follow the selected NIC, destination a
     tag = page.getByLabel("Access VLAN (optional)", { exact: true }),
     review = page.getByRole("button", { name: "Review network change" });
   await expect(scope.locator("option")).toHaveText([
-    "Save for next full stop/start",
     "Apply live",
     "Apply live and save",
+    "Save for next full stop/start",
   ]);
+  await expect(scope).toHaveValue("both");
   await expect(tag).toHaveValue("23");
   await expect(review).toBeDisabled();
   await scope.selectOption("live");
@@ -5225,7 +5227,7 @@ test("live bridge and access VLAN reviews follow the selected NIC, destination a
   ]);
   await expect(tag).toBeHidden();
   await expect(
-    page.getByText(/Changing a direct or macvtap connection requires/),
+    page.getByText(/This adapter cannot be safely reconnected live/),
   ).toBeVisible();
   await source.selectOption("bridge:br-flat");
   await expect(tag).toBeHidden();
@@ -5266,7 +5268,7 @@ test("running direct adapter renders Network with null live modes and supports a
     page.getByRole("heading", { name: "Edit network connection" }),
   ).toBeVisible();
   await expect(
-    page.getByText(/Changing a direct or macvtap connection requires/),
+    page.getByText(/This adapter cannot be safely reconnected live/),
   ).toBeVisible();
   await deviceChoice(page, "Network", "Add network adapter").click();
   const dest = page.getByLabel("Destination network", { exact: true }),
@@ -7503,4 +7505,42 @@ test("direct power cancels unsubmitted planning when navigating away",async({pag
   await page.getByRole("button",{name:"Back to overview",exact:true}).click();
   await expect.poll(()=>d.plans).toBe(1);
   await page.waitForTimeout(700);expect(d.submits).toBe(0);
+});
+
+test("macvtap destination changes default to live and saved, preserving reviewed scope", async ({page}) => {
+  await enableChanges(page);
+  await page.route("**/api.php?resource=settings",r=>r.fulfill({json:{enabled:true,allowChanges:true,stateDirectory:"/mnt/test/state",organization:{}}}));
+  const mac="52:54:00:42:00:17", nic={mac,type:"direct",hostDevice:"bond0",model:"virtio",link:"up",address:"0000:00:02.0",detachable:true,reconnectable:true};
+  const vm={uuid,name:"Macvtap lab",state:"running",revision:"one",saved:{...definition,nics:[nic]},active:{...definition,nics:[{...nic,hostTarget:"macvtap2"}]},capabilities:{"nic.source":{available:true,modes:["config"]},"nic.reconnect":{available:true,modes:["live","both"]}}};
+  await page.route("**/api.php?resource=vms",r=>r.fulfill({json:[vm]}));
+  await page.route("**/api.php?resource=networks",r=>r.fulfill({json:{interfaces:[{name:"bond0",direct:true},{name:"bond0.77",direct:true,vlan:77,parent:"bond0"},{name:"br0",bridge:true,accessVLAN:true}]}}));
+  const changes:any[]=[], submissions:string[]=[];
+  await page.route("**/api.php",r=>{
+    const b=JSON.parse(new URLSearchParams(r.request().postData()||"").get("payload")!);
+    if(b.action==="submit"){submissions.push(b.planId);return r.fulfill({json:{id:"job"}})}
+    expect(b.action).toBe("plan");changes.push(b.change);
+    return r.fulfill({json:{id:"p"+changes.length,expires:new Date(Date.now()+60000).toISOString(),change:b.change,before:{change:"Reconnect reviewed adapter"}}});
+  });
+  await page.reload();await page.getByRole("button",{name:"Macvtap lab",exact:true}).click();await page.getByRole("button",{name:"Network",exact:true}).click();
+  const destination=page.getByLabel("Destination network",{exact:true}),scope=page.getByLabel("Apply network change",{exact:true}),review=page.getByRole("button",{name:"Review network change"});
+  await expect(scope).toHaveValue("both");await expect(review).toBeDisabled();
+  await destination.selectOption("direct:bond0.77");await expect(scope).toHaveValue("both");
+  await expect(page.getByText(/The VM keeps running. The adapter is briefly/)).toBeVisible();
+  await review.click();const apply=page.getByRole("button",{name:"Reconnect live network and save",exact:true});await expect(apply).toBeVisible();
+  await destination.selectOption("bridge:br0");await expect(apply).toHaveCount(0);
+  await page.getByLabel("Access VLAN (optional)",{exact:true}).fill("23");await scope.selectOption("live");
+  await page.getByLabel("Access VLAN (optional)",{exact:true}).fill("23");await review.click();
+  await page.getByRole("button",{name:"Reconnect live network",exact:true}).click();await expect.poll(()=>submissions).toEqual(["p2"]);
+  expect(changes).toEqual([{kind:"nic.reconnect",vmId:uuid,mode:"both",target:mac,value:"bond0.77",extra:"",networkType:"direct",accessVLAN:0},{kind:"nic.reconnect",vmId:uuid,mode:"live",target:mac,value:"br0",extra:"",networkType:"bridge",accessVLAN:23}]);
+});
+
+test("connected NIC default can be disabled and changing it invalidates the review", async ({page})=>{
+  await enableChanges(page);await networkVM(page);await deviceChoice(page,"Network","Add network adapter").click();
+  await page.getByLabel("Destination network",{exact:true}).selectOption("br0");
+  const connected=page.getByLabel("Connect adapter",{exact:true});await expect(connected).toBeChecked();await expect(page.getByLabel("Adapter apply mode",{exact:true})).toHaveValue("both");
+  const changes:any[]=[];
+  await page.route("**/api.php",r=>{const b=JSON.parse(new URLSearchParams(r.request().postData()||"").get("payload")!);expect(b.action).toBe("plan");changes.push(b.change);return r.fulfill({json:{id:"p",change:b.change,expires:new Date(Date.now()+60000).toISOString(),beforeScopes:{}}})});
+  const review=page.getByRole("button",{name:"Review adapter change",exact:true}),apply=page.getByRole("button",{name:"Apply reviewed adapter change",exact:true});
+  await review.click();await expect(apply).toBeVisible();await connected.uncheck();await expect(apply).toHaveCount(0);await review.click();
+  expect(changes.map(c=>c.linkState)).toEqual(["up","down"]);
 });

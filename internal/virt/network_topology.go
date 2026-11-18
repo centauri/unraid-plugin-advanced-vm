@@ -121,8 +121,9 @@ func pciSlots(raw, machine string, includeCold bool) ([]string, map[string]bool,
 		if !exists || root.Model != "pci-root" || (!includeCold && root.Target.Hotplug == "off") {
 			return nil, nil, devices, "A hotplug-capable PCI root is required"
 		}
-		// Keep chipset-reserved slots 0-2 unavailable even in incomplete definitions.
-		for slot := 3; slot <= 31; slot++ {
+		// i440fx reserves 0 (host bridge) and 1 (PIIX). Slot 2 is a normal
+		// PCI slot, often occupied by VGA or an Unraid network adapter.
+		for slot := 2; slot <= 31; slot++ {
 			all[fmt.Sprintf("0000:00:%02x.0", slot)] = root.Target.Hotplug != "off"
 		}
 	} else {
@@ -143,6 +144,34 @@ func pciSlots(raw, machine string, includeCold bool) ([]string, map[string]bool,
 			}
 		}
 	}
+
+	// Existing conventional PCI bridges expose hotpluggable downstream slots.
+	// Require a rooted, unambiguous parent chain; never invent controllers.
+	var rooted func(int, map[int]bool) bool
+	rooted = func(index int, seen map[int]bool) bool {
+		if index == 0 {
+			return true
+		}
+		n, ok := controllers[index]
+		if !ok || seen[index] || n.Address.Type != "pci" || (n.Model != "pci-bridge" && n.Model != "pcie-root-port" && n.Model != "pcie-to-pci-bridge" && n.Model != "dmi-to-pci-bridge") {
+			return false
+		}
+		seen[index] = true
+		address := pciAddress(n.Address.XMLPCIAddress)
+		if address == "" {
+			return false
+		}
+		parent, err := strconv.ParseInt(address[5:7], 16, 32)
+		return err == nil && rooted(int(parent), seen)
+	}
+	for index, n := range controllers {
+		if index == 0 || n.Model != "pci-bridge" || !rooted(index, map[int]bool{}) || (!includeCold && n.Target.Hotplug == "off") {
+			continue
+		}
+		for slot := 1; slot <= 31; slot++ {
+			all[fmt.Sprintf("0000:%02x:%02x.0", index, slot)] = n.Target.Hotplug != "off"
+		}
+	}
 	for a := range all {
 		if !occupied[a[:10]] {
 			free = append(free, a)
@@ -152,6 +181,12 @@ func pciSlots(raw, machine string, includeCold bool) ([]string, map[string]bool,
 		left, right := free[i], free[j]
 		if all[left] != all[right] {
 			return all[left]
+		}
+		if left == "0000:00:02.0" {
+			return false
+		}
+		if right == "0000:00:02.0" {
+			return true
 		}
 		return left < right
 	})
@@ -212,6 +247,8 @@ func inspectNetworkTopology(raw string, d *model.Definition, live, networkBoot b
 				}
 			}
 			n.Detachable = n.DetachReason == ""
+			n.ReconnectReason = reconnectProfile(x, *n, live)
+			n.Reconnectable = n.ReconnectReason == ""
 		}
 	}
 }

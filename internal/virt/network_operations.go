@@ -11,6 +11,9 @@ import (
 
 func networkChange(ch model.Change) bool { return ch.Kind == "nic.attach" || ch.Kind == "nic.detach" }
 func validateNetworkChange(d model.Definition, ch model.Change) error {
+	if ch.LinkState != "" && (ch.Kind != "nic.attach" || (ch.LinkState != "up" && ch.LinkState != "down")) {
+		return errors.New("Choose a connected or disconnected adapter link.")
+	}
 	if !validNewMAC(ch.Target) {
 		return errors.New("a canonical unicast MAC address is required")
 	}
@@ -50,7 +53,7 @@ func validateNetworkChange(d model.Definition, ch model.Change) error {
 	return nil
 }
 func matchesNewNIC(n model.NIC, ch model.Change) bool {
-	if !strings.EqualFold(n.MAC, ch.Target) || n.Address != ch.Extra || n.Link != "down" || (n.Model != "virtio" && n.Model != "virtio-net") {
+	if !strings.EqualFold(n.MAC, ch.Target) || n.Address != ch.Extra || n.Link != attachmentLink(ch) || (n.Model != "virtio" && n.Model != "virtio-net") {
 		return false
 	}
 	if ch.NetworkType == "direct" {

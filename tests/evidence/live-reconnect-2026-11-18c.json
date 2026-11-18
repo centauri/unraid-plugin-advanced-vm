@@ -1,0 +1,69 @@
+{
+  "version": "2026.11.18c-beta",
+  "installed": true,
+  "hostUnraid": "7.3.4",
+  "packageSHA256": "c9defb42fbcd6824af67b4b37520fdcb5928a252bc87819b9a2e9d7ac8dc0cce",
+  "checks": {
+    "goRaceAndVet": "passed",
+    "typescriptLocalesPHPAuthCSRFPackagingAssets": "passed",
+    "browserFullSuitePassed": 130,
+    "newEnglishMessagesWithDutchTranslations": 33,
+    "failureInjection": [
+      "journal failure before detach",
+      "journal failure after detach",
+      "changed running VM instance",
+      "destination ifindex drift",
+      "source and tap drift",
+      "guest unplug refusal",
+      "timeout after attach dispatch",
+      "external saved XML edit",
+      "MAC appearing between detach and attach"
+    ],
+    "noAutomaticReplay": true,
+    "unknownMetadataPreserved": true
+  },
+  "simulatedHost": {
+    "separateUnraidKernel": true,
+    "privateLibvirtRegistryAndBtrfsPool": true,
+    "noExternalNetwork": true,
+    "guest": "Linux initramfs with VirtIO network driver",
+    "libvirt": "12.2.0",
+    "qemu": "10.2.3",
+    "finalPackageTests": {
+      "CONNECTED_MACVTAP_ATTACHED_WITHOUT_EXTRA_LINK_ACTION": "passed",
+      "MACVTAP_VLAN_RECONNECTED_TRAFFIC_ISOLATION_SAME_BOOT": "passed",
+      "MACVTAP_TO_BRIDGE_SAME_MAC_SLOT_BOOT": "passed",
+      "BRIDGE_TO_MACVTAP_LIVE_ONLY_SAVED_UNCHANGED": "passed",
+      "SAVED_NETWORK_RESTORED_AFTER_COLD_START": "passed",
+      "EXISTING_PCI_BRIDGE_CONNECTED_HOTPLUG_VERIFIED": "passed",
+      "Q35_CONNECTED_ATTACH_AND_RECONNECT_TRAFFIC_SAME_BOOT": "passed"
+    },
+    "nativeBootIdentityPreservedDuringLiveChanges": true,
+    "originalMACAndPCIPreserved": true,
+    "guestTrafficToIndependentPeers": true,
+    "oldVLANBlockedAfterSwitch": true,
+    "candidateFixtureCorrection": "An initial Q35 test chose a port occupied by the automatically created USB controller. Admission safely refused it; the corrected fixture used the actual free second root port. Final package passed.",
+    "poweredOffAndScratchRemoved": true,
+    "remainingQualification": [
+      "Windows-specific unplug and network driver behavior",
+      "other Unraid release lines and specialized NIC configurations"
+    ]
+  },
+  "production": {
+    "nativePluginManagerInstallVerified": true,
+    "runtimeHashesAndRegistrationMatchPackage": true,
+    "authenticatedWebGUI": "Existing macvtap destination offers live and live-and-saved; changing destination enables review. New adapter offers live-and-saved and Connect adapter checked. Form selections reverted without submission.",
+    "productionNetworkMutationsSubmitted": 0,
+    "settingsRevisionAndTaskIDsUnchanged": true,
+    "protectedVM": "PLSNL 01 MPOS",
+    "protectedUUID": "439e0ed4-969b-b788-c4fc-dbab8fe425cf",
+    "protectedSnapshot": "recover to begin",
+    "protectedStateConfigurationSnapshotCatalogueAndDiskIdentitiesUnchanged": true,
+    "liveReconnectAvailableOnAllSixCurrentlyRunningVMs": true,
+    "noFreePreparedPCIEPortForExtraNIC": [
+      "dev-tillforge-01",
+      "remote-lab"
+    ]
+  },
+  "screenshotSHA256": "7b3992daf92243f7cef616b1c4de9add4912b31db25839c99a3fd44fe65feac3"
+}

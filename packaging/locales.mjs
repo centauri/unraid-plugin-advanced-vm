@@ -9,7 +9,7 @@ for (const file of fs.readdirSync('web/src').filter(f=>f.endsWith('.ts'))) {
  const visit=n=>{if(ts.isStringLiteral(n)&&(/^[A-Z]/.test(n.text)&&!["POST","GET","X-Advanced-VM-CSRF"].includes(n.text)&&!(/^[A-Z0-9]+(?:_[A-Z0-9]+)+$/.test(n.text))||lower.has(n.text)))sources.add(n.text);ts.forEachChild(n,visit)};visit(tree);
 }
 // Capability and validation messages from the saved hardware adapter are displayed in the editor.
-const adapter = ['saved_hardware','bridge','network_attachment','storage_edit','usb','boot_order','incremental','media_storage'].map(name=>fs.readFileSync('internal/virt/'+name+'.go','utf8')).join('\n');
+const adapter = ['saved_hardware','bridge','network_attachment','network_reconnect','storage_edit','usb','boot_order','incremental','media_storage'].map(name=>fs.readFileSync('internal/virt/'+name+'.go','utf8')).join('\n');
 for (const match of adapter.matchAll(/errors\.New\("([A-Z][^"\n]+)"\)/g)) sources.add(match[1]);
 for (const name of ['clone','restore_boot','create_vm','incremental_jobs','incremental_materialize','incremental_retention']) {
  const raw=fs.readFileSync('internal/protection/'+name+'.go','utf8');
@@ -19,7 +19,7 @@ for (const m of fs.readFileSync('internal/virt/usb.go','utf8').matchAll(/\.Block
 sources.add('Save hardware changes while the VM is running or fully stopped.');
 const topology = fs.readFileSync('internal/virt/network_topology.go','utf8');
 for (const m of topology.matchAll(/(?:return nil, nil, (?:nil|devices), |reason = )"([A-Z][^"\n]+)"/g)) sources.add(m[1]);
-for (const m of fs.readFileSync('internal/virt/network_removal.go','utf8').matchAll(/return "([A-Z][^"\n]+)"/g)) sources.add(m[1]);
+for (const m of ['network_removal','network_reconnect'].map(n=>fs.readFileSync('internal/virt/'+n+'.go','utf8')).join('\n').matchAll(/return "([A-Z][^"\n]+)"/g)) sources.add(m[1]);
 for (const m of fs.readFileSync('internal/virt/disk_devices.go','utf8').matchAll(/disk\.DetachReason = "([A-Z][^"\n]+)"/g)) sources.add(m[1]);
 sources.add('The adapter could not be identified.');
 const overview = fs.readFileSync('internal/virt/resource_overview.go', 'utf8');
@@ -30,6 +30,7 @@ for (const file of ['internal/protection/files.go',...fs.readdirSync('internal/f
  const raw=fs.readFileSync(file,'utf8');
  for (const m of raw.matchAll(/(?:errors\.New\(|return "(?:encrypted|unknown|ext4)", |(?:e|item)\.Blocked = )"([A-Z][^"\n]+)"/g)) sources.add(m[1]);
 }
+for (const s of sources) if (/^[A-Z]+(?:_[A-Z]+)+$/.test(s)) sources.delete(s);
 const entries=[...sources].sort().map(source=>[key(source),source]);
 for (const [k] of entries) {
  if (/[;=\r\n]/.test(k)) throw new Error('Native INI translation key contains an unsupported delimiter: '+k);

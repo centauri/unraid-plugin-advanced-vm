@@ -31,8 +31,8 @@ func TestNetworkPreparedTopology(t *testing.T) {
 		name, machine, devices, slot string
 		want                         int
 	}{
-		{"legacy", "pc-i440fx-9.2", pciRoot, "0000:00:03.0", 29},
-		{"legacy occupied function", "pc-i440fx-9.2", pciRoot + `<hostdev><address type="pci" bus="0" slot="3" function="1"/></hostdev>`, "0000:00:04.0", 28},
+		{"legacy", "pc-i440fx-9.2", pciRoot, "0000:00:03.0", 30},
+		{"legacy occupied function", "pc-i440fx-9.2", pciRoot + `<hostdev><address type="pci" bus="0" slot="3" function="1"/></hostdev>`, "0000:00:04.0", 29},
 		{"prepared q35", "pc-q35-9.2", q35, "0000:01:00.0", 1},
 		{"occupied q35", "q35", q35 + `<disk><address type="pci" bus="1" slot="0"/></disk>`, "", 0},
 		{"unprepared q35", "q35", `<controller type="pci" index="0" model="pcie-root"/>`, "", 0},

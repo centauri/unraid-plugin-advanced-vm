@@ -289,6 +289,7 @@ function taskPanel(
           "cpu.assign",
           "memory.assign",
           "nic.source",
+          "nic.reconnect",
           "nic.bridge",
           "vm.create","vm.clone","boot.first","disk.disconnect","disk.replug","media.remove","controller.remove","usb.attach","usb.detach","restore.boot-test",
           "disk.relocate",
