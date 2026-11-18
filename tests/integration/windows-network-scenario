@@ -104,6 +104,13 @@ echo "LAB_WINDOWS_BASELINE $(jq -c '{os,build,boot,adapters}' /run/windows-netwo
 inventory(){ get vms | jq -ce --arg id "$id" '.[]|select(.uuid==$id)'; }
 slot=$(inventory | jq -er '.active.nicSlots as $live | [.saved.nicSlots[] |select(. as $slot |$live|index($slot))][0]')
 [[ $slot =~ ^0000:[0-9a-f]{2}:[0-9a-f]{2}\.0$ ]]
+if [[ ${AVM_NETWORK_EXPECT_MACHINE:-} == q35 ]];then
+ virsh dumpxml "$id" >/run/windows-network/active.xml
+ [[ $(xmllint --xpath 'string(/domain/os/type/@machine)' /run/windows-network/active.xml) == pc-q35-9.2 ]]
+ [[ $(xmllint --xpath 'count(/domain/devices/controller[@model="pcie-root-port"])' /run/windows-network/active.xml) == 8 ]]
+ [[ $slot =~ ^0000:0[678]:00.0$ ]]
+ echo "LAB_WINDOWS_Q35_ACTIVE machine=pc-q35-9.2 rootPorts=8 hotplugSlot=$slot"
+fi
 execute(){
  local p=$1 response job j
  jq -e .id <<<"$p" >/dev/null || { echo "$p";return 1; }
@@ -130,6 +137,10 @@ observe(){
  ps check "$seg" "$previous" >"/run/windows-network/$label.json"
  report=$(cat "/run/windows-network/$label.json")
  jq -e --arg boot "$boot" '.boot==$boot and .http=="verified" and .icmp=="verified" and .dhcp=="Enabled" and .status=="Up"' <<<"$report" >/dev/null
+ if [[ $label != added ]];then
+  original=$(cat /run/windows-network/added.json)
+  jq -e --argjson original "$original" '.guid==$original.guid and .device==$original.device and .mac==$original.mac' <<<"$report" >/dev/null
+ fi
  [[ $(virsh domid "$id") == "$first" ]]
  inventory | jq -e --arg mac "$mac" --arg slot "$slot" --arg type "$type" --arg dest "$dest" --arg mode "$mode" '
   .active.nics[]|select(.mac==$mac)|.address==$slot and .type==$type and (if .type=="direct" then .hostDevice else .bridge end)==$dest and .link=="up"' >/dev/null

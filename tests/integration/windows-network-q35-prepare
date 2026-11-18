@@ -1,0 +1,27 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Called only inside the isolated recovery harness, before any Windows start.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+id=$(cat /lab/guest-id)
+[[ $(hostname) == avm-windows-recovery-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]]
+[[ $(findmnt -n -T /mnt/ssd-pool -o SOURCE) == /dev/vdb && -z $(ip route list default) ]]
+[[ $(virsh list --all --uuid) == "$id" && $(virsh domstate "$id") == 'shut off' && -z $(virsh list --autostart --all --uuid) ]]
+virsh dumpxml "$id" --inactive >/run/q35-before.xml
+x(){ xmllint --xpath "$1" "$2"; }
+[[ $(x 'string(/domain/os/type/@machine)' /run/q35-before.xml) == pc-i440fx-* ]]
+[[ $(x 'count(/domain/devices/disk)' /run/q35-before.xml) == 1 && $(x 'count(/domain/devices/interface)' /run/q35-before.xml) == 1 ]]
+[[ $(x 'count(/domain/devices/hostdev)' /run/q35-before.xml) == 0 && $(x 'string(/domain/devices/disk/target/@bus)' /run/q35-before.xml) == virtio ]]
+for field in 'devices/disk/source/@file' 'os/nvram' 'os/loader';do
+  path=$(x "string(/domain/$field)" /run/q35-before.xml)
+  [[ $path == /mnt/ssd-pool/second-restore/restore-* && -f $path ]]
+done
+xsltproc --nonet /lab/windows-network-q35.xsl /run/q35-before.xml >/run/q35-prepared.xml
+virsh define --validate /run/q35-prepared.xml
+virsh dumpxml "$id" --inactive >/run/q35-after.xml
+for field in uuid name os/nvram os/loader 'devices/disk/source/@file' 'devices/interface/mac/@address';do
+  [[ $(x "string(/domain/$field)" /run/q35-before.xml) == "$(x "string(/domain/$field)" /run/q35-after.xml)" ]]
+done
+[[ $(x 'string(/domain/os/type/@machine)' /run/q35-after.xml) == pc-q35-9.2 ]]
+[[ $(x 'count(/domain/devices/controller[@model="pcie-root-port"])' /run/q35-after.xml) == 8 ]]
+echo 'LAB_WINDOWS_Q35_PREPARED machine=pc-q35-9.2 rootPorts=8 freePorts=6,7,8 privateStoragePreserved=true'
