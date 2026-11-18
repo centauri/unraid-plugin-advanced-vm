@@ -1,0 +1,159 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Run only after a full Windows restore in the uplink-free acceptance kernel.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+id=$(cat /lab/guest-id)
+pool=/mnt/ssd-pool
+socket=/run/unraid-advanced-vm/api.sock
+mac=52:54:00:42:18:33
+[[ $(hostname) == avm-windows-recovery-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]]
+[[ $(findmnt -n -T "$pool" -o SOURCE) == /dev/vdb && -z $(ip route list default) && $(ip -o link show dev bond0 type dummy | wc -l) -eq 1 ]]
+[[ $(virsh list --all --uuid) == "$id" && $(virsh domstate "$id") == 'shut off' && -z $(virsh list --autostart --all --uuid) ]]
+mkdir -m 0700 /run/windows-network
+get(){ curl -fsS --max-time 40 --unix-socket "$socket" "http://localhost/v1?resource=$1"; }
+post(){ curl --fail-with-body -sS --max-time 90 --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+ga(){ virsh qemu-agent-command "$id" "$1" --timeout 8; }
+stopwin(){
+ [[ $(virsh domstate "$id") == running ]] || return 0
+ virsh shutdown "$id" --mode agent >/dev/null
+ for ((si=0;si<90;si++));do [[ $(virsh domstate "$id" --reason) != 'shut off (shutdown)' ]] || return 0; sleep 2;done
+ return 1
+}
+fail(){
+ local line=$1
+ trap - ERR
+ echo "LAB_WINDOWS_NETWORK_FAIL line=$line"
+ get tasks | jq 'map({state,stage,code,message})'
+ tail -12 /run/dhcp-*.log 2>/dev/null || true
+ stopwin || true
+ return 1
+}
+trap 'fail $LINENO' ERR
+# Replace only the simulator's dummy with a real active-backup bond and veth slave.
+ip link del bond0
+ip link add bond0 type bond mode active-backup miimon 100
+ip netns add trunk
+ip link add bond-port type veth peer name peer0
+ip link set peer0 netns trunk
+ip link set bond-port master bond0
+ip link set bond0 up
+ip link set bond-port up
+ip -n trunk link set lo up
+ip -n trunk link set peer0 up
+ip -n trunk address add 198.18.0.1/24 dev peer0
+for vlan in 23 77;do
+ ip link add link bond0 name "bond0.$vlan" type vlan id "$vlan"
+ ip link set "bond0.$vlan" up
+ ip -n trunk link add link peer0 name "peer.$vlan" type vlan id "$vlan"
+ ip -n trunk link set "peer.$vlan" up
+ ip -n trunk address add "198.18.$vlan.1/24" dev "peer.$vlan"
+done
+ip netns add bridge-peer
+ip link add br-lab type bridge
+ip link add br-port type veth peer name peer10
+ip link set peer10 netns bridge-peer
+ip link set br-port master br-lab
+ip link set br-port up
+ip link set br-lab up
+ip -n bridge-peer link set lo up
+ip -n bridge-peer link set peer10 up
+ip -n bridge-peer address add 198.18.10.1/24 dev peer10
+for ((bi=0;bi<40;bi++));do
+ [[ $(cat /sys/class/net/bond0/bonding/active_slave) != bond-port ]] || break
+ sleep .25
+done
+[[ $(cat /sys/class/net/bond0/bonding/active_slave) == bond-port && -z $(ip route list default) ]]
+nonce=${id//-/}
+for seg in 0 10 23 77;do
+ ns=trunk; iface=peer0
+ if [[ $seg == 10 ]];then ns=bridge-peer;iface=peer10;elif [[ $seg != 0 ]];then iface=peer.$seg;fi
+ ip netns exec "$ns" dnsmasq --conf-file=/dev/null --port=0 --user=root --interface="$iface" --bind-interfaces --no-resolv --no-hosts \
+  --dhcp-range="198.18.$seg.100,198.18.$seg.100,255.255.255.0,2m" --dhcp-host="$mac,198.18.$seg.100" --dhcp-ignore=tag:!known \
+  --dhcp-option=3 --dhcp-option=6 --dhcp-authoritative --dhcp-leasefile="/run/dhcp-$seg.leases" --pid-file="/run/dhcp-$seg.pid" --log-facility="/run/dhcp-$seg.log"
+ ip netns exec "$ns" /lab/network-peer -address "198.18.$seg.1" -proof "avm-$nonce-$seg" >"/run/peer-$seg.log" 2>&1 &
+done
+ps(){
+ local action=$1 seg=${2:-0} previous=${3:-} script req pid info
+ script=$(printf 'try { & {\n'; cat /lab/windows-network-guest.ps1; printf "\n} '%s' '198.18.%s.100' '198.18.%s.1' 'avm-%s-%s' '%s' } catch { [Console]::Error.WriteLine(\u0024_.Exception.Message); exit 1 }" "$action" "$seg" "$seg" "$nonce" "$seg" "$previous")
+ req=$(jq -nc --arg s "$script" '{execute:"guest-exec",arguments:{path:"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",arg:["-NoLogo","-NoProfile","-NonInteractive","-Command",$s],"capture-output":true}}')
+ pid=$(ga "$req" | jq -er .return.pid)
+ req=$(jq -nc --argjson pid "$pid" '{execute:"guest-exec-status",arguments:{pid:$pid}}')
+ for ((pi=0;pi<150;pi++));do
+  info=$(ga "$req")
+  if jq -e .return.exited <<<"$info" >/dev/null;then break;fi
+  sleep 1
+ done
+ if ! jq -e '.return.exited and .return.exitcode==0 and (.return["out-truncated"]!=true)' <<<"$info" >/dev/null;then
+  jq -r '.return["err-data"] // ""' <<<"$info" | base64 -d | tr -d '\r' | head -c 1600 >&2
+  return 1
+ fi
+ jq -er '.return["out-data"]' <<<"$info" | base64 -d | tr -d '\r'
+}
+virsh start "$id" >/dev/null
+ready=0
+for ((wi=0;wi<160;wi++));do
+ if os=$(ga '{"execute":"guest-get-osinfo"}' 2>/dev/null) && jq -e '.return.id=="mswindows"' <<<"$os" >/dev/null;then ready=1;break;fi
+ [[ $(virsh domstate "$id") == running ]];sleep 2
+done
+[[ $ready == 1 ]]
+first=$(virsh domid "$id")
+ps baseline >/run/windows-network/baseline.json
+boot=$(jq -er .boot /run/windows-network/baseline.json)
+echo "LAB_WINDOWS_BASELINE $(jq -c '{os,build,boot,adapters}' /run/windows-network/baseline.json)"
+inventory(){ get vms | jq -ce --arg id "$id" '.[]|select(.uuid==$id)'; }
+slot=$(inventory | jq -er '.active.nicSlots as $live | [.saved.nicSlots[] |select(. as $slot |$live|index($slot))][0]')
+[[ $slot =~ ^0000:[0-9a-f]{2}:[0-9a-f]{2}\.0$ ]]
+execute(){
+ local p=$1 response job j
+ jq -e .id <<<"$p" >/dev/null || { echo "$p";return 1; }
+ response=$(jq -c '{action:"submit",planId:.id,key:.id}' <<<"$p" | post)
+ job=$(jq -er .id <<<"$response")
+ for ((ji=0;ji<180;ji++));do
+  j=$(get tasks | jq -ce --arg job "$job" '.[]|select(.id==$job)')
+  case $(jq -r .state <<<"$j") in
+   succeeded) jq -e --arg m "$(jq -r .change.mode <<<"$p")" '.liveVerified and .savedVerified==($m=="both")' <<<"$j" >/dev/null;echo "LAB_NETWORK_JOB $(jq -c '{code,stage,liveVerified,savedVerified}' <<<"$j")";return 0;;
+   queued|running|verifying) sleep .25;;
+   *) jq -c '{state,stage,code,message}' <<<"$j";return 1;;
+  esac
+ done
+ return 1
+}
+attach(){
+ jq -nc --arg id "$id" --arg mac "$mac" --arg slot "$slot" '{action:"plan",change:{kind:"nic.attach",vmId:$id,mode:"both",target:$mac,value:"br-lab",extra:$slot,networkType:"bridge",linkState:"up"}}' | post
+}
+change(){
+ jq -nc --arg id "$id" --arg mac "$mac" --arg type "$1" --arg dest "$2" --arg mode "$3" '{action:"plan",change:{kind:"nic.reconnect",vmId:$id,mode:$mode,target:$mac,value:$dest,networkType:$type}}' | post
+}
+observe(){
+ local label=$1 seg=$2 previous=$3 type=$4 dest=$5 mode=$6 report original
+ ps check "$seg" "$previous" >"/run/windows-network/$label.json"
+ report=$(cat "/run/windows-network/$label.json")
+ jq -e --arg boot "$boot" '.boot==$boot and .http=="verified" and .icmp=="verified" and .dhcp=="Enabled" and .status=="Up"' <<<"$report" >/dev/null
+ [[ $(virsh domid "$id") == "$first" ]]
+ inventory | jq -e --arg mac "$mac" --arg slot "$slot" --arg type "$type" --arg dest "$dest" --arg mode "$mode" '
+  .active.nics[]|select(.mac==$mac)|.address==$slot and .type==$type and (if .type=="direct" then .hostDevice else .bridge end)==$dest and .link=="up"' >/dev/null
+ grep -Fq "proof=avm-$nonce-$seg remote=198.18.$seg.100:" "/run/peer-$seg.log"
+ echo "LAB_WINDOWS_NETWORK $label $report"
+}
+execute "$(attach)"
+observe added 10 '' bridge br-lab both
+for pair in 'bond 0 bond0' 'vlan23 23 bond0.23' 'vlan77 77 bond0.77';do
+ read -r label seg dest <<<"$pair"
+ previous=$(jq -er .ip /run/windows-network/last.json 2>/dev/null || jq -er .ip /run/windows-network/added.json)
+ execute "$(change direct "$dest" both)"
+ observe "$label" "$seg" "$previous" direct "$dest" both
+ cp "/run/windows-network/$label.json" /run/windows-network/last.json
+done
+execute "$(change bridge br-lab both)"
+observe bridgeagain 10 198.18.77.100 bridge br-lab both
+saved=$(virsh dumpxml "$id" --inactive | sha256sum)
+execute "$(change direct bond0.23 live)"
+observe liveonly 23 198.18.10.100 direct bond0.23 live
+[[ $(virsh dumpxml "$id" --inactive | sha256sum) == "$saved" ]]
+echo LAB_WINDOWS_NETWORK_LIVE_ONLY_SAVED_UNCHANGED
+# Original guest NIC remains attached; Windows and libvirt stayed in the same boot.
+[[ $(inventory | jq '.active.nics|length') == 2 ]]
+stopwin
+trap - ERR
+echo 'LAB_WINDOWS_NETWORK_PASS connected hotplug, DHCP, bridge, real bond, VLANs, same Windows boot and live-only scope verified'
