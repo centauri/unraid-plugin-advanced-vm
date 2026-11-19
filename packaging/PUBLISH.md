@@ -27,3 +27,13 @@ The editable logo is `web/images/unraid-advanced-vm.svg`. The cube represents a 
 
 4. Publish the prerelease and verify the release asset anonymously. Copy the rendered manifest, PNG logo and user README to `plugins/unraid-advanced-vm/` and the wrapper to `templates/unraid-advanced-vm.xml` in the public repository. Preserve its existing multi-app profile and other templates.
 5. Download the manifest at the permanent URL without credentials. Follow its package URL, recompute the digest and compare it with the manifest, release checksum and tested package. Check that the CA wrapper points to this same manifest. Run Validate and Scan when submitting the listing through Community Applications.
+
+## Prepare a source archive locally
+
+Use the release toolchain and the SHA-256 from the distributed manifest. Supply an untracked text file with installation-specific identifiers such as hostnames, tenant names, VM UUIDs and distinctive guest names, one per line.
+
+```sh
+python3 packaging/source.py --version "$version" --package-sha256 "$sha256" --private-terms "$terms_file"
+```
+
+The exporter reads production files from the version tag, includes the pinned Go module sources and writes a standalone build guide. It checks the extracted ZIP by rebuilding the TXZ and comparing its digest. The ZIP and its checksum appear under `dist/source/` after verification. Review these local artifacts before a separately authorized publication.
