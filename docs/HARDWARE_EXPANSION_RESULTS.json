@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "release": "2026.11.18d-beta",
+  "date": "2026-11-18",
+  "status": "d installed and WebGUI checked; Windows I/O-thread acceptance completed with corrective local candidate e",
+  "finalPackage": {
+    "name": "unraid-advanced-vm-2026.11.18d-x86_64-1.txz",
+    "sha256": "b674fdc4afce185500ba027331f703fc2bf92a2b7de16889f5be73bca9a0da2c",
+    "installedOnProduction": true,
+    "published": false
+  },
+  "nativeAcceptance": {
+    "environment": "Isolated Unraid kernel, private libvirt registry, private pool, no external uplink",
+    "unraid": "7.3.4",
+    "qemu": "10.2.3",
+    "libvirt": "12.2.0",
+    "guest": "Disposable Q35 Linux guest with two small RAW VirtIO disks and an isolated network peer",
+    "storage": "Private Btrfs pool with a file-backed ZFS pool/child dataset and a native exclusive-share symlink",
+    "lastPassingPackageSHA256": "bb78b041f0390643c02a800d5bd11ce4422b8dee108e608d08a6ec8c9e2803fd",
+    "finalPackageDifferences": [
+      "Additional canonical numeric-input rejection and bounded detailed hardware inventory",
+      "Saved I/O-thread minimum/maximum validation using the resulting definition",
+      "Final inline UI validation, localization and documentation"
+    ],
+    "passed": [
+      "Reserve four free Q35 PCIe root ports, cold start and attach a connected NIC with working guest traffic",
+      "Save and boot fixed CPU topology and a required CPU feature",
+      "Save and boot memfd/shared backing and the page-merging setting",
+      "Save and boot disk cache/I/O/queue/serial, native metadata, timer and watchdog settings",
+      "Change lifecycle policies live and verify live-only leaves inactive XML unchanged",
+      "Add, tune and remove an I/O thread with live/saved verification and unchanged guest boot identity",
+      "Refuse deletion of an I/O thread referenced by a saved disk",
+      "Detach native secondary hdd from an exclusive-share alias on a ZFS child dataset",
+      "Reattach the same image as vdb and verify the same guest-visible data SHA-256 within the same boot",
+      "Save NIC tuning while retaining live connectivity, then verify the saved configuration after a cold start",
+      "Rename a stopped VM while preserving UUID and disk paths"
+    ],
+    "initialFailureAndCorrection": "The first run rejected preserve as a reboot policy. Poweroff/reboot choices were restricted to destroy/restart; three subsequent runs passed. Preserve/core-dump choices remain crash-only.",
+    "productionProtection": {
+      "protectedWindowsXMLStateAutostartUnchanged": true,
+      "protectedWindowsNativeAndLibvirtSnapshotsUnchanged": true,
+      "protectedWindowsFileMetadataUnchanged": true,
+      "existingLinuxSavedDefinitionAndStateUnchanged": true,
+      "productionGuestsMutated": false
+    },
+    "cleanup": "All four isolated runs powered down; open process/mount/domain references checked before owned scratch files were removed."
+  },
+  "localValidation": {
+    "fullGoRaceSuite": "passed",
+    "goVet": "passed",
+    "typescript": "passed",
+    "localeCatalogCheck": "passed",
+    "packageGatewayAndAssetChecks": "passed",
+    "fullBrowserSuite": {
+      "passed": 132
+    },
+    "targetedBrowserAfterUIFollowups": {
+      "passed": 3
+    },
+    "virtRaceAfterFinalValidationGuards": "passed",
+    "coveredFailureCases": [
+      "Stale review and external definition changes",
+      "Journal failure before submission",
+      "Timeout with independently observed outcome",
+      "Saved-stage failure after a verified live change",
+      "Unknown XML and credentials preserved without exposing credentials in editor values",
+      "Invalid values, duplicate identities, incompatible coupled values and arbitrary field rejection",
+      "Ambiguous PCIe topology, occupied multifunction slots and insufficient root capacity",
+      "Snapshot/name collision and managed-save rename refusal"
+    ]
+  },
+  "limits": [
+    "Original Linux acceptance used the native package listed above. The exact d package subsequently passed Windows thread operations but exposed queue and storage-profile issues. Corrective e passed the separately documented clean Windows rerun.",
+    "Display/audio/input and standalone USB-controller model combinations have schema/unit coverage, not comprehensive guest-driver qualification.",
+    "Firmware/TPM conversion, arbitrary NUMA reconstruction and mixed PCI/companion USB-controller conversion remain blocked.",
+    "Watchdog action is saved-only; no safely verified live adapter is claimed.",
+    "CPU model and machine names use validated input fields with host capability checks, not a host-populated choice catalog.",
+    "Live disk growth still requires a host grow-only API; the legacy stack does not gain an unsafe fallback.",
+    "Public publication of this beta was not part of the local build or installation."
+  ],
+  "installation": {
+    "version": "2026.11.18d-beta",
+    "nativeRegistrationAndAssetsVerified": true,
+    "webGUIHardwareStorageNetworkPanelsVerified": true,
+    "snapshotStillVisible": true,
+    "noVMOperationsSubmitted": true,
+    "allVMDefinitionsStatesAndRunningIDsUnchanged": true,
+    "settingsAndTaskIDsUnchanged": true,
+    "linuxActiveMemoryGiB": 16,
+    "linuxSavedMemoryGiB": 24
+  },
+  "windowsAcceptance": {
+    "evidence": "../tests/evidence/windows-hardware-2026-11-18e.json",
+    "installedVersion": "2026.11.18d-beta",
+    "candidateVersion": "2026.11.18e-beta",
+    "candidateSHA256": "af068018160b264a89214220d1dfd4b7a41ff06d4f6a5bee728f1ff81cbd872c",
+    "ioThreadScopeChecks": true,
+    "cleanRerunPassed": true,
+    "guestDataAfterColdStart": true,
+    "protectedProductionGuestsUnchanged": true,
+    "cleanupCompleted": true,
+    "candidateInstalledOrPublished": false,
+    "corrections": [
+      "Reject queues on the generic virtio-net model before submission",
+      "Bind direct-I/O tuning to storage identity and refuse checksummed Btrfs images"
+    ],
+    "failedProfile": "Initial d thread operations and witness checks passed, but checksummed Btrfs direct I/O produced 39 data checksum errors in the disposable image. That profile failed qualification."
+  }
+}

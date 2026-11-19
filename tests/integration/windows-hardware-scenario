@@ -1,0 +1,193 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Acceptance only: a private Windows restore inside an isolated Unraid kernel.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+id=$(cat /lab/guest-id)
+socket=/run/unraid-advanced-vm/api.sock
+[[ $(hostname) == avm-windows-recovery-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]]
+[[ $(findmnt -n -T /mnt/ssd-pool -o SOURCE) == /dev/vdb && -z $(ip route list default) ]]
+[[ $(virsh list --all --uuid) == "$id" && $(virsh domstate "$id") == 'shut off' && -z $(virsh list --autostart --all --uuid) ]]
+mkdir -m 0700 /run/windows-hardware
+get(){ curl -fsS --max-time 40 --unix-socket "$socket" "http://localhost/v1?resource=$1"; }
+post(){ curl --fail-with-body -sS --max-time 90 --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+inventory(){ get vms | jq -ce --arg id "$id" '.[]|select(.uuid==$id)'; }
+ga(){ virsh qemu-agent-command "$id" "$1" --timeout 10; }
+stopwin(){
+ [[ $(virsh domstate "$id") == running ]] || return 0
+ virsh shutdown "$id" --mode agent >/dev/null
+ for ((i=0;i<90;i++));do [[ $(virsh domstate "$id" --reason) != 'shut off (shutdown)' ]] || return 0; sleep 2;done
+ return 1
+}
+fail(){
+ trap - ERR
+ echo "LAB_WINDOWS_HARDWARE_FAIL line=$1"
+ get tasks | jq 'map({state,stage,code,message})'
+ stopwin || true
+ return 1
+}
+trap 'fail $LINENO' ERR
+change(){
+ jq -nc --arg id "$id" --arg k "$1" --arg mode "$2" --arg target "$3" --arg value "$4" --arg extra "${5:-}" '{action:"plan",change:{kind:$k,vmId:$id,mode:$mode,target:$target,value:$value,extra:$extra}}' | post
+}
+execute(){
+ local p=$1 response job j mode kind
+ mode=$(jq -er .change.mode <<<"$p");kind=$(jq -er .change.kind <<<"$p")
+ response=$(jq -c '{action:"submit",planId:.id,key:.id}' <<<"$p" | post)
+ job=$(jq -er .id <<<"$response")
+ for ((ji=0;ji<200;ji++));do
+  j=$(get tasks | jq -ce --arg job "$job" '.[]|select(.id==$job)')
+  case $(jq -r .state <<<"$j") in
+   succeeded)
+    jq -e --arg m "$mode" '.liveVerified==($m!="config") and .savedVerified==($m!="live")' <<<"$j" >/dev/null
+    echo "LAB_HARDWARE_JOB $kind $(jq -c '{code,liveVerified,savedVerified}' <<<"$j")";return 0;;
+   queued|running|verifying) sleep .25;;
+   *) jq -c '{state,stage,code,message}' <<<"$j";return 1;;
+  esac
+ done
+ return 1
+}
+edit(){ execute "$(change hardware.edit config "$1" "$2")"; }
+refuse(){
+ local before answer
+ before=$(get tasks | jq length)
+ if answer=$(change "$@");then echo 'Expected a refused plan';return 1;fi
+ jq -e '.error and (.id|not)' <<<"$answer" >/dev/null
+ [[ $(get tasks | jq length) == "$before" ]]
+ echo "LAB_HARDWARE_REFUSAL $1 $2 $3 $(jq -r .error <<<"$answer")"
+}
+ps_start(){
+ local script req
+ script=$(printf 'try { & {\n';cat /lab/windows-hardware-guest.ps1;printf "\n} '%s' } catch { [Console]::Error.WriteLine(\u0024_.Exception.Message); exit 1 }" "$1")
+ req=$(jq -nc --arg s "$script" '{execute:"guest-exec",arguments:{path:"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",arg:["-NoLogo","-NoProfile","-NonInteractive","-Command",$s],"capture-output":true}}')
+ ga "$req" | jq -er .return.pid
+}
+ps_wait(){
+ local req info
+ req=$(jq -nc --argjson pid "$1" '{execute:"guest-exec-status",arguments:{pid:$pid}}')
+ for ((pi=0;pi<160;pi++));do
+  info=$(ga "$req")
+  if jq -e .return.exited <<<"$info" >/dev/null;then break;fi
+  sleep 1
+ done
+ if ! jq -e '.return.exited and .return.exitcode==0 and (.return["out-truncated"]!=true)' <<<"$info" >/dev/null;then
+  jq -r '.return["err-data"] // ""' <<<"$info" | base64 -d | tr -d '\r' | head -c 1800 >&2
+  return 1
+ fi
+ jq -er '.return["out-data"]' <<<"$info" | base64 -d | tr -d '\r'
+}
+ps(){ ps_wait "$(ps_start "$1")"; }
+startwin(){
+ virsh start "$id" >/dev/null
+ local ready=0 os
+ for ((wi=0;wi<180;wi++));do
+  if os=$(ga '{"execute":"guest-get-osinfo"}' 2>/dev/null) && jq -e '.return.id=="mswindows"' <<<"$os" >/dev/null;then ready=1;break;fi
+  [[ $(virsh domstate "$id") == running ]];sleep 2
+ done
+ [[ $ready == 1 ]]
+}
+threads(){ virsh qemu-monitor-command "$id" '{"execute":"query-iothreads"}'; }
+has_thread(){
+ local tid
+ tid=$(threads | jq -er --arg id "iothread$1" '.return[]|select(.id==$id)|."thread-id"')
+ [[ $tid =~ ^[1-9][0-9]*$ && -r /proc/$tid/comm ]]
+ echo "LAB_NATIVE_IOTHREAD id=$1 tid=$tid name=$(cat /proc/"$tid"/comm)"
+}
+no_thread(){ threads | jq -e --arg id "iothread$1" 'all(.return[];.id!=$id)' >/dev/null; }
+observe(){
+ local report count
+ for ((oi=0;oi<12;oi++));do
+  report=$(ps probe)
+  [[ $(jq -er .iterations <<<"$report") -le $previous ]] || break
+  sleep 1
+ done
+ jq -e --arg boot "$boot" --arg witness "$witness" --arg id "$id" '.boot==$boot and .witness==$witness and .uuid==$id' <<<"$report" >/dev/null
+ count=$(jq -er .iterations <<<"$report"); [[ $count -gt $previous ]]
+ previous=$count
+ [[ $(virsh domid "$id") == "$domainID" ]]
+ echo "LAB_WINDOWS_HARDWARE_OBSERVATION $1 $report"
+}
+# Saved preparation and real cold boot, on the restored copy only.
+# The direct-I/O profile requires a fresh NOCOW Btrfs image, prepared and
+# checksum-verified by the isolated harness before this scenario starts.
+# Do not reuse an image from a failed storage qualification run.
+[[ $(inventory | jq -r .saved.machine) == pc-q35-9.2 ]]
+if [[ ${AVM_HARDWARE_RESUME:-0} != 1 ]];then
+execute "$(change pcie.prepare config '' 4)"
+edit cpu '{"cores":"2","threads":"2"}'
+edit memory-backing '{"source":"memfd","access":"shared"}'
+execute "$(change iothread.add config 7 '')"
+edit disk:hdc '{"cache":"none","io":"native","queues":"2","serial":"AVM-WINDOWS-BOOT","iothread":"7"}'
+edit graphics '{"keymap":"nl"}'
+address=$(inventory | jq -er .saved.nics[0].address)
+edit "nic:$address" '{"model":"virtio","queues":"2"}'
+else
+ inventory | jq -e '.saved.topology.cores==2 and .saved.topology.threads==2 and (.saved.ioThreads|index(7))!=null' >/dev/null
+ echo LAB_WINDOWS_HARDWARE_RESUME_VERIFIED_PREPARATION
+fi
+startwin
+domainID=$(virsh domid "$id")
+baseline=$(ps init)
+boot=$(jq -er .boot <<<"$baseline");witness=$(jq -er .witness <<<"$baseline")
+jq -e --arg id "$id" '.uuid==$id and ([.cpu[].NumberOfLogicalProcessors]|add)==4 and (.bootDisk|length)==1' <<<"$baseline" >/dev/null
+echo "LAB_WINDOWS_HARDWARE_BASELINE $baseline"
+has_thread 7
+inventory | jq -e '.active.topology.cores==2 and .active.topology.threads==2' >/dev/null
+echo LAB_WINDOWS_SAVED_HARDWARE_COLD_BOOT_VERIFIED
+worker=$(ps_start worker); previous=0
+observe before
+# Live-and-saved creation/tuning, independently observed as real QEMU OS threads.
+execute "$(change iothread.add both 9 '')";has_thread 9
+execute "$(change iothread.tune both 9 1000 poll-max-ns)"
+execute "$(change iothread.tune both 9 2 thread-pool-max)"
+execute "$(change iothread.tune both 9 1 thread-pool-min)"
+threads | jq -e '.return[]|select(.id=="iothread9")|."poll-max-ns"==1000' >/dev/null
+observe both_added_tuned
+refuse iothread.add both 9 ''
+refuse iothread.tune both 9 3 thread-pool-min
+# A real boot-disk thread cannot be removed; a saved-only reference also blocks removal.
+refuse iothread.remove live 7 ''
+refuse iothread.remove both 7 ''
+edit disk:hdc '{"iothread":"9"}'
+refuse iothread.remove both 9 ''
+has_thread 7;has_thread 9
+edit disk:hdc '{"iothread":"7"}'
+execute "$(change iothread.remove both 9 '')";no_thread 9
+observe both_removed
+# Live-only scopes must leave the inactive definition byte-identical.
+saved=$(virsh dumpxml "$id" --inactive | sha256sum)
+execute "$(change iothread.add live 11 '')";has_thread 11
+execute "$(change iothread.tune live 11 2000 poll-max-ns)"
+[[ $(virsh dumpxml "$id" --inactive | sha256sum) == "$saved" ]]
+observe live_only_added
+execute "$(change iothread.remove live 11 '')";no_thread 11
+[[ $(virsh dumpxml "$id" --inactive | sha256sum) == "$saved" ]]
+observe live_only_removed
+# Saved-only scopes must not create a running QEMU thread.
+active=$(virsh dumpxml "$id" | sha256sum)
+execute "$(change iothread.add config 13 '')";no_thread 13
+[[ $(virsh dumpxml "$id" | sha256sum) == "$active" ]]
+execute "$(change iothread.remove config 13 '')";no_thread 13
+[[ $(virsh dumpxml "$id" | sha256sum) == "$active" ]]
+observe saved_only_cycle
+execute "$(change lifecycle.set live crash preserve)"
+[[ $(virsh dumpxml "$id" --inactive | sha256sum) == "$saved" ]]
+observe live_policy
+ps stop >/run/windows-hardware/stop.json
+ps_wait "$worker" >/run/windows-hardware/worker.json
+final=$(ps final)
+jq -e --arg boot "$boot" --arg witness "$witness" '.boot==$boot and .witness==$witness and .worker.completed and .worker.expected==.worker.actual and .worker.iterations>10' <<<"$final" >/dev/null
+echo "LAB_WINDOWS_HARDWARE_FINAL $final"
+[[ $(virsh domid "$id") == "$domainID" ]]
+stopwin
+# Clear the reference while stopped, remove the persistent thread and boot again.
+edit disk:hdc '{"iothread":""}'
+execute "$(change iothread.remove config 7 '')"
+startwin
+no_thread 7;no_thread 9;no_thread 11;no_thread 13
+rebooted=$(ps final)
+jq -e --arg boot "$boot" --arg witness "$witness" --arg id "$id" '.boot!=$boot and .witness==$witness and .uuid==$id and .worker.expected==.worker.actual' <<<"$rebooted" >/dev/null
+echo "LAB_WINDOWS_HARDWARE_COLD_RESTART $rebooted"
+stopwin
+trap - ERR
+echo 'LAB_WINDOWS_HARDWARE_PASS live/saved I/O-thread scopes, real QEMU threads, reference guards, same-boot guest I/O and cold-start data verified'

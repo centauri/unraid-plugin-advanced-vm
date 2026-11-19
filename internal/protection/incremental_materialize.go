@@ -14,7 +14,8 @@ import (
 
 func (c *Coordinator) reviewMaterialize(ctx context.Context, ch model.Change, id string) (model.Plan, error) {
 	var p model.Plan
-	if ch.Mode != "standalone" || !setID.MatchString(ch.Target) || ch.Value != "" {
+	verifyOnly := ch.Kind == "backup.verify-chain"
+	if (verifyOnly && ch.Mode != "verify" || !verifyOnly && ch.Mode != "standalone") || !setID.MatchString(ch.Target) || ch.Value != "" {
 		return p, errors.New("Select a completed incremental point to materialize.")
 	}
 	path := c.BackupDirectory()
@@ -37,10 +38,15 @@ func (c *Coordinator) reviewMaterialize(ctx context.Context, ch model.Change, id
 		maxDisk = max(maxDisk, uint64(d.Bytes))
 	}
 	bytes += 2 * maxDisk
-	if e = r.space(bytes); e != nil {
+	if verifyOnly {
+		bytes = 0
+	} else if e = r.space(bytes); e != nil {
 		return p, e
 	}
 	p = model.Plan{ID: id, Change: ch, Revision: model.Revision(path, identity, incrementalRecordDigest(m)), Expires: time.Now().UTC().Add(2 * time.Minute), Resources: []string{scope(path, ch.VMID), "storage-pool:" + pool}, BeforeScopes: map[string]model.ScopeValue{}, Before: map[string]string{"repository": path, "repositoryIdentity": identity, "parentRevision": incrementalRecordDigest(m), "vmName": m.Name, "bytes": fmt.Sprint(bytes)}, Summary: "Verify the complete dependency chain and reconstruct a new independent full disk backup on the backup pool. No VM is defined or started. The original chain is preserved. This disk-only set excludes firmware, TPM and guest memory."}
+	if verifyOnly {
+		p.Summary = "Read and verify the configuration and disk artifacts of every ancestor in the selected incremental chain."
+	}
 	return p, nil
 }
 func (c *Coordinator) runMaterialize(ctx context.Context, j model.Job, cp func(string) error) (string, string, error) {
@@ -71,6 +77,21 @@ func (c *Coordinator) runMaterialize(ctx context.Context, j model.Job, cp func(s
 		if e = r.verifyIncremental(ctx, m); e != nil {
 			return "", "", e
 		}
+	}
+	if p.Change.Kind == "backup.verify-chain" {
+		fresh, err := r.incrementalChain(ctx, p.Change.Target)
+		if err != nil || len(fresh) != len(chain) {
+			return "", "", errors.New("The incremental chain changed during verification.")
+		}
+		for i := range chain {
+			if incrementalRecordDigest(fresh[i]) != incrementalRecordDigest(chain[i]) {
+				return "", "", errors.New("The incremental chain changed during verification.")
+			}
+		}
+		if e = r.check(); e != nil {
+			return "", "", e
+		}
+		return "INCREMENTAL_CHAIN_VERIFIED", "Stored incremental artifacts and checksums were verified through the selected restore point.", nil
 	}
 	i := Intent{Version: ManifestVersion, ID: p.ID, JobID: j.ID, VMID: last.Point.VMID, VMName: last.Name, Created: time.Now().UTC(), Mode: "live-disks", Consistency: last.Point.Consistency, Artifacts: []ArtifactSpec{{Name: "config.xml", Role: "config", Bytes: last.ConfigBytes}}}
 	for index, d := range last.Point.Disks {
@@ -139,6 +160,9 @@ func (c *Coordinator) runMaterialize(ctx context.Context, j model.Job, cp func(s
 func (c *Coordinator) inspectIncremental(ctx context.Context, j model.Job) (map[string]any, error) {
 	if j.Plan.Change.Kind == "backup.prune-chains" || strings.HasPrefix(j.Stage, "chain_") {
 		return c.inspectChainCleanup(ctx, j)
+	}
+	if j.Plan.Change.Kind == "backup.verify-chain" {
+		return map[string]any{"workflow": true, "canResolve": true, "revision": model.Revision(j.ID, j.Stage), "outcomes": map[string]string{"verification": "incomplete"}, "guidance": "The interrupted check produced no integrity result. Run a fresh verification."}, nil
 	}
 	if j.Plan.Change.Kind == "backup.materialize" {
 		return c.inspectBackup(ctx, j)

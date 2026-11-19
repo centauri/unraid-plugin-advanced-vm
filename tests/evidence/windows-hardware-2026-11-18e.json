@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "plugin": "2026.11.18e-beta",
+  "packageSHA256": "af068018160b264a89214220d1dfd4b7a41ff06d4f6a5bee728f1ff81cbd872c",
+  "result": "passed",
+  "environment": {
+    "kernel": "6.18.58-Unraid",
+    "unraid": "7.3.4",
+    "qemu": "10.2.3",
+    "libvirt": "12.2.0",
+    "machine": "pc-q35-9.2",
+    "windows": "Microsoft Windows 10 IoT Enterprise LTSC",
+    "build": "19044",
+    "externalNetwork": false,
+    "productionGuestMutations": false,
+    "outerHostStorage": "ZFS pool, containing only a disposable Btrfs image"
+  },
+  "scopeChecks": {
+    "liveAndSavedAddTuneRemove": true,
+    "liveOnlySavedXMLUnchanged": true,
+    "configOnlyActiveXMLUnchanged": true,
+    "realQEMUThreadsObserved": true,
+    "activeBootDiskReferenceBlocksRemoval": true,
+    "savedDiskReferenceBlocksRemoval": true,
+    "duplicateIDAndInvalidWorkerBoundsRejected": true,
+    "sameWindowsBootAndQEMUDomainIDThroughoutLiveChanges": true,
+    "guestIOContinuedEachPhase": true,
+    "windowsReportedConfiguredBootDiskSerial": true,
+    "witnessAndIOPayloadSHA256MatchAfterColdRestart": true,
+    "threadRemovalAfterOfflineReferenceClear": true
+  },
+  "savedHardwareColdBoot": [
+    "Fixed CPU topology",
+    "memfd/shared memory backing",
+    "Disk cache=none and native I/O, two queues, serial and I/O-thread assignment",
+    "VNC keyboard layout",
+    "NIC queues",
+    "Prepared Q35 free ports"
+  ],
+  "phaseIterations": {
+    "before": 66,
+    "both_added_tuned": 194,
+    "both_removed": 293,
+    "live_only_added": 361,
+    "live_only_removed": 455,
+    "saved_only_cycle": 544,
+    "live_policy": 615
+  },
+  "workload": {
+    "iterations": 675,
+    "bytesFlushed": 707788800,
+    "expected": "631B84027D6B9E52B539C4E8373622D23032DFADC64D60AF87339C9037E4F769",
+    "actual": "631B84027D6B9E52B539C4E8373622D23032DFADC64D60AF87339C9037E4F769",
+    "completed": true
+  },
+  "refusals": [
+    "iothread.add both 9 No change to apply in the selected scope.",
+    "iothread.tune both 9 Minimum worker threads must not exceed the maximum.",
+    "iothread.remove live 7 The I/O thread is still assigned to a disk or controller.",
+    "iothread.remove both 7 The I/O thread is still assigned to a disk or controller.",
+    "iothread.remove both 9 The I/O thread is still assigned to a disk or controller."
+  ],
+  "productionChecks": {
+    "xmlSHA256": true,
+    "state": true,
+    "autostart": true,
+    "nativeCatalogue": true,
+    "snapshotRevision": true,
+    "snapshotEntries": true,
+    "libvirtSnapshots": true,
+    "fileMetadata": true,
+    "linuxSavedSHA256": true,
+    "linuxActiveSHA256": true,
+    "linuxState": true,
+    "linuxDomainID": true
+  },
+  "cleanupCompleted": true,
+  "limits": [
+    "I/O threads are QEMU host workers, not new Windows CPUs or devices.",
+    "Unused threads are added and removed while another thread services the Windows boot disk. Removing an assigned thread is intentionally refused.",
+    "One Windows build, driver set and Q35 configuration; this is not comprehensive guest-model qualification or a performance benchmark.",
+    "Only the isolated restored guest is cold-started; the production host and original guests are not restarted.",
+    "The checksummed Btrfs direct-I/O profile failed and is blocked in candidate e. The exact kernel-level cause was not proven. No inode flags on existing user images are changed.",
+    "Other saved hardware was initially prepared with d and cold-started again with e. This run does not qualify every hardware field, Windows driver or device model."
+  ],
+  "storageProfile": {
+    "filesystem": "Btrfs",
+    "image": "30 GiB RAW",
+    "NOCOWBeforeWriting": true,
+    "fullSourceAndRestoredSHA256MatchBeforeBoot": true,
+    "nvramSHA256MatchesBackupBeforeBoot": true,
+    "cache": "none",
+    "io": "native",
+    "newDeviceErrors": 0,
+    "newKernelStorageWarnings": 0
+  },
+  "preflightGuards": {
+    "genericVirtioNetQueuesRejected": true,
+    "checksummedBtrfsDirectIORejected": true,
+    "noJobCreatedForRefusedPlans": true,
+    "bufferedAlternativeAccepted": true,
+    "NOCOWDirectIOAccepted": true,
+    "BtrfsRefusalAndBufferedAlternativeObservedDuringInitialEPreparation": true
+  },
+  "previousPackageTest": {
+    "version": "2026.11.18d-beta",
+    "ioThreadScopeChecks": "passed",
+    "guestWitnessAndPayloadAfterColdStart": "passed",
+    "storageProfile": "failed - checksummed Btrfs image reported 39 checksum errors; rejected copy discarded while stopped",
+    "queueProfile": "virtio-net silently lost queues; virtio paired edit saved and verified"
+  },
+  "localValidation": {
+    "goAllPackages": "passed",
+    "virtRace": "passed",
+    "goVet": "passed",
+    "typeScript": "passed",
+    "localization": "passed",
+    "targetedBrowserTests": 2,
+    "packageGatewayAndAssets": "passed"
+  },
+  "installedProductionVersion": "2026.11.18d-beta",
+  "candidateInstalledOnProduction": false,
+  "candidatePublished": false,
+  "harnessPreparationNotes": [
+    "The first e preparation verified the complete source backup and both profile refusals, then stopped before Windows boot because the empty destination was not sized for qemu-img -n.",
+    "The inspected zero-length owned file was sized before conversion on the next run. The complete populated disk and NVRAM matched the backup checksums before Windows boot."
+  ]
+}

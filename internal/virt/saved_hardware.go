@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 )
 
 func savedHardwareAction(k string) bool {
-	return k == "boot.first" || k == "memory.assign" || k == "nic.source" || k == "cpu.assign"
+	return k == "numa.layout" || k == "platform.prepare" || k == "pci.group" || k == "cpu.feature" || k == "hardware.edit" || k == "pcie.prepare" || k == "boot.first" || k == "memory.assign" || k == "nic.source" || k == "cpu.assign"
 }
 
 func memoryLayoutAllowsEdit(raw string, d model.Definition) error {
@@ -232,6 +233,29 @@ func networkSourceXML(raw string, ch model.Change) (string, error) {
 }
 
 func (c *Client) savedHardwareXML(ctx context.Context, v model.VM, ch model.Change) (string, string, error) {
+	if ch.Kind == "numa.layout" {
+		raw, e := numaXML(v, ch)
+		return raw, "", e
+	}
+	if ch.Kind == "platform.prepare" {
+		return c.platformXML(ctx, v, ch)
+	}
+	if ch.Kind == "pci.group" {
+		return c.gpuXML(ctx, v, ch)
+	}
+	if ch.Kind == "cpu.feature" {
+		return c.cpuFeatureXML(ctx, v, ch)
+	}
+	if ch.Kind == "hardware.edit" {
+		return c.reviewHardwareFields(ctx, v, ch)
+	}
+	if ch.Kind == "pcie.prepare" {
+		if v.State != "shut off" {
+			return "", "", errors.New("Stop the VM before reserving PCIe ports.")
+		}
+		raw, err := preparePCIeXML(v.SavedXML, v.Saved, ch)
+		return raw, "", err
+	}
 	if ch.Kind == "boot.first" {
 		if ch.Target != "" || ch.Extra != "" {
 			return "", "", errors.New("Invalid boot parameters.")
@@ -286,7 +310,7 @@ func (c *Client) reviewSavedHardware(ctx context.Context, ch model.Change, id st
 	if e != nil || !savedHardwareApplied(parsed, ch) {
 		return p, errors.New("Saved hardware edit could not be verified before application.")
 	}
-	before := map[string]string{"savedRevision": model.Revision(v.SavedXML), "definition": model.Revision(raw), "hostInterface": link}
+	before := map[string]string{"change": ch.Kind + " → " + ch.Value, "savedRevision": model.Revision(v.SavedXML), "definition": model.Revision(raw), "hostInterface": link}
 	if ch.Kind == "boot.first" {
 		before["change"] = strings.Join(v.Saved.BootOrder, ", ") + " → " + ch.Value
 	}
@@ -301,9 +325,66 @@ func (c *Client) reviewSavedHardware(ctx context.Context, ch model.Change, id st
 		}
 		before["change"] = fmt.Sprintf("%s · %s %s → %s %s", ch.Target, n.Type, n.Bridge+n.HostDevice, ch.Extra, ch.Value)
 	}
-	return model.Plan{ID: id, Change: ch, Resources: []string{"vm:" + v.UUID}, Summary: before["change"], Before: before, Expires: time.Now().UTC().Add(2 * time.Minute), Revision: model.Revision(v.UUID, v.State, before["savedRevision"], before["definition"], link)}, nil
+	resources := []string{"vm:" + v.UUID}
+	if ch.Kind == "pci.group" {
+		for _, id := range strings.Split(ch.Target, ",") {
+			resources = append(resources, "pci:"+id)
+		}
+		before["change"] = ch.Value + " · " + ch.Target
+	}
+	return model.Plan{ID: id, Change: ch, Resources: resources, Summary: before["change"], Before: before, Expires: time.Now().UTC().Add(2 * time.Minute), Revision: model.Revision(v.UUID, v.State, before["savedRevision"], before["definition"], link)}, nil
 }
 func savedHardwareApplied(d model.Definition, ch model.Change) bool {
+	if ch.Kind == "numa.layout" {
+		cells, e := requestedCells(ch.Value, d)
+		return e == nil && slices.Equal(cells, d.NUMACells)
+	}
+	if ch.Kind == "platform.prepare" {
+		if ch.Value == "uefi" {
+			return d.Firmware == "efi"
+		}
+		for _, g := range d.HardwareEditors {
+			if g.Key == "tpm-interface" {
+				for _, f := range g.Fields {
+					if f.Key == "model" && f.Value == ch.Value {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	if ch.Kind == "pci.group" {
+		want := 0
+		if ch.Value == "attach" {
+			want = 1
+		}
+		for _, id := range strings.Split(ch.Target, ",") {
+			if gpuAssigned(d, id) != want {
+				return false
+			}
+		}
+		return true
+	}
+	if ch.Kind == "cpu.feature" {
+		for _, g := range d.HardwareEditors {
+			if g.Key == "feature:"+ch.Target {
+				for _, f := range g.Fields {
+					if f.Key == "policy" && f.Value == ch.Value {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	if ch.Kind == "hardware.edit" {
+		return hardwareApplied(d, ch)
+	}
+	if ch.Kind == "pcie.prepare" {
+		n, e := integer(ch.Value, 1, 16)
+		return e == nil && len(d.NICSlots) == int(n)
+	}
 	if ch.Kind == "boot.first" {
 		return len(d.BootOrder) > 0 && d.BootOrder[0] == ch.Value
 	}
@@ -354,7 +435,7 @@ func (c *Client) runSavedHardware(ctx context.Context, p model.Plan, cp func(str
 	if e != nil || string(again) != string(secure) {
 		return "", "", errors.New("The saved VM definition changed before applying the edit.")
 	}
-	if e = c.defineReviewed(ctx, v.UUID, p.Before["savedRevision"], raw, false); e != nil {
+	if e = c.defineReviewed(ctx, v.UUID, p.Before["savedRevision"], raw, p.Change.Kind == "numa.layout" || p.Change.Kind == "platform.prepare" || p.Change.Kind == "pci.group" || p.Change.Kind == "pcie.prepare" || p.Change.Kind == "hardware.edit" && offlineEditor(v.Saved, p.Change.Target)); e != nil {
 		return "", "", e
 	}
 	after, e := c.VM(ctx, v.UUID)

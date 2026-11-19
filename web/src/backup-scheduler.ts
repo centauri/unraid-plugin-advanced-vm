@@ -2,13 +2,18 @@
 import { button, el, field, input } from "./dom";
 import { t } from "./i18n";
 import { sectionMenu, type Section } from "./sections";
-import { backupModes, scheduleTime, timingFields } from "./schedules";
+import {
+  backupModes,
+  scheduleTime,
+  timingFields,
+  copyScheduleEditor,
+} from "./schedules";
 import type { BackupSchedule, Settings, VM } from "./types";
 
 export function backupScheduler(
   vms: VM[],
   settings: Settings,
-  selection: { key: string },
+  selection: { key: string; copyVM?: string },
   save: (next: Settings) => Promise<void>,
   action: (fn: () => Promise<void>) => Promise<void>,
   openVM: (vm: VM) => void,
@@ -298,6 +303,46 @@ export function backupScheduler(
       },
     });
   }
+  items.push({
+    key: "copies",
+    title: t("Scheduled external copies"),
+    icon: "cloud-upload",
+    open: () => {
+      const pane = el("section"),
+        choose = el("select"),
+        host = el("div");
+      for (const vm of vms.filter((v) => !v.error)) {
+        const spec = settings.copySchedules?.find((s) => s.vmId === vm.uuid);
+        const option = el(
+          "option",
+          vm.name +
+            (spec
+              ? " · " +
+                (spec.enabled ? scheduleTime(spec) : t("Schedule disabled"))
+              : ""),
+        );
+        option.value = vm.uuid;
+        choose.append(option);
+      }
+      const draw = () => {
+        const vm = vmById.get(choose.value);
+        host.replaceChildren(
+          vm
+            ? copyScheduleEditor(vm, settings, save, action)
+            : el("p", t("VM unavailable")),
+        );
+      };
+      if (selection.copyVM && vmById.has(selection.copyVM))
+        choose.value = selection.copyVM;
+      choose.onchange = () => {
+        selection.copyVM = choose.value;
+        draw();
+      };
+      draw();
+      pane.append(field("Virtual machine", choose), host);
+      return pane;
+    },
+  });
   const root = el("section");
   root.append(
     button("Back to backup management", back),

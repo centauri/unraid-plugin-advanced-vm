@@ -8,6 +8,7 @@ import (
 	"time"
 	"unraid-advanced-vm/internal/host"
 	"unraid-advanced-vm/internal/model"
+	"unraid-advanced-vm/internal/protection"
 	"unraid-advanced-vm/internal/scheduler"
 )
 
@@ -36,7 +37,7 @@ func (a *API) tickSchedules(ctx context.Context, now time.Time) error {
 	if a.draining {
 		return nil
 	}
-	if len(s.BackupSchedules)+len(s.SnapshotSchedules) == 0 {
+	if len(s.BackupSchedules)+len(s.SnapshotSchedules)+len(s.CopySchedules) == 0 {
 		if a.schedules != nil {
 			if err := a.schedules.Tick(ctx, nil, now, "The shared backup schedule was removed."); err != nil {
 				return err
@@ -60,6 +61,9 @@ func (a *API) tickSchedules(ctx context.Context, now time.Time) error {
 		a.schedulePool = s.StateDirectory
 		a.schedules = &scheduler.Runner{Store: store, Dispatch: a.dispatchSchedule, OnSkip: func(spec scheduler.Spec, run scheduler.Run) {
 			topic := "Backup"
+			if spec.IsCopy() {
+				topic = "External copy"
+			}
 			if spec.IsSnapshot() {
 				topic = "Snapshot"
 			}
@@ -84,6 +88,14 @@ func (a *API) tickSchedules(ctx context.Context, now time.Time) error {
 // Only complete captures may use the VM's explicit downtime policy.
 func (a *API) scheduledChange(ctx context.Context, spec scheduler.Spec, due time.Time) (model.Change, error) {
 	change, err := spec.Occurrence(due)
+	if err == nil && spec.IsCopy() {
+		inventory, err := protection.ReadInventory(ctx, a.Settings.Get().BackupDirectory, spec.VMID)
+		if err != nil {
+			return change, err
+		}
+		change.Target, err = latestCopySource(inventory, spec.VMID)
+		return change, err
+	}
 	if err != nil || change.Kind != "backup.complete" || a.Settings.Get().BackupShutdownSeconds[change.VMID] == 0 {
 		return change, err
 	}
@@ -92,6 +104,21 @@ func (a *API) scheduledChange(ctx context.Context, spec scheduler.Spec, due time
 		change.Mode = "graceful-full"
 	}
 	return change, err
+}
+func latestCopySource(inventory protection.Inventory, vmID string) (string, error) {
+	var latest protection.Summary
+	for _, set := range inventory.Sets {
+		if set.VMID != vmID || set.Status != "completed" || set.Created == nil || set.CopySource != "" || (set.Mode != "live-disks" && set.Mode != "stopped-full") {
+			continue
+		}
+		if latest.Created == nil || set.Created.After(*latest.Created) || (set.Created.Equal(*latest.Created) && set.ID > latest.ID) {
+			latest = set
+		}
+	}
+	if latest.ID == "" {
+		return "", errors.New("No completed local standalone backup is available to copy.")
+	}
+	return latest.ID, nil
 }
 func (a *API) dispatchSchedule(ctx context.Context, spec scheduler.Spec, run scheduler.Run) (string, error) {
 	if e := a.ensure(); e != nil {
@@ -107,6 +134,9 @@ func (a *API) dispatchSchedule(ctx context.Context, spec scheduler.Spec, run sch
 	plan, e := a.engine.Preview(ctx, change)
 	if e != nil {
 		return "", e
+	}
+	if spec.IsCopy() && plan.Before["copyState"] == "completed" {
+		return "", scheduler.ErrCopyCurrent
 	}
 	deadline := run.Due.Add(time.Minute)
 	if spec.Group != "" {
@@ -145,6 +175,9 @@ func (a *API) scheduleStatus() (any, error) {
 			state, e := a.schedules.Store.Get(spec.Slot())
 			if e == nil {
 				state.VMID = spec.VMID
+				if spec.IsCopy() {
+					state.Kind = "copy"
+				}
 				if spec.IsSnapshot() {
 					state.Kind = "snapshot"
 				}

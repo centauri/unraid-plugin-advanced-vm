@@ -86,6 +86,9 @@ function configured(d: Definition, balloon: boolean) {
       rate(n.outbound),
     );
   }
+  for (const g of d.hardwareEditors || [])
+    for (const f of g.fields)
+      add(t(g.title) + " · " + g.key + " · " + t(f.label), f.value);
   return fields;
 }
 export function pendingChanges(vm: VM, jobs: Job[] = []) {

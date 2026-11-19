@@ -3,7 +3,7 @@ import { button, el } from "./dom";
 import { t } from "./i18n";
 import { sectionMenu, type Section } from "./sections";
 import { startupEditor } from "./provisioning";
-import { scheduleEditor } from "./schedules";
+import { scheduleEditor, copyScheduleEditor } from "./schedules";
 import type { VM, Settings } from "./types";
 
 type Rules = NonNullable<Settings["startupRules"]>;
@@ -81,6 +81,9 @@ export function automationView(
       },
     });
   }
+  const copy = s.copySchedules?.find(spec=>spec.vmId===vm.uuid);
+  items.push({key:"copy", title:t("Scheduled external copy"),icon:"cloud-upload",detail:copy?.enabled ? copy.time+" · "+copy.timezone : t(copy?"Schedule disabled":"Not configured"),
+    open:()=>copyScheduleEditor(vm,s,save,action,openTask)});
   items.push({
     key: "startup",
     title: t("Startup dependencies"),

@@ -1,0 +1,42 @@
+{
+  "date": "2026-11-18",
+  "candidate": "2026.11.18g",
+  "packageSHA256": "598e776b974548102718ff12c4e8dceb0f00ca97abb4e52f6897115d5d01ec81",
+  "platform": "Isolated Unraid 7.3.4 kernel, private libvirt registry, private Btrfs pool and loopback networking. The final package checksum was checked inside the guest.",
+  "scenario": "tests/integration/coverage-and-destination-scenario",
+  "scheduledCopyAndRestore": [
+    "Created a NAS destination, listed it, wrote and independently read back a probe. The probe produced no backup set or protection evidence.",
+    "Unmounted the CIFS share. The test reported a failure and created no fallback directory on local storage.",
+    "Created a stopped UEFI Linux backup. Detected the completed local set while the source VM had no verified external copy or restore test.",
+    "Ran the scheduled copy against the mounted SMB share. The evidence identified the source VM, set and successful outbound job.",
+    "Staged and registered a network-isolated recovery VM. Those operations did not advance the restore-test date.",
+    "Booted the recovered guest and observed its OS through QEMU Guest Agent. Verified an independent timestamp for the original VM and set, with the original guest still stopped.",
+    "Restarted the task service against the same pool and observed identical verification evidence."
+  ],
+  "transportTests": {
+    "NAS": "Mounted Samba/CIFS share. Destination test, full copy and retrieval of a multi-chunk disk and recovery artifacts passed.",
+    "S3": "Local HTTPS S3-compatible fixture with SigV4 requests. Verified create-only writes and read-back, interruption, retry and independent artifact comparisons.",
+    "pairedHost": "Separate receivers over pinned SSH in a private network namespace. Verified the storage probe, transfer interruption, resume and original artifact integrity."
+  },
+  "localChecks": {
+    "browserTestsPassed": 137,
+    "suite": "make test",
+    "browserCoverage": [
+      "Create and test a destination from the central planner while preserving the unsaved schedule, then reopen it through VM Automation.",
+      "Save S3 credentials separately from the per-VM planner. Verify a failed probe is reported inline.",
+      "Check the three separate dates centrally and per VM. Open the correct local set and look up the restore job in VM Activity."
+    ],
+    "journal": "Per-source attribution, exclusion of unrelated or failed tasks, subsecond ordering, last-proof retention and journal reopen."
+  },
+  "scope": "Commercial S3 services and an independent NFS server were outside this run.",
+  "production": {
+    "installedVersion": "2026.11.18f",
+    "candidateInstalled": false,
+    "stateCompared": [
+      "Saved/active definitions and instance IDs",
+      "Protected Windows disk metadata and snapshot catalogue",
+      "Existing task IDs"
+    ],
+    "simulatorFilesRemoved": true
+  }
+}

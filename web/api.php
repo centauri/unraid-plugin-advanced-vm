@@ -19,14 +19,14 @@ if ($method === 'POST') {
     $given = $_SERVER['HTTP_X_ADVANCED_VM_CSRF'] ?? ($_POST['csrf_token'] ?? null);
     if (!\AdvancedVM\csrfValid($given, $token)) { fail(403, 'Invalid CSRF token'); }
     if (isset($_GET['resource'])) {
-        if ($_GET['resource'] !== 'disk-device') { fail(404, 'Unknown resource'); }
-        $url .= '/disk-device';
+        if (!in_array($_GET['resource'], ['disk-device', 'backup-target-test'], true)) { fail(404, 'Unknown resource'); }
+        $url .= '/' . $_GET['resource'];
     }
     $body = $_POST['payload'] ?? null;
     if (!is_string($body) || strlen($body) > 262144) { fail(400, 'Invalid request'); }
 } else {
     $resource = $_GET['resource'] ?? '';
-    if (!is_string($resource) || !in_array($resource, ['backup-files','external-backups','backup-targets','status','hosts','host-pairing','settings','settings-storage','disk-pools','resource-overview','vms','tasks','task-history','metrics','metric-range','history-status','guest-details','history','logs','diagnostics','hardware','usb','networks','disk-growth','guest-capacity','console','snapshots','backups','templates','transfers','schedules'], true)) { fail(404, 'Unknown resource'); }
+    if (!is_string($resource) || !in_array($resource, ['backup-files','external-backups','backup-targets','protection-evidence','status','hosts','host-pairing','settings','settings-storage','disk-pools','resource-overview','vms','tasks','task-history','metrics','metric-range','history-status','guest-details','history','logs','diagnostics','hardware','usb','networks','disk-growth','guest-capacity','console','snapshots','backups','templates','transfers','schedules'], true)) { fail(404, 'Unknown resource'); }
     $url .= '?resource=' . rawurlencode($resource);
     if ($resource === 'metric-range' || $resource === 'guest-details' || $resource === 'disk-growth' || $resource === 'guest-capacity' || $resource === 'console' || $resource === 'snapshots' || (in_array($resource, ['external-backups','backups','tasks','task-history'], true) && isset($_GET['vmId']))) {
         $id = $_GET['vmId'] ?? '';

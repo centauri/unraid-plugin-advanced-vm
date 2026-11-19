@@ -123,3 +123,30 @@ func TestISOInterveningMounts(t *testing.T) {
 		t.Fatal("accepted hard links")
 	}
 }
+
+func TestWritableChildDataset(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "disk.raw")
+	if e := os.WriteFile(f, []byte("sentinel"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	st, _ := os.Stat(f)
+	mounts := []storage.Mount{{ID: "1", Device: "1:1", Root: "/", Path: "/mnt/pool", FS: "zfs", Options: "rw"}, {ID: "2", Device: "1:2", Root: "/", Path: "/mnt/pool/domains/guest", FS: "zfs", Options: "rw"}}
+	path := "/mnt/pool/domains/guest/disk.img"
+	source := func(m storage.Mount) (string, error) { return strings.TrimPrefix(m.Path, "/mnt/"), nil }
+	if _, e := validateWritableImage(path, path, st, mounts, source); e != nil {
+		t.Fatal(e)
+	}
+	for _, index := range []int{0, 1} {
+		m := append([]storage.Mount(nil), mounts...)
+		m[index].Options = "ro"
+		if _, e := validateWritableImage(path, path, st, m, source); e == nil {
+			t.Fatal("read-only image accepted")
+		}
+	}
+	if _, e := validateWritableImage(path, path, st, mounts, func(storage.Mount) (string, error) { return "foreign/dataset", nil }); e == nil {
+		t.Fatal("foreign dataset accepted")
+	}
+	if _, e := validateWritableImage(path, path, st, mounts[1:], source); e == nil {
+		t.Fatal("missing pool accepted")
+	}
+}

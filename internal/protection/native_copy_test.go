@@ -122,6 +122,9 @@ func TestNativeExternalBackupCopy(t *testing.T) {
 	}
 	peer := copySSH(t, ctx, src.MoveHost, dst, client)
 	src.MovePeers = func() []fleet.Peer { return []fleet.Peer{peer} }
+	if err := src.TestCopyDestination(ctx, "copy-remote", peer.Label); err != nil {
+		t.Fatal("paired storage test", err)
+	}
 	r, e := OpenRepository(src.BackupDirectory())
 	if e != nil {
 		t.Fatal(e)

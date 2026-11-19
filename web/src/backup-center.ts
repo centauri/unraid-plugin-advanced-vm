@@ -16,6 +16,8 @@ export function backupCenter(
   filter: BackupFilter,
   select: (key: string) => void,
   openScheduler: () => void,
+  openTask: (vm: VM, id: string) => void,
+  onlyVM?: VM,
 ) {
   const root = el("section", "", "avm-backup-center");
   const toolbar = el("div", "", "avm-toolbar");
@@ -26,18 +28,26 @@ export function backupCenter(
   const table = el("table", "", "avm-table");
   const row = table.createTHead().insertRow();
   for (const title of [
-    "Virtual machine",
-    "Backup schedule",
-    "Next scheduled backup",
-    "Last scheduled run",
-    "Latest completed backup",
+    ...(onlyVM
+      ? []
+      : [
+          "Virtual machine",
+          "Backup schedule",
+          "Next scheduled backup",
+          "Last scheduled run",
+        ]),
+    "Latest local backup",
+    "Last verified external copy",
+    "Last successful restore test",
   ]) {
     const cell = el("th", t(title));
     cell.scope = "col";
     row.append(cell);
   }
   const body = table.createTBody();
-  coverage.append(el("summary", t("Backup coverage")));
+  coverage.append(
+    el("summary", t(onlyVM ? "Backup protection" : "Backup coverage")),
+  );
   if (
     settings.backupSchedules?.some((s) => s.enabled) &&
     (!settings.enabled || !settings.allowChanges)
@@ -61,7 +71,9 @@ export function backupCenter(
   );
   const empty = el("p", t("No matching backup sets"));
   empty.hidden = true;
-  root.append(el("h2", t("Backup management")), toolbar, coverage, empty);
+  if (!onlyVM) root.append(el("h2", t("Backup management")), toolbar);
+  root.append(coverage);
+  if (!onlyVM) root.append(empty);
 
   const schedules = new Map(
     settings.backupSchedules?.map((s) => [s.vmId.toLowerCase(), s]),
@@ -89,9 +101,23 @@ export function backupCenter(
       return date.toLocaleString(undefined, options);
     }
   }
-  const cells = new Map<string, { next: HTMLElement; last: HTMLElement }>();
+  type Proof = { jobId: string; at: string };
+  type Evidence = Record<string, { copy?: Proof; restore?: Proof }>;
+  let evidence: Evidence | undefined;
+  const cells = new Map<
+    string,
+    {
+      vm: VM;
+      next?: HTMLElement;
+      last?: HTMLElement;
+      copy: HTMLElement;
+      restore: HTMLElement;
+    }
+  >();
   let report: ScheduleStatus | undefined;
-  let request: Promise<ScheduleStatus> | undefined;
+  let request:
+    | Promise<[ScheduleStatus | undefined, Evidence | undefined]>
+    | undefined;
   let lastRequestAt = 0;
   function showTimes() {
     const next = new Map(
@@ -102,7 +128,10 @@ export function backupCenter(
     const runs = new Map<string, ScheduleStatus["runs"][number]>();
     for (const run of report?.runs || []) {
       const id = run.vmId.toLowerCase();
-      if (!run.key.startsWith("schedule:snapshot:") && !runs.has(id))
+      if (
+        run.key.toLowerCase().startsWith("schedule:" + id + ":") &&
+        !runs.has(id)
+      )
         runs.set(id, run);
     }
     for (const [id, cell] of cells) {
@@ -116,6 +145,34 @@ export function backupCenter(
         !report.paused &&
         !report.error;
       const time = active ? displayTime(nextAt, schedule?.timezone) : "";
+      for (const kind of ["copy", "restore"] as const) {
+        const proof = evidence?.[id]?.[kind];
+        const node = cell[kind];
+        const label = proof && displayTime(proof.at, schedule?.timezone);
+        const key =
+          label && proof
+            ? proof.jobId + "|" + label
+            : evidence
+              ? "empty"
+              : "unavailable";
+        if (node.dataset.proof === key) continue;
+        node.dataset.proof = key;
+        node.replaceChildren();
+        if (proof && label) {
+          node.append(
+            button(
+              label,
+              () => openTask(cell.vm, proof.jobId),
+              "avm-link",
+              false,
+            ),
+          );
+        } else
+          node.textContent = t(
+            evidence ? "No verified result recorded" : "Unavailable",
+          );
+      }
+      if (!cell.next || !cell.last) continue;
       cell.next.textContent = schedule?.enabled
         ? time || t("Unavailable")
         : "—";
@@ -134,13 +191,21 @@ export function backupCenter(
     if (request) return;
     if (Date.now() - lastRequestAt < 60000) return;
     lastRequestAt = Date.now();
-    const pending = api("schedules");
+    const pending = Promise.all([
+      onlyVM
+        ? Promise.resolve(undefined)
+        : api("schedules").catch(() => undefined),
+      api("protection-evidence").catch(() => undefined),
+    ] as const);
     request = pending;
     try {
       const result = await pending;
-      if (request === pending && root.isConnected) report = result;
+      if (request === pending && root.isConnected) [report, evidence] = result;
     } catch {
-      if (request === pending) report = undefined;
+      if (request === pending) {
+        report = undefined;
+        evidence = undefined;
+      }
     } finally {
       if (request === pending) {
         request = undefined;
@@ -152,6 +217,10 @@ export function backupCenter(
   readWhileOpen(coverage, observeSchedule, 60000);
 
   function choose(id: string, key: string) {
+    if (onlyVM) {
+      select(key);
+      return;
+    }
     picker.value = filter.vmId = id;
     search.value = filter.query = "";
     coverage.hidden = !!id || !vms.length;
@@ -169,6 +238,7 @@ export function backupCenter(
     if (!sets) {
       lastRequestAt = 0;
       report = undefined;
+      evidence = undefined;
       request = undefined;
     }
     cells.clear();
@@ -179,7 +249,8 @@ export function backupCenter(
       const id = set.vmId?.toLowerCase();
       if (!id) continue;
       if (!names.has(id)) names.set(id, set.vmName || id);
-      if (set.status === "completed" && !latest.has(id)) latest.set(id, set);
+      if (set.status === "completed" && set.mode !== "template" && !set.copySource && !latest.has(id))
+        latest.set(id, set);
     }
     const registered = new Map(vms.map((vm) => [vm.uuid.toLowerCase(), vm]));
     for (const [id, vm] of registered) names.set(id, vm.name);
@@ -207,21 +278,32 @@ export function backupCenter(
       );
       option.value = id;
       picker.append(option);
-      if (!vm) continue;
+      if (!vm || (onlyVM && onlyVM.uuid.toLowerCase() !== id)) continue;
       const tr = body.insertRow();
-      tr.insertCell().append(
-        button(
-          label,
-          () => choose(id, vm.error ? "" : "schedule"),
-          "avm-link",
-          false,
-        ),
-      );
       const schedule = schedules.get(id);
-      tr.insertCell().textContent = schedule
-        ? [schedule.group, schedule.enabled ? scheduleTime(schedule) : t("Schedule disabled")].filter(Boolean).join(" · ")
-        : t("Not configured");
-      cells.set(id, { next: tr.insertCell(), last: tr.insertCell() });
+      let next: HTMLElement | undefined, last: HTMLElement | undefined;
+      if (!onlyVM) {
+        tr.insertCell().append(
+          button(
+            label,
+            () => choose(id, vm.error ? "" : "schedule"),
+            "avm-link",
+            false,
+          ),
+        );
+        tr.insertCell().textContent = schedule
+          ? [
+              schedule.group,
+              schedule.enabled
+                ? scheduleTime(schedule)
+                : t("Schedule disabled"),
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : t("Not configured");
+        next = tr.insertCell();
+        last = tr.insertCell();
+      }
       const cell = tr.insertCell(),
         set = latest.get(id);
       if (set) {
@@ -233,9 +315,16 @@ export function backupCenter(
         );
         cell.append(link);
       } else cell.textContent = t(sets ? "No completed backup" : "Unavailable");
+      cells.set(id, {
+        vm,
+        next,
+        last,
+        copy: tr.insertCell(),
+        restore: tr.insertCell(),
+      });
     }
     picker.value = filter.vmId;
-    coverage.hidden = !!filter.vmId || !vms.length;
+    coverage.hidden = !onlyVM && (!!filter.vmId || !vms.length);
     showTimes();
     void observeSchedule();
   }

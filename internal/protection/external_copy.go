@@ -126,8 +126,16 @@ func remoteChunk(ctx context.Context, s backupcopy.Store, key string, w io.Write
 	return s.Check()
 }
 func walkArtifact(ctx context.Context, s backupcopy.Store, d ExternalTransport, index int, w io.Writer) error {
+	return readArtifactParts(ctx, s, d, index, w, nil)
+}
+func readArtifactParts(ctx context.Context, s backupcopy.Store, d ExternalTransport, index int, w io.Writer, beforePart func() error) error {
 	remaining := d.Manifest.Artifacts[index].Bytes
 	for part := 0; remaining > 0; part++ {
+		if beforePart != nil {
+			if e := beforePart(); e != nil {
+				return e
+			}
+		}
 		n := min(remaining, d.ChunkBytes)
 		if e := remoteChunk(ctx, s, partKey(d.Manifest.ID, index, part), w, n); e != nil {
 			return e
@@ -512,4 +520,36 @@ func checkConditional(ctx context.Context, s backupcopy.Store, id string) error 
 		return errors.New("Destination conditional-write verification failed.")
 	}
 	return nil
+}
+
+// TestCopyDestination only accepts registered destinations. A probe is separate
+// from a verified backup copy and never contributes a protection timestamp.
+func (c *Coordinator) TestCopyDestination(ctx context.Context, kind, target string) error {
+	switch kind {
+	case "copy-external":
+		_, s, err := c.externalTarget(target)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		if _, err = s.ListSets(ctx); err != nil {
+			return err
+		}
+		return checkConditional(ctx, s, model.ID())
+	case "copy-remote":
+		peer, err := c.peer(target)
+		if err != nil {
+			return err
+		}
+		reply, err := c.copyExchange(ctx, peer, copyRequest{Op: "test-storage", From: c.MoveHost}, nil)
+		if err != nil {
+			return err
+		}
+		if reply.State != "storage-tested" {
+			return errors.New("The paired host did not confirm a storage test.")
+		}
+		return nil
+	default:
+		return errors.New("Choose a configured external backup destination.")
+	}
 }

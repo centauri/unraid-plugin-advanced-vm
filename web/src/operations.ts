@@ -6,6 +6,13 @@ import { t } from "./i18n";
 import { el, button, field, input, select } from "./dom";
 import type { VM, Definition, Change, Plan } from "./types";
 export const operationNames: Record<string, string> = {
+  "hardware.edit": "Edit hardware settings",
+  "pcie.prepare": "Reserve free PCIe ports",
+  "cpu.feature": "Set CPU feature policy",
+  "lifecycle.set": "Edit power event policy",
+  "iothread.add": "Add I/O thread",
+  "iothread.remove": "Remove I/O thread",
+  "iothread.tune": "Tune I/O thread",
   "backup.live": "Live disk backup",
   "snapshot.create": "Create disk snapshot",
   "template.create": "Create template",

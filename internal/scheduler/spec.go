@@ -14,19 +14,20 @@ import (
 )
 
 type Spec struct {
-	Group    string `json:"group,omitempty"`
-	Keep     int    `json:"keep,omitempty"`
-	Capture  string `json:"capture,omitempty"`
-	VMID     string `json:"vmId"`
-	Enabled  bool   `json:"enabled"`
-	Time     string `json:"time"`
-	Timezone string `json:"timezone"`
-	Weekdays []int  `json:"weekdays"`
+	Destination string `json:"destination,omitempty"`
+	Group       string `json:"group,omitempty"`
+	Keep        int    `json:"keep,omitempty"`
+	Capture     string `json:"capture,omitempty"`
+	VMID        string `json:"vmId"`
+	Enabled     bool   `json:"enabled"`
+	Time        string `json:"time"`
+	Timezone    string `json:"timezone"`
+	Weekdays    []int  `json:"weekdays"`
 }
 
 func Validate(specs []Spec) error {
-	if len(specs) > 200 {
-		return errors.New("at most 200 schedules are supported")
+	if len(specs) > 300 {
+		return errors.New("at most 300 schedules are supported")
 	}
 	seen := map[string]bool{}
 	groups := map[string]Spec{}
@@ -35,6 +36,13 @@ func Validate(specs []Spec) error {
 			return errors.New("each schedule type requires a unique VM UUID")
 		}
 		seen[s.Slot()] = true
+		if s.IsCopy() {
+			if s.Destination == "" || len(s.Destination) > 100 || strings.IndexFunc(s.Destination, unicode.IsControl) >= 0 || s.Group != "" {
+				return errors.New("Select a destination for the individual copy schedule.")
+			}
+		} else if s.Destination != "" {
+			return errors.New("Unexpected destination on a capture schedule.")
+		}
 		if s.Group != "" {
 			if s.IsSnapshot() || strings.TrimSpace(s.Group) != s.Group || utf8.RuneCountInString(s.Group) > 64 || strings.IndexFunc(s.Group, unicode.IsControl) >= 0 {
 				return errors.New("invalid shared backup schedule name")
@@ -81,6 +89,9 @@ func (s Spec) revision() string {
 	rev := model.Revision(s.VMID, s.Time, s.Timezone, strconv.FormatBool(s.Enabled), fmtDays(s.Weekdays))
 	if s.Group != "" {
 		rev = model.Revision(rev, "group", s.Group)
+	}
+	if s.IsCopy() {
+		rev = model.Revision(rev, s.Destination)
 	}
 	if s.Capture != "" {
 		rev = model.Revision(rev, s.Capture)
@@ -166,6 +177,8 @@ func (s Spec) Change() (model.Change, error) {
 	switch s.Capture {
 	case "":
 		return ch, nil
+	case "copy-external", "copy-remote":
+		return model.Change{VMID: s.VMID, Kind: "backup.copy", Mode: strings.TrimPrefix(s.Capture, "copy-"), Value: s.Destination}, nil
 	case "snapshot":
 		return model.Change{VMID: s.VMID, Kind: "snapshot.create", Mode: "external"}, nil
 	case "live-crash":
@@ -186,7 +199,11 @@ func (s Spec) Change() (model.Change, error) {
 }
 
 func (s Spec) IsSnapshot() bool { return s.Capture == "snapshot" }
+func (s Spec) IsCopy() bool     { return s.Capture == "copy-external" || s.Capture == "copy-remote" }
 func (s Spec) Slot() string {
+	if s.IsCopy() {
+		return "copy:" + s.VMID
+	}
 	if s.IsSnapshot() {
 		return "snapshot:" + s.VMID
 	}

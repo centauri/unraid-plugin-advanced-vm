@@ -26,7 +26,26 @@ export type OtherStorage = {
   source: string;
   kind: string;
 };
+export type HardwareGroup = {
+  key: string;
+  title: string;
+  help: string;
+  reason?: string;
+  offline: boolean;
+  fields: {
+    key: string;
+    label: string;
+    value: string;
+    choices?: string[];
+    minimum?: number;
+    maximum?: number;
+  }[];
+};
 export type Definition = {
+  firmware?: string;
+  numaCells?: {cpus:string;memoryMiB:number}[];
+  numaReason?: string;
+  hardwareEditors?: HardwareGroup[];
   bootReason?: string;
   usbAssignments?: string[];
   bootOrder?: string[];
@@ -195,6 +214,7 @@ export type VM = {
   capabilities: Record<string, Capability>;
 };
 export type BackupSchedule = {
+  destination?: string;
   group?: string;
   keep?: number;
   capture?: string;
@@ -205,6 +225,7 @@ export type BackupSchedule = {
   weekdays: number[];
 };
 export type Settings = {
+  copySchedules?: BackupSchedule[];
   backupTargets?: import("./backup-targets").BackupTarget[];
   receiveBackupCopies?: boolean;
   hosts?: import("./hosts").Peer[];

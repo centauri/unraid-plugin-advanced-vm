@@ -45,3 +45,7 @@ Version 2 points validate the entire base-to-target chain, exact dependency hash
 See `tests/evidence/incremental-workflow-2026-11-17.json` and the native test for precise scope. This is an initial beta, not evidence of guest boot recovery, sudden host power-loss survival, 7.2/7.4 checkpoint compatibility or snapshot coexistence. Those remain qualification gates.
 
 References: [libvirt backup XML](https://libvirt.org/formatbackup.html), [libvirt checkpoints](https://libvirt.org/formatcheckpoint.html), [libvirt incremental backup internals](https://libvirt.org/kbase/internals/incremental-backup.html), [QEMU NBD extensions](https://www.qemu.org/docs/master/interop/nbd.html).
+
+## Verify a restore point
+
+Select a base or dependent point in either Backups view and choose **Review chain verification → Verify incremental chain**. The worker follows the parent manifests, verifies the configuration and stored disk artifact checksums for every ancestor, then rechecks chain identity. The task records the result in the operation journal. A mismatch fails the task. An interruption leaves the result unverified and the check can be started again. Verification reads the backup pool and needs no disk-image reconstruction space. Guest bootability requires a separate restore test.

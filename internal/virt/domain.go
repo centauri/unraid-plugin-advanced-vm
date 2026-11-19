@@ -104,6 +104,10 @@ type XMLDomain struct {
 		Unit  string `xml:"unit,attr"`
 	} `xml:"currentMemory"`
 	OS struct {
+		Firmware string `xml:"firmware,attr"`
+		Loader   struct {
+			Type string `xml:"type,attr"`
+		} `xml:"loader"`
 		Boot []struct {
 			Dev string `xml:"dev,attr"`
 		} `xml:"boot"`
@@ -281,6 +285,10 @@ func parseDefinition(data string, live bool) (XMLDomain, model.Definition, error
 		}
 	}
 	d.Machine = x.OS.Type.Machine
+	d.Firmware = x.OS.Firmware
+	if d.Firmware == "" && x.OS.Loader.Type == "pflash" {
+		d.Firmware = "efi"
+	}
 	d.NVRAM = x.OS.NVRAM
 	d.TPM = x.Devices.TPM != nil
 	d.HostDevices = len(x.Devices.HostDevices)
@@ -375,13 +383,17 @@ func parseDefinition(data string, live bool) (XMLDomain, model.Definition, error
 	inspectNetworkTopology(data, &d, live, networkBoot)
 	inspectDiskTopology(data, &d, live)
 	_, d.Hotplug = resourceLayout(data, d)
+	d.HardwareEditors = hardwareInventory(data)
+	d.NUMACells, d.NUMAReason = numaInventory(data, d)
+	hardwareReasons(data, &d)
 	return x, d, nil
 }
 
 type Client struct {
-	CatalogueRoot string
-	referenceEnv  *referenceEnvironment
-	DiskProbe     func(context.Context, model.Change, bool) (string, error)
+	CatalogueRoot   string
+	referenceEnv    *referenceEnvironment
+	DiskProbe       func(context.Context, model.Change, bool) (string, error)
+	DiskTuningProbe func(string) (string, error)
 
 	Runner        Runner
 	NetworkReader func(context.Context) (model.Networks, error)
@@ -682,6 +694,19 @@ func Capabilities(v model.VM) map[string]model.Capability {
 	for _, k := range []string{"restore", "clone", "import", "export"} {
 		m[k] = model.Capability{Reason: "This action is unavailable here."}
 	}
+	for _, k := range []string{"lifecycle.set", "iothread.add", "iothread.remove", "iothread.tune"} {
+		modes := []string{"config"}
+		if v.State == "running" {
+			modes = []string{"live", "both", "config"}
+		}
+		m[k] = model.Capability{Available: v.State == "running" || v.State == "shut off", Modes: modes, Reason: "Wait until the VM is running or fully stopped."}
+	}
+	m["hardware.edit"] = model.Capability{Available: v.State == "running" || v.State == "shut off", Modes: []string{"config"}, Reason: "Save hardware changes while the VM is running or fully stopped."}
+	m["cpu.feature"] = m["hardware.edit"]
+	m["numa.layout"] = model.Capability{Available: v.State == "shut off" && v.Saved.NUMAReason == "", Modes: []string{"config"}, Reason: v.Saved.NUMAReason}
+	m["platform.prepare"] = model.Capability{Available: v.State == "shut off", Modes: []string{"config"}, Reason: "Fully stop the VM before preparing firmware or a TPM."}
+	m["pci.group"] = model.Capability{Available: v.State == "shut off", Modes: []string{"config"}, Reason: "Fully stop the VM before changing PCI assignments."}
+	m["pcie.prepare"] = model.Capability{Available: v.State == "shut off" && (v.Saved.Machine == "q35" || strings.HasPrefix(v.Saved.Machine, "pc-q35-")), Modes: []string{"config"}, Reason: "Stop a Q35 VM to reserve free PCIe ports."}
 	m["resource.prepare"] = model.Capability{Available: v.State == "shut off" && v.Saved.Hotplug.Platform, Modes: []string{"config"}, Reason: "Stop the VM to reserve capacity."}
 	for _, kind := range []string{"cpu.hotplug", "memory.hotplug"} {
 		d := v.Saved

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unraid-advanced-vm/internal/model"
 )
 
 type copyRequest struct {
@@ -82,7 +83,7 @@ func (c *Coordinator) ServeCopy(ctx context.Context, source string, in io.Reader
 }
 func (c *Coordinator) receiveCopy(ctx context.Context, source string, q copyRequest, in io.Reader) (copyReply, error) {
 	reply := copyReply{Received: []string{}}
-	if !digest.MatchString(source) || q.From != source || !digest.MatchString(c.MoveHost) || source == c.MoveHost || q.Manifest.Validate() != nil || q.Manifest.Mode == "template" || !slices.Contains([]string{"probe", "begin", "put", "finish", "verify"}, q.Op) {
+	if !digest.MatchString(source) || q.From != source || !digest.MatchString(c.MoveHost) || source == c.MoveHost || (q.Op != "test-storage" && (q.Manifest.Validate() != nil || q.Manifest.Mode == "template" || !slices.Contains([]string{"probe", "begin", "put", "finish", "verify"}, q.Op))) {
 		return reply, errors.New("invalid backup copy request")
 	}
 	for _, a := range q.Manifest.Artifacts {
@@ -113,7 +114,7 @@ func (c *Coordinator) receiveCopy(ctx context.Context, source string, q copyRequ
 		return guard()
 	}
 	reply.Host, reply.Storage, reply.Directory = c.MoveHost, identity, path
-	if (q.Op != "probe" && (q.To == "" || q.Storage == "")) || (q.To != "" && q.To != reply.Host) || (q.Storage != "" && q.Storage != identity) {
+	if (q.Op != "probe" && q.Op != "test-storage" && (q.To == "" || q.Storage == "")) || (q.To != "" && q.To != reply.Host) || (q.Storage != "" && q.Storage != identity) {
 		return reply, errors.New("destination host or pool changed")
 	}
 	lock, e := r.root.Open(".")
@@ -125,6 +126,44 @@ func (c *Coordinator) receiveCopy(ctx context.Context, source string, q copyRequ
 		return reply, errors.New("another incoming copy is using this repository")
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	if q.Op == "test-storage" {
+		if e = r.check(); e != nil {
+			return reply, e
+		}
+		id := model.ID()
+		name := ".avm-copy-test-" + id
+		f, err := r.root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return reply, err
+		}
+		defer func() {
+			if r.check() == nil {
+				_ = r.root.Remove(name)
+			}
+		}()
+		_, err = f.WriteString(id)
+		if err == nil {
+			err = f.Sync()
+		}
+		closeErr := f.Close()
+		if err != nil {
+			return reply, err
+		}
+		if closeErr != nil {
+			return reply, closeErr
+		}
+		read, err := regular(r.root, name, int64(len(id)))
+		if err != nil {
+			return reply, err
+		}
+		defer read.Close()
+		value, err := io.ReadAll(io.LimitReader(read, int64(len(id)+1)))
+		if err != nil || string(value) != id {
+			return reply, errors.New("Destination read-back failed.")
+		}
+		reply.State = "storage-tested"
+		return reply, r.check()
+	}
 	id := q.Manifest.ID
 	root, e := r.openSet(id)
 	if os.IsNotExist(e) {

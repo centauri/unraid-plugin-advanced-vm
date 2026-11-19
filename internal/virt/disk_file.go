@@ -5,32 +5,36 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"unraid-advanced-vm/internal/model"
 	"unraid-advanced-vm/internal/storage"
 )
 
 func validateImageFile(path, real string, st os.FileInfo, mounts []storage.Mount) (string, error) {
+	return validateWritableImage(path, real, st, mounts, storage.MountSource)
+}
+
+func validateWritableImage(path, real string, st os.FileInfo, mounts []storage.Mount, source func(storage.Mount) (string, error)) (string, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || real != path {
 		return "", errors.New("image paths must be absolute and contain no symlinks")
 	}
-	mount, err := storage.VerifyPool(path, mounts)
+	identity, err := validateMediaFile(real, real, st, mounts, func(m storage.Mount) (string, error) {
+		if m.FS == "zfs" {
+			return source(m)
+		}
+		return "", nil
+	})
 	if err != nil {
-		return "", err
+		return "", errors.New(strings.ReplaceAll(err.Error(), "ISO", "Disk"))
 	}
-	stat, ok := st.Sys().(*syscall.Stat_t)
-	if !st.Mode().IsRegular() || st.Size() <= 0 || !ok || stat.Nlink != 1 {
-		return "", errors.New("image must be a non-empty regular file without hard links")
+	for _, m := range mounts {
+		if storage.Within(real, m.Path) && strings.Contains(","+m.Options+",", ",ro,") {
+			return "", errors.New("disk storage is read-only")
+		}
 	}
-	// Deliberately exclude size/mtime: guest writes legitimately change those.
-	if mount.Root != "/" {
-		return "", errors.New("disk attachment requires an unaliased pool root mount")
-	}
-	return fmt.Sprintf("%d:%d/", stat.Dev, stat.Ino) + model.Revision(mount.ID, mount.Device, mount.Root, mount.Path, mount.FS, mount.Options), nil
+	return identity, nil
 }
 func imageFileIdentity(path string) (string, error) {
 	if len(path) > 4096 || strings.ContainsAny(path, "\x00\r\n") {
@@ -40,7 +44,10 @@ func imageFileIdentity(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	st, err := os.Lstat(path)
+	if err = nativeExclusiveAlias(path, real); err != nil {
+		return "", err
+	}
+	st, err := os.Lstat(real)
 	if err != nil {
 		return "", err
 	}
@@ -48,7 +55,7 @@ func imageFileIdentity(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return validateImageFile(path, real, st, mounts)
+	return validateImageFile(real, real, st, mounts)
 }
 
 // Accept only independent, clean image files. Never force a QEMU image lock or

@@ -16,7 +16,8 @@ import (
 
 // Optical media is read-only. Unlike writable disk attachment and recovery
 // storage, it may live in a pool's separately mounted ZFS share dataset, or on
-// a read-only pool. Keep this exception out of VerifyPool/imageFileIdentity.
+// a read-only pool. Writable images reuse the identity checks with an additional
+// read-only guard. Operation databases still require VerifyPool.
 func mediaFileIdentity(path string) (string, error) {
 	if len(path) > 4096 || strings.ContainsAny(path, "\x00\r\n") {
 		return "", errors.New("Invalid ISO path")

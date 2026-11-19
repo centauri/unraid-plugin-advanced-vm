@@ -158,6 +158,10 @@ type Hotplug struct {
 	MemoryReason string `json:"memoryReason"`
 }
 type Definition struct {
+	NUMACells        []NUMACell          `json:"numaCells,omitempty"`
+	NUMAReason       string              `json:"numaReason,omitempty"`
+	Firmware         string              `json:"firmware,omitempty"`
+	HardwareEditors  []HardwareGroup     `json:"hardwareEditors,omitempty"`
 	BootReason       string              `json:"bootReason,omitempty"`
 	USBAssignments   []string            `json:"usbAssignments,omitempty"`
 	BootOrder        []string            `json:"bootOrder,omitempty"`

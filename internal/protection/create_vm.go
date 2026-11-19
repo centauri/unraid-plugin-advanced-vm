@@ -26,14 +26,6 @@ type installOptions struct {
 	Boot     string `json:"boot"`
 }
 
-func installerFiles(firmware string) (code, vars string) {
-	suffix := "-pure-efi"
-	if firmware == "uefi-tpm" {
-		suffix += "-tpm"
-	}
-	prefix := "/usr/share/qemu/ovmf-x64/OVMF_"
-	return prefix + "CODE" + suffix + ".fd", prefix + "VARS" + suffix + ".fd"
-}
 func newGuestXML(p model.Plan, o installOptions) string {
 	b := p.Before
 	dir := b["directory"]
@@ -47,7 +39,7 @@ func newGuestXML(p model.Plan, o installOptions) string {
 	}
 	profile := fmt.Sprintf("<metadata><vmtemplate xmlns='http://unraid' name='%s' icon='%s' os='%s'/></metadata><clock offset='%s'/>", guestName, icon, osID, clock)
 	if o.Firmware != "bios" {
-		code, _ := installerFiles(o.Firmware)
+		code, _ := virt.UnraidFirmwareFiles(o.Firmware)
 		osfw = "<loader readonly='yes' type='pflash'>" + code + "</loader><nvram>" + xmlText(filepath.Join(dir, "nvram.fd")) + "</nvram>"
 		if o.Firmware == "uefi-tpm" {
 			tpm = "<tpm model='tpm-crb'><backend type='emulator' version='2.0'><source type='dir' path='" + xmlText(filepath.Join(dir, "swtpm")) + "'/></backend></tpm>"
@@ -90,7 +82,7 @@ func (c *Coordinator) reviewCreate(ctx context.Context, ch model.Change, id stri
 	}
 	firmwareStamp := ""
 	if o.Firmware != "bios" {
-		code, vars := installerFiles(o.Firmware)
+		code, vars := virt.UnraidFirmwareFiles(o.Firmware)
 		for _, file := range []string{code, vars} {
 			st, e := os.Stat(file)
 			if e != nil || !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > 64<<20 {
@@ -199,7 +191,7 @@ func (c *Coordinator) runCreate(ctx context.Context, p model.Plan, cp func(strin
 		return "", "", e
 	}
 	if o.Firmware != "bios" {
-		_, vars := installerFiles(o.Firmware)
+		_, vars := virt.UnraidFirmwareFiles(o.Firmware)
 		data, e := os.ReadFile(vars)
 		if e != nil || len(data) == 0 || len(data) > 64<<20 {
 			return "", "", errors.New("Could not load fresh firmware variables.")

@@ -11,7 +11,11 @@ for (const file of fs.readdirSync('web/src').filter(f=>f.endsWith('.ts'))) {
 // Capability and validation messages from the saved hardware adapter are displayed in the editor.
 const adapter = ['saved_hardware','bridge','network_attachment','network_reconnect','storage_edit','usb','boot_order','incremental','media_storage'].map(name=>fs.readFileSync('internal/virt/'+name+'.go','utf8')).join('\n');
 for (const match of adapter.matchAll(/errors\.New\("([A-Z][^"\n]+)"\)/g)) sources.add(match[1]);
-for (const name of ['clone','restore_boot','create_vm','incremental_jobs','incremental_materialize','incremental_retention']) {
+for (const name of ['pcie_prepare','gpu_group','platform_prepare','numa_layout','hardware_fields','hardware_checks','direct_io','direct_io_linux','runtime_hardware','rename']) {
+ const raw=fs.readFileSync('internal/virt/'+name+'.go','utf8');
+ for(const m of raw.matchAll(/"([A-Z][^"\n]+)"/g)) if(!['CODE','VARS'].includes(m[1])&&!m[1].includes('`')&&!m[1].includes('\\'))sources.add(m[1]);
+}
+for (const name of ['clone','restore_boot','cloud_restore','cloud_attestation','create_vm','incremental_jobs','incremental_materialize','incremental_retention']) {
  const raw=fs.readFileSync('internal/protection/'+name+'.go','utf8');
  for (const m of raw.matchAll(/errors\.New\("([A-Z][^"\n]+)"\)/g)) sources.add(m[1]);
 }

@@ -499,3 +499,19 @@
 #avm-root .avm-power-confirm button {margin-inline-end:.5rem}
 #avm-root .avm-power-controls [hidden] {display:none}
 #avm-root .avm-power-controls .avm-console-options small {display:block;padding:.5rem .8rem;max-width:20rem}
+
+/* VM overview adapts to the available WebGUI pane, including narrow themes. */
+.avm-vm-summary{grid-template-columns:repeat(4,minmax(0,1fr));gap:.65rem;align-items:start}
+.avm-vm-summary .avm-card,.avm-summary-fold{padding:.65rem .85rem}
+.avm-vm-summary .avm-card h3{margin:0 0 .5rem}
+.avm-vm-summary .avm-facts{gap:.2rem .7rem;grid-template-columns:minmax(0,auto) minmax(0,1fr)}
+.avm-vm-summary .avm-facts dt{overflow-wrap:anywhere}
+.avm-vm-summary .avm-toolbar{margin-top:.5rem}
+.avm-summary-pending{grid-column:1/-1}
+.avm-vm-summary .avm-summary-fold{grid-column:1/-1}
+.avm-summary-fold summary{cursor:pointer}
+.avm-summary-fold[open] > summary{margin-bottom:.6rem}
+.avm-summary-pending p{margin:.2rem 0}
+@media(max-width:1250px){.avm-vm-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.avm-vm-summary{grid-template-columns:minmax(0,1fr)}}
+.avm-org-preview{display:inline-block;max-width:75%;margin-inline-start:1em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;font-weight:normal}

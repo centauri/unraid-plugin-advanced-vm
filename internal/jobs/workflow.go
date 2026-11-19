@@ -57,6 +57,17 @@ func (e *Engine) runWorkflow(ctx context.Context, j model.Job, b CheckpointedWor
 			return
 		}
 	}
+	if code == "RUNTIME_PARTIAL" && err != nil && j.Plan.Change.Mode == "both" {
+		j.LiveVerified = true
+		e.record(&j, "partial", j.Stage, code, message)
+		return
+	}
+	if code == "RUNTIME_VERIFIED" && err == nil {
+		j.LiveVerified = j.Plan.Change.Mode != "config"
+		j.SavedVerified = j.Plan.Change.Mode != "live"
+		e.record(&j, "succeeded", "complete", code, message)
+		return
+	}
 	if err != nil {
 		var outcome interface{ ConfirmedFailure() (string, string) }
 		if errors.As(err, &outcome) {
@@ -85,12 +96,12 @@ func (e *Engine) runWorkflow(ctx context.Context, j model.Job, b CheckpointedWor
 		e.record(&j, "succeeded", "complete", code, message)
 		return
 	}
-	if code == "HARDWARE_SAVED" && (j.Plan.Change.Kind == "boot.first" || j.Plan.Change.Kind == "cpu.assign" || j.Plan.Change.Kind == "memory.assign" || j.Plan.Change.Kind == "nic.source") && j.Plan.Change.Mode == "config" {
+	if code == "HARDWARE_SAVED" && (j.Plan.Change.Kind == "numa.layout" || j.Plan.Change.Kind == "platform.prepare" || j.Plan.Change.Kind == "pci.group" || j.Plan.Change.Kind == "cpu.feature" || j.Plan.Change.Kind == "hardware.edit" || j.Plan.Change.Kind == "pcie.prepare" || j.Plan.Change.Kind == "boot.first" || j.Plan.Change.Kind == "cpu.assign" || j.Plan.Change.Kind == "memory.assign" || j.Plan.Change.Kind == "nic.source") && j.Plan.Change.Mode == "config" {
 		j.SavedVerified = true
 		e.record(&j, "succeeded", "complete", code, message)
 		return
 	}
-	if code != "INCREMENTAL_PRUNED" && code != "INCREMENTAL_COMPLETED" && code != "INCREMENTAL_MATERIALIZED" && code != "FILES_RECOVERED" && code != "BACKUP_RETRIEVED" && code != "BACKUP_COPIED" && code != "RESTORE_BOOT_TESTED" && code != "VM_RELOCATED" && code != "CAPACITY_PREPARED" && code != "HOTPLUG_VERIFIED" && code != "DISK_RELOCATED" && code != "VM_IMPORTED" && code != "VM_EXPORTED" && code != "STARTUP_COMPLETED" && code != "INSTANCE_DEFINED" && code != "TEMPLATE_CREATED" && code != "SNAPSHOT_RESTORED" && code != "SNAPSHOT_CREATED" && code != "SNAPSHOT_PRUNED" && code != "BACKUP_COMPLETED" && code != "RESTORE_STAGED" && code != "RESTORE_DEFINED" {
+	if code != "INCREMENTAL_CHAIN_VERIFIED" && code != "INCREMENTAL_PRUNED" && code != "INCREMENTAL_COMPLETED" && code != "INCREMENTAL_MATERIALIZED" && code != "FILES_RECOVERED" && code != "BACKUP_RETRIEVED" && code != "BACKUP_COPIED" && code != "RESTORE_BOOT_TESTED" && code != "VM_RELOCATED" && code != "CAPACITY_PREPARED" && code != "HOTPLUG_VERIFIED" && code != "DISK_RELOCATED" && code != "VM_IMPORTED" && code != "VM_EXPORTED" && code != "STARTUP_COMPLETED" && code != "INSTANCE_DEFINED" && code != "TEMPLATE_CREATED" && code != "SNAPSHOT_RESTORED" && code != "SNAPSHOT_CREATED" && code != "SNAPSHOT_PRUNED" && code != "BACKUP_COMPLETED" && code != "RESTORE_STAGED" && code != "RESTORE_DEFINED" {
 		e.record(&j, "recovery_required", j.Stage, "INVALID_RESULT", "The workflow returned an unsupported result; inspect recovery state.")
 		return
 	}

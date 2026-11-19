@@ -87,3 +87,17 @@ A Linux UEFI test VM with a Debian 6.1 kernel and no guest agent received the AC
 ### BitLocker original-UUID recovery on 7.3.4
 
 Windows 10 build 19044 with TPM-capable OVMF, Secure Boot disabled and a CRB software TPM 2.0 passed a stopped-full backup and original-identity restore on a simulated host. The guest cold-booted with only the restored files available at their configured paths. Windows confirmed active BitLocker protection, the original UUID and TPM protector, and the original file digest on C:. [Windows BitLocker restore evidence](../tests/evidence/simulated-windows-bitlocker-2026-11-15p.json)
+
+### Hardware expansion in 2026.11.18d
+
+The bounded new editors and live I/O-thread/lifecycle operations were exercised on the isolated 7.3.4/QEMU 10.2.3/libvirt 12.2.0 test stack. Native Q35 PCIe preparation and subsequent live NIC/VirtIO disk operations passed. Writable ZFS child-dataset and exclusive-share aliases passed the native data-preservation scenario. See [Hardware](HARDWARE.md) for field-specific limits and [results](HARDWARE_EXPANSION_RESULTS.json) for evidence. Firmware/TPM conversions, arbitrary NUMA and mixed controller conversion are not qualified by this result. No 7.2, 7.4 or Fedora-based Unraid 8 compatibility claim is added.
+
+## Windows hardware acceptance — 2026.11.18e candidate
+
+Windows 10 IoT Enterprise LTSC build 19044 on Q35 passed live-and-saved, live-only and saved-only I/O-thread add/tune/remove, reference refusal, unchanged live boot identity during guest writes and matching data after cold start. The exact candidate package ran inside an isolated 7.3.4 kernel with private storage and no uplink. The clean run used a checksum-verified fresh NOCOW RAW disk; checksummed Btrfs direct I/O failed an earlier run and is blocked in candidate e. Adapter queues require the native virtio model. Other Windows/device/model combinations remain unqualified. Beta e was subsequently installed and both guards were verified in the production WebGUI. [Test details](WINDOWS_HARDWARE_ACCEPTANCE.md) · [Results](../tests/evidence/windows-hardware-2026-11-18e.json).
+
+## Fedora runtime qualification
+
+The Linux amd64 daemon runs as a diagnostic binary in the official Fedora 44 container with a read-only root, no network and no added capabilities. The report identifies OSTree boot markers, SELinux enforcement visibility and modular/monolithic read-only libvirt sockets. The adapter can use Fedora’s system emulator at `/usr/libexec/qemu-kvm`. The container has no Unraid WebGUI, plugin SDK or hypervisor socket. Its service startup guard correctly refused the Unraid 7 installer/runtime profile.
+
+Native Unraid 8 requires an SDK package and scoped permissions, WebGUI integration, pool lifecycle and service/recovery tests on a developer or public image. The official Q&A describes an immutable Fedora/uCore base and a private alpha. The owner has no alpha access. The 7.x manifest remains version-bounded. [Official Unraid 8 Q&A](https://unraid.net/blog/unraid-8-qa)

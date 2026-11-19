@@ -26,6 +26,7 @@ export function destinationSettings(
   next: Settings,
   saved: Settings,
   changed: () => void,
+  single = false,
 ) {
   const root = el("section", "", "avm-card"),
     list = el("div"),
@@ -88,7 +89,7 @@ export function destinationSettings(
       };
       box.append(
         field("Destination name", name),
-        field("Destination type", kind),
+        ...(single ? [] : [field("Destination type", kind)]),
       );
       const edit = (
         key: "path" | "endpoint" | "region" | "bucket" | "prefix",
@@ -216,13 +217,14 @@ export function destinationSettings(
         credentials.append(save, feedback);
         box.append(credentials);
       }
-      box.append(
-        button("Remove destination", () => {
-          targets.splice(targets.indexOf(target), 1);
-          draw();
-          changed();
-        }),
-      );
+      if (!single)
+        box.append(
+          button("Remove destination", () => {
+            targets.splice(targets.indexOf(target), 1);
+            draw();
+            changed();
+          }),
+        );
       list.append(box);
     }
     add.disabled = targets.length >= 8;
@@ -230,7 +232,9 @@ export function destinationSettings(
   const add = button("Add backup destination", () => {
     next.backupTargets = targets;
     targets.push({
-      id: Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join(""),
+      id: Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+        b.toString(16).padStart(2, "0"),
+      ).join(""),
       name: "",
       kind: "nas",
       path: "",
@@ -238,7 +242,9 @@ export function destinationSettings(
     draw();
     changed();
   });
-  root.append(list, add, status);
+  root.append(list);
+  if (!single) root.append(add);
+  root.append(status);
   draw();
   readWhileOpen(root, async () => {
     try {

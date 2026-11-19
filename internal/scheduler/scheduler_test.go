@@ -341,3 +341,44 @@ func TestIncrementalSchedulesNeverSelectShutdownCapture(t *testing.T) {
 		}
 	}
 }
+
+func TestCopyScheduleIndependentOfCapture(t *testing.T) {
+	capture := spec()
+	copy := capture
+	copy.Capture = "copy-external"
+	copy.Destination = strings.Repeat("a", 32)
+	if err := Validate([]Spec{capture, copy}); err != nil || capture.Slot() == copy.Slot() {
+		t.Fatal(err)
+	}
+	ch, err := copy.Occurrence(time.Now())
+	if err != nil || ch.Kind != "backup.copy" || ch.Mode != "external" || ch.Value != copy.Destination || ch.Target != "" {
+		t.Fatal(ch, err)
+	}
+	old := copy.revision()
+	copy.Destination = strings.Repeat("b", 32)
+	if old == copy.revision() {
+		t.Fatal("destination change lost")
+	}
+	copy.Destination = ""
+	if Validate([]Spec{copy}) == nil {
+		t.Fatal("missing target accepted")
+	}
+}
+
+func TestCompletedScheduledCopyDoesNotWarnOrRepeat(t *testing.T) {
+	r, _, _, calls := fixture(t)
+	copy := spec()
+	copy.Capture = "copy-external"
+	copy.Destination = strings.Repeat("a", 32)
+	r.Dispatch = func(context.Context, Spec, Run) (string, error) { *calls++; return "", ErrCopyCurrent }
+	r.OnSkip = func(Spec, Run) { t.Fatal("current copy generated a skip warning") }
+	for _, when := range []string{"2026-11-14T00:00:00Z", "2026-11-14T01:30:02Z", "2026-11-14T01:30:12Z"} {
+		if err := r.Tick(context.Background(), []Spec{copy}, instant(when), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs, err := r.Store.Runs(false)
+	if err != nil || len(runs) != 1 || runs[0].State != "up_to_date" || *calls != 1 {
+		t.Fatal(runs, err)
+	}
+}

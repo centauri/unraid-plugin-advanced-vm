@@ -206,6 +206,20 @@ export function backupFiles(
         );
         open.dataset.fileBrowse = "true";
         actions.append(open);
+        reviewed(
+          actions,
+          "Review folder export",
+          "Export folder as TAR",
+          () => ({
+            ...build("backup.files.export", volume, filePath),
+            mode: "folder-archive",
+          }),
+          (p) => p.before.output,
+          () => (busy ? [t("Wait for the active file recovery task.")] : []),
+          async (job) => {
+            await follow(job.id);
+          },
+        );
       } else if (item.kind === "file") {
         reviewed(
           actions,

@@ -1,0 +1,37 @@
+{
+  "version": "2026.11.19a",
+  "packageSHA256": "8f8b9fcfbc691b3c75869a0c3f75cf7edab240560121074e5b66780e4b15fcd0",
+  "platform": "Unraid 7.3.4, separate nested KVM kernel and libvirt registry",
+  "upcloud": {
+    "source": "Existing 14 GiB Windows full backup, read from UpCloud over TLS",
+    "requiredBytes": 15103696492,
+    "availableBytes": 25215107072,
+    "completedAt": "2026-11-19T12:45:47.475659176Z",
+    "centralDisplay": "19 nov 2026, 13:45 CET",
+    "vmDisplay": "19 nov 2026, 13:45 CET",
+    "sameLinkedTask": true
+  },
+  "releaseRetest": {
+    "source": "Same Windows fixture on a read-only simulator disk, served by a local HTTPS object-store fixture without external network access",
+    "completedAt": "2026-11-19T12:52:47.372260059Z"
+  },
+  "guestChecks": [
+    "Windows guest agent identified the test UUID",
+    "Secure Boot enabled",
+    "TPM present and ready",
+    "OS volume unlocked and fully encrypted with active BitLocker protection and TPM protector",
+    "No recovery key or keyboard input provided"
+  ],
+  "cleanup": [
+    "Transient domain absent",
+    "Test directory absent",
+    "Unrelated sentinel and source definition retained"
+  ],
+  "smallPool": {
+    "availableMiB": 904,
+    "requiredMiB": 14405,
+    "taskCount": 0,
+    "scratchDirectoryCreated": false
+  },
+  "webgui": "137 Playwright tests passed; central and per-VM controls and the actual restore proof were additionally checked against the simulator."
+}

@@ -42,6 +42,13 @@ func (c *Client) ExclusiveDisk(ctx context.Context, id string, d model.Disk) err
 	managed := len(parts) == 2 && parts[0] == "mnt"
 	local := mount.FS == "xfs" || mount.FS == "btrfs" || mount.FS == "zfs"
 	share := (mount.Path == "/mnt/user" || mount.Path == "/mnt/user0") && mount.FS == "fuse.shfs"
+	if !managed && mount.FS == "zfs" {
+		// Native child datasets have their own mounts. Verify all ancestors and
+		// kernel dataset sources, without relaxing journal/destination policies.
+		if _, err := validateImageFile(real, real, st, mounts); err == nil {
+			managed = true
+		}
+	}
 	if !managed || (!local && !share) || strings.Contains(","+mount.Options+",", ",ro,") {
 		return errors.New("disk storage is unavailable or unsupported")
 	}

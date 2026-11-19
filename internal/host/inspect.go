@@ -13,6 +13,7 @@ import (
 )
 
 type Report struct {
+	Fedora     *FedoraRuntime    `json:"fedora,omitempty"`
 	Platform   Platform          `json:"platform"`
 	At         time.Time         `json:"at"`
 	OS         string            `json:"unraid"`
@@ -21,6 +22,31 @@ type Report struct {
 	QEMU       string            `json:"qemu"`
 	Advertised map[string]bool   `json:"advertised"`
 	Errors     []string          `json:"errors"`
+}
+
+// Expose availability, never socket contents, host IDs or policy data.
+type FedoraRuntime struct {
+	BootedOSTree      bool   `json:"bootedOSTree"`
+	SELinux           string `json:"selinux"`
+	ModularLibvirt    bool   `json:"modularLibvirt"`
+	MonolithicLibvirt bool   `json:"monolithicLibvirt"`
+}
+
+func fedoraRuntime() *FedoraRuntime {
+	_, err := os.Stat("/run/ostree-booted")
+	r := &FedoraRuntime{BootedOSTree: err == nil, SELinux: "unknown"}
+	if data, e := os.ReadFile("/sys/fs/selinux/enforce"); e == nil {
+		switch strings.TrimSpace(string(data)) {
+		case "0":
+			r.SELinux = "permissive"
+		case "1":
+			r.SELinux = "enforcing"
+		}
+	}
+	socket := func(p string) bool { st, e := os.Stat(p); return e == nil && st.Mode()&os.ModeSocket != 0 }
+	r.ModularLibvirt = socket("/run/libvirt/virtqemud-sock-ro")
+	r.MonolithicLibvirt = socket("/run/libvirt/libvirt-sock-ro")
+	return r
 }
 
 var version = regexp.MustCompile(`\b[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-a-zA-Z0-9.]*)?\b`)
@@ -47,6 +73,9 @@ func Inspect(ctx context.Context, runner virt.Runner) Report {
 	defer cancel()
 	platform := DetectPlatform()
 	out := Report{Platform: platform, OS: platform.Unraid, At: time.Now().UTC(), Advertised: map[string]bool{}, Libvirt: map[string]string{}, Errors: []string{}}
+	if platform.Base == "fedora" {
+		out.Fedora = fedoraRuntime()
+	}
 	var b []byte
 	var err error
 	for _, item := range []struct {

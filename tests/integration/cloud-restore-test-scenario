@@ -1,0 +1,35 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Run inside the disposable kernel after provisioning the S3 destination.
+set -euo pipefail
+pool=/mnt/ssd-pool
+[[ $(hostname) == avm-disk-lab && $(findmnt -n -T "$pool" -o SOURCE) == /dev/vdb ]]
+[[ -z $(virsh list --uuid) && -z $(virsh list --all --autostart --uuid) ]]
+: "${TEST_VM_UUID:?}" "${TEST_SET_ID:?}" "${TEST_DESTINATION_ID:?}"
+sock=/run/unraid-advanced-vm/api.sock
+get(){ curl -fsS --max-time 30 --unix-socket "$sock" "http://localhost/v1?resource=$1"; }
+post(){ curl -fsS --max-time 35 --unix-socket "$sock" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+settings=$(get settings)
+[[ $(jq -er .restoreDirectory <<<"$settings") == "$pool/restores" ]]
+before=$(virsh dumpxml --inactive "$TEST_VM_UUID" | sha256sum)
+all=$(virsh list --all --uuid | sort)
+plan=$(jq -nc --arg vm "$TEST_VM_UUID" --arg set "$TEST_SET_ID" --arg dest "$TEST_DESTINATION_ID" \
+ '{action:"plan",change:{kind:"restore.external-test",mode:"external",vmId:$vm,target:$set,value:$dest,extra:"windows-secure"}}' | post)
+id=$(jq -er '.id|select(test("^[a-f0-9]{32}$"))' <<<"$plan")
+jq -e --arg uuid "$TEST_VM_UUID" '(.before.newVM!=$uuid) and ((.before.availableBytes|tonumber)>=(.before.requiredBytes|tonumber))' <<<"$plan" >/dev/null
+job=$(jq -c '{action:"submit",key:.id,planId:.id}' <<<"$plan" | post | jq -er .id)
+deadline=$((SECONDS+7200))
+while ((SECONDS<deadline)); do
+ result=$(get tasks | jq -ce --arg j "$job" '.[]|select(.id==$j)')
+ case $(jq -r .state <<<"$result") in
+  succeeded) break;;
+  queued|running|verifying) sleep 3;;
+  *) jq '{state,stage,code,message}' <<<"$result";exit 1;;
+ esac
+done
+jq -e '.state=="succeeded" and .code=="RESTORE_BOOT_TESTED"' <<<"$result" >/dev/null
+updated=$(jq -er .updated <<<"$result")
+get protection-evidence | jq -e --arg vm "$TEST_VM_UUID" --arg j "$job" --arg set "$TEST_SET_ID" --arg time "$updated" \
+ '.[$vm].restore|.jobId==$j and .setId==$set and .at==$time'
+[[ ! -e "$pool/restores/cloud-test-$id" && $(virsh list --all --uuid|sort) == "$all" && -z $(virsh list --uuid) ]]
+[[ $(virsh dumpxml --inactive "$TEST_VM_UUID" |sha256sum) == "$before" ]]

@@ -48,3 +48,37 @@ Unit and browser tests also cover conditional-write refusal, corrupt chunks, exi
 The simulator had a separate kernel, no external NIC and its own disposable Btrfs disk. The owner host's VM definitions, PLSNL 01 MPOS disk-layer metadata, native snapshot catalogue and plugin settings matched their pre-test baseline. The simulator powered down and its owned artifacts were removed. Production remains on its previously installed beta.
 
 References: [S3 conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html), [enforcing conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html), [S3 header-signature specification and test vectors](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sig-v4-header-based-auth.html).
+
+## Scheduled copies
+
+Open **Backups → Backup scheduler → Scheduled external copies**, choose the VM and destination, then enable the schedule. The same configuration and execution history appear in **VM → Automation → Scheduled external copy**. Select a local time, timezone and weekdays. One independent copy schedule per VM can coexist with its capture and snapshot schedules.
+
+At the due time the worker selects the most recently created completed local standalone set for that VM, including reconstructed full backups. It excludes received copies, dependent points and incomplete sets. A completed destination set with the expected transfer identity records **Already copied**. Transfer and resume use the same verification and journal as a manual copy. A busy worker or a missed time appears in the schedule history. Allow time after the capture when setting the copy schedule. Removing a destination requires updating its dependent schedules.
+
+### Add and test a destination from a schedule
+
+Choose **Add destination** or **Edit selected destination** in either copy scheduler. For SMB/NFS, select a directory on an already mounted share. For S3, save the bucket and endpoint first, then open **S3 credentials** and save the keys on the operation state pool. For another Unraid host, pin its SSH public key and pair the restricted backup-copy key. The receiver must enable incoming copies, select a writable backup pool and support the storage test protocol introduced in 2026.11.18g.
+
+**Save destination** selects the destination and preserves your VM, time and weekday selections. **Test destination** checks the saved connection and storage. A NAS or S3 test lists the repository, writes a small create-only probe, checks collision handling and reads back the original bytes. Each explicit test leaves a small object under `probes/`, so it can run with credentials that lack delete permission. A paired Unraid host writes, syncs, reopens and removes its own temporary probe. Use **Save copy schedule** when the time and VM are ready.
+
+### Read protection history
+
+Central **Backups → Backup coverage** and **VM → Backups → Backup protection** show the same three dates for each source VM.
+
+| Column | What the date establishes |
+|---|---|
+| Latest local backup | Creation time of the most recent completed local recovery point still in the configured repository. Includes incremental points and excludes received copies and templates. Opens the set. |
+| Last verified external copy | Completion time of the last successful outgoing backup-copy task after destination verification. Opens that task, which identifies the set and destination. The date describes verification at that time. |
+| Last successful restore test | Completion time of the last isolated restore boot with an observed guest OS response. Opens the test task. Staging, registration and local integrity checks do not advance this date. |
+
+Each date can refer to a different recovery point. **No verified result recorded** means the available journal has no qualifying result for that VM. **Unavailable** indicates that the relevant source could not be read. Upgrading reuses existing successful tasks and retains the latest qualifying copy and boot records past normal task expiry. Tasks removed before the upgrade cannot be reconstructed.
+
+## Test restore from UpCloud
+
+Open **Backups → External backup copies** centrally or in a VM's Backups tab. Select the destination and a completed set. Choose **Test restore from UpCloud** and review the restore pool, free space, required space and guest RAM. Other S3-compatible destinations offer **Test restore from S3**. The test needs read access to the cloud objects and a configured local restore directory. A local copy of the set is optional.
+
+**Start isolated restore test** admits one storage task on the pool. The test streams a fresh copy, reads the staged files back and checks every manifest digest. Allow room for one complete flattened set plus 64 MiB and enough available memory for the guest plus a 256 MiB host reserve. The remote backup is read-only throughout the test. The temporary VM has a new UUID, no network adapters and a guest-agent channel. The guest must have a working QEMU agent. The five-minute boot check begins after the download.
+
+The Windows security profile additionally requires a stopped full backup containing Secure Boot firmware, NVRAM and TPM state. A fixed read-only guest check confirms the disposable VM's UUID, active Secure Boot, a ready TPM and a fully encrypted, unlocked system volume with active BitLocker and a TPM protector. The test supplies no console input or recovery key. Guest PINs, unavailable PowerShell/WMI or a disabled agent check can prevent unattended verification.
+
+Success is recorded against the **source VM** after the test VM and its scratch directory have been removed. A failed guest check also runs cleanup. A service interruption, changed mount, replaced file or uncertain VM ownership can leave a recovery task. Inspect its generated VM name and pool directory before resolving it. The last successful test date stays unchanged on failure. The source VM, snapshots, source backup and cloud objects are outside the cleanup set.

@@ -248,6 +248,24 @@ export function incrementalDetail(
   };
   reviewed(
     info,
+    "Review chain verification",
+    "Verify incremental chain",
+    () => ({
+      kind: "backup.verify-chain",
+      mode: "verify",
+      vmId: set.vmId!,
+      target: set.id,
+      value: "",
+    }),
+    () =>
+      t(
+        "Read and verify the configuration and disk artifacts of every ancestor in the selected incremental chain.",
+      ),
+    reasons,
+    async () => submitted(),
+  );
+  reviewed(
+    info,
     "Review independent full backup",
     "Reconstruct full backup",
     () => ({

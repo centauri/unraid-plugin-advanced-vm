@@ -139,6 +139,9 @@ func guestRequest(w io.Writer, q Request) error {
 	if e != nil {
 		return e
 	}
+	if q.Operation == "archive" {
+		return exportArchive(w, root, q.Path)
+	}
 	if q.Operation == "list" {
 		if !st.IsDir() {
 			return errors.New("Select a directory.")

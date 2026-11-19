@@ -24,6 +24,9 @@ func fileRequest(ch model.Change) filerecovery.Request {
 	op := "list"
 	if ch.Kind == "backup.files.export" {
 		op = "export"
+		if ch.Mode == "folder-archive" {
+			op = "archive"
+		}
 	} else if ch.Format == "" {
 		op = "volumes"
 	}
@@ -46,7 +49,7 @@ func selectedFileDisk(m Manifest, target string) (ArtifactSpec, error) {
 }
 func (c *Coordinator) reviewFiles(ctx context.Context, ch model.Change, id string) (model.Plan, error) {
 	var p model.Plan
-	if !fileAction(ch.Kind) || ch.Mode != "read-only" || !vmID.MatchString(ch.VMID) || !setID.MatchString(ch.Target) || ch.NetworkType != "" || ch.AccessVLAN != 0 || ch.CapacityMiB != 0 {
+	if !fileAction(ch.Kind) || (ch.Mode != "read-only" && !(ch.Kind == "backup.files.export" && ch.Mode == "folder-archive")) || !vmID.MatchString(ch.VMID) || !setID.MatchString(ch.Target) || ch.NetworkType != "" || ch.AccessVLAN != 0 || ch.CapacityMiB != 0 {
 		return p, errors.New("Invalid file recovery selection.")
 	}
 	if e := fileRequest(ch).Validate(); e != nil {
@@ -220,12 +223,16 @@ func (c *Coordinator) runFiles(ctx context.Context, j model.Job, cp func(string)
 	}
 	var data *os.File
 	var writer io.Writer
+	outputName := filepath.Base(ch.Extra)
+	if ch.Mode == "folder-archive" {
+		outputName += ".tar"
+	}
 	export := ch.Kind == "backup.files.export"
 	if export {
 		if e = output.Mkdir("files", 0700); e != nil {
 			return "", "", e
 		}
-		data, e = output.OpenFile("files/"+filepath.Base(ch.Extra), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		data, e = output.OpenFile("files/"+outputName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if e != nil {
 			return "", "", e
 		}
@@ -248,7 +255,7 @@ func (c *Coordinator) runFiles(ctx context.Context, j model.Job, cp func(string)
 	}
 	report := FileReport{Version: 1, Plan: p.ID, Selection: ch, SourceSHA256: hash, Created: time.Now().UTC(), Result: reply}
 	if export {
-		if reply.File == nil || reply.File.Name != filepath.Base(ch.Extra) || !digest.MatchString(reply.SHA256) {
+		if reply.File == nil || reply.File.Name != outputName || !digest.MatchString(reply.SHA256) {
 			return "", "", errors.New("Recovered file metadata does not match the selection.")
 		}
 		if e = data.Sync(); e != nil {
@@ -257,7 +264,7 @@ func (c *Coordinator) runFiles(ctx context.Context, j model.Job, cp func(string)
 		if e = data.Close(); e != nil {
 			return "", "", e
 		}
-		check, e := output.Open("files/" + filepath.Base(ch.Extra))
+		check, e := output.Open("files/" + outputName)
 		if e != nil {
 			return "", "", e
 		}
@@ -276,7 +283,7 @@ func (c *Coordinator) runFiles(ctx context.Context, j model.Job, cp func(string)
 		if e != nil {
 			return "", "", e
 		}
-		report.Output = filepath.Join(p.Before["output"], "files", filepath.Base(ch.Extra))
+		report.Output = filepath.Join(p.Before["output"], "files", outputName)
 	}
 	if e = cp("files_publish_verified_result"); e != nil {
 		return "", "", e

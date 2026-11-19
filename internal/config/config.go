@@ -38,6 +38,7 @@ type Settings struct {
 	TransferDirectory     string                           `json:"transferDirectory,omitempty"`
 	TemplateDirectory     string                           `json:"templateDirectory,omitempty"`
 	InstanceDirectory     string                           `json:"instanceDirectory,omitempty"`
+	CopySchedules         []scheduler.Spec                 `json:"copySchedules,omitempty"`
 	SnapshotSchedules     []scheduler.Spec                 `json:"snapshotSchedules,omitempty"`
 	BackupShutdownSeconds map[string]int                   `json:"backupShutdownSeconds,omitempty"`
 	RetainBackups         map[string]int                   `json:"retainBackups,omitempty"`
@@ -123,11 +124,11 @@ func (s Settings) Validate() error {
 			return errors.New("retention requires a VM UUID, selected state and backup directories, and 1 to 100 successful sets")
 		}
 	}
-	if len(s.BackupSchedules) > 100 || len(s.SnapshotSchedules) > 100 {
+	if len(s.BackupSchedules) > 100 || len(s.SnapshotSchedules) > 100 || len(s.CopySchedules) > 100 {
 		return errors.New("at most 100 schedules of each type are supported")
 	}
 	for _, spec := range s.BackupSchedules {
-		if spec.IsSnapshot() {
+		if spec.IsSnapshot() || spec.IsCopy() {
 			return errors.New("snapshot policy in backup schedules")
 		}
 	}
@@ -135,6 +136,27 @@ func (s Settings) Validate() error {
 		if !spec.IsSnapshot() || s.StateDirectory == "" {
 			return errors.New("snapshot schedules require a state directory and snapshot policy")
 		}
+	}
+	for _, spec := range s.CopySchedules {
+		if !spec.IsCopy() || s.StateDirectory == "" || s.BackupDirectory == "" {
+			return errors.New("Copy schedules require state and backup directories.")
+		}
+		found := false
+		if spec.Capture == "copy-external" {
+			for _, target := range s.BackupTargets {
+				found = found || target.ID == spec.Destination
+			}
+		} else {
+			for _, peer := range s.Hosts {
+				found = found || peer.Label == spec.Destination
+			}
+		}
+		if !found {
+			return errors.New("Remove or update the copy schedule before removing its destination.")
+		}
+	}
+	if err := scheduler.Validate(s.CopySchedules); err != nil {
+		return err
 	}
 	if err := scheduler.Validate(s.SnapshotSchedules); err != nil {
 		return err
@@ -307,7 +329,8 @@ func AtomicWrite(path string, b []byte, mode os.FileMode) error {
 }
 
 func (s Settings) Schedules() []scheduler.Spec {
-	specs := make([]scheduler.Spec, 0, len(s.BackupSchedules)+len(s.SnapshotSchedules))
+	specs := make([]scheduler.Spec, 0, len(s.BackupSchedules)+len(s.SnapshotSchedules)+len(s.CopySchedules))
+	specs = append(specs, s.CopySchedules...)
 	specs = append(specs, s.BackupSchedules...)
 	return append(specs, s.SnapshotSchedules...)
 }

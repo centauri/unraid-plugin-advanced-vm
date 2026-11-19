@@ -205,3 +205,43 @@ func TestIncrementalMaterializationInterruptionLeavesRecoverableData(t *testing.
 		})
 	}
 }
+
+func TestVerifyIncrementalChainChecksAncestorsWithoutPublishing(t *testing.T) {
+	c, r, chain, _ := incrementalFixture(t)
+	engine, store := verificationEngine(t, c)
+	ctx := context.Background()
+	check := func(state, code string) {
+		ch := model.Change{Kind: "backup.verify-chain", Mode: "verify", VMID: chain[1].Point.VMID, Target: chain[1].Point.ID}
+		p, err := engine.Preview(ctx, ch)
+		if err != nil || p.Before["bytes"] != "0" {
+			t.Fatal(p, err)
+		}
+		job, err := engine.Submit(ctx, p.ID, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		job = waitVerification(t, store, job.ID)
+		if job.State != state || job.Code != code {
+			t.Fatal(job)
+		}
+		inventory, err := r.List(ctx)
+		if err != nil || len(inventory) != 2 {
+			t.Fatal(inventory, err)
+		}
+	}
+	check("succeeded", "INCREMENTAL_CHAIN_VERIFIED")
+	root, err := r.incRoot(chain[0].Point.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	disk, err := root.OpenFile(incArtifact(chain[0].Point.Disks[0]), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = disk.WriteAt([]byte{99}, 0); err != nil {
+		t.Fatal(err)
+	}
+	disk.Close()
+	check("failed", "INCREMENTAL_CHAIN_UNVERIFIED")
+}

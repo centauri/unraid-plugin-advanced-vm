@@ -11,6 +11,8 @@ import (
 // ErrBusy is returned only before the dispatcher has attempted submission.
 var ErrBusy = errors.New("Another task is active; this occurrence is skipped.")
 
+var ErrCopyCurrent = errors.New("The destination already has the latest completed backup.")
+
 const waitingReason = "Waiting for the backup worker."
 
 type member struct {
@@ -124,7 +126,9 @@ func (r *Runner) Tick(ctx context.Context, specs []Spec, now time.Time, paused s
 				// The journal may already have committed the task. Reconcile by key.
 				return e
 			}
-			if e != nil {
+			if errors.Is(e, ErrCopyCurrent) {
+				state, reason = "up_to_date", e.Error()
+			} else if e != nil {
 				reason = e.Error()
 			} else if job == "" {
 				return errors.New("schedule dispatcher returned no task identity")

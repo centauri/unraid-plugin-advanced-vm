@@ -1,5 +1,39 @@
 # Changelog
 
+## 2026.11.19a — Disposable cloud restore tests (local beta)
+
+- Review available restore pool space and guest memory from an external backup set in central or per-VM Backups. Download and checksum a fresh test copy, boot a transient VM without network adapters, and remove its files after testing.
+- Choose guest OS verification or the Windows Secure Boot, software TPM and BitLocker check. Both backup views show the same successful restore test date after cleanup.
+
+## 2026.11.18g — Copy destinations and VM protection history (local beta)
+
+- Add, edit and test SMB/NFS, S3-compatible or paired Unraid destinations from the central copy scheduler or VM Automation. Saving a destination preserves the scheduling draft.
+- See the latest local recovery point, last verified outbound copy and last successful isolated restore boot separately in central Backups and each VM’s Backups tab. Dates open the source set or the corresponding task. The last successful copy and boot records survive ordinary task expiry.
+
+## 2026.11.18f — Platform profiles and backup maintenance (local beta)
+
+- Prepare a stopped BIOS VM for native Unraid UEFI, add a software TPM 2.0, or edit its guest interface. Configure guest NUMA cells and host placement. Assign or remove complete VFIO-bound GPU/audio groups and edit PCI option ROM exposure.
+- Schedule copies of the latest completed local full set to a paired host, NAS or S3 destination. Open the same per-VM policy from the central scheduler or VM Automation.
+- Export folders as verified TAR archives and verify a selected incremental chain and all its ancestors without reconstructing a full disk.
+- Compact the VM overview, collapse configuration forms and retain the position of the resource charts when changing their time range.
+- Report Fedora runtime properties and recognize the Fedora system-emulator location. Native Unraid 8 installation still requires its plugin SDK and qualification on the actual platform.
+
+## 2026.11.18e — Windows hardware qualification and storage guards
+
+- Reject NIC queues for the generic virtio-net model before submission. Explain the supported virtio model and allow an explicit paired model/queue edit.
+- Check disk storage identity and Btrfs attributes before admitting direct-I/O tuning. Refuse checksummed Btrfs images and offer buffered alternatives without changing inode flags.
+- Add isolated Windows I/O-thread scope, reference-protection, continuous I/O and cold-boot verification scenarios. Record failed storage qualification separately from passing operation checks.
+- Installed and checked on the owner’s Unraid 7.3.4 host. The running Linux VM, stopped Windows VM and existing Windows snapshot passed the installation comparison.
+
+## 2026.11.18d — Hardware editors and prepared PCIe capacity
+
+- Add component-specific saved editors for CPU/topology/features, disk tuning, adapter model/MAC/queues, native metadata, memory backing, timers, watchdog, existing display/input/audio and supported standalone USB controllers. Preserve unrelated XML and credentials, and expose pending differences.
+- Reserve free Q35 root ports while stopped, retaining existing device addresses. Recognize native secondary hd* VirtIO disks and validated exclusive-share/ZFS child-dataset image locations.
+- Add live/saved power-event policies and I/O-thread creation, tuning and removal with independent scope verification and recovery inspection. Block removal of referenced threads.
+- Rename stopped VMs while retaining UUID/data paths, refusing name collisions, managed saves and snapshot catalogues.
+- Keep firmware/TPM conversions, mixed USB/PCI controller transformations and unqualified memory layouts guarded. Live disk growth still requires the grow-only host API.
+- Local beta only. See the hardware expansion plan and results for qualification; no production VM changes or public upload are part of this build.
+
 ## 2026.11.18c — Connected NIC hotplug and live macvtap changes
 
 - Prefer live-and-saved network changes on supported running VMs. New adapters connect immediately by default, with an explicit option to keep the link disconnected.

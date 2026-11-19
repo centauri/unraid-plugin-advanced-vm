@@ -19,7 +19,7 @@ import (
 )
 
 func incrementalAction(kind string) bool {
-	return kind == "backup.incremental" || kind == "backup.materialize" || kind == "backup.prune-chains"
+	return kind == "backup.incremental" || kind == "backup.verify-chain" || kind == "backup.materialize" || kind == "backup.prune-chains"
 }
 func incrementalSourceKey(s virt.BackupCapture) string {
 	type sourceFile struct{ Path, Role, Identity string }
@@ -38,7 +38,7 @@ func (c *Coordinator) reviewIncremental(ctx context.Context, ch model.Change, id
 	if ch.Kind == "backup.prune-chains" {
 		return c.reviewChainCleanup(ctx, ch, id)
 	}
-	if ch.Kind == "backup.materialize" {
+	if ch.Kind == "backup.materialize" || ch.Kind == "backup.verify-chain" {
 		return c.reviewMaterialize(ctx, ch, id)
 	}
 	if (ch.Mode != "base" && ch.Mode != "next" && ch.Mode != "auto") || (ch.Value != "crash" && ch.Value != "filesystem") || (ch.Mode == "next" && !setID.MatchString(ch.Target)) || (ch.Mode != "next" && ch.Target != "") {
@@ -162,8 +162,12 @@ func (c *Coordinator) runIncremental(ctx context.Context, j model.Job, cp func(s
 	if j.Plan.Change.Kind == "backup.prune-chains" {
 		return c.runChainCleanup(ctx, j, cp)
 	}
-	if j.Plan.Change.Kind == "backup.materialize" {
-		return c.runMaterialize(ctx, j, cp)
+	if j.Plan.Change.Kind == "backup.materialize" || j.Plan.Change.Kind == "backup.verify-chain" {
+		code, msg, err := c.runMaterialize(ctx, j, cp)
+		if err != nil && j.Plan.Change.Kind == "backup.verify-chain" {
+			return "", "", chainVerificationError{err}
+		}
+		return code, msg, err
 	}
 	p := j.Plan
 	if e := c.CheckWorkflow(ctx, p); e != nil {
@@ -412,4 +416,10 @@ func (c *Coordinator) runIncremental(ctx context.Context, j model.Job, cp func(s
 		return "", "", e
 	}
 	return c.afterIncrementalPublication(ctx, j, record, cp)
+}
+
+type chainVerificationError struct{ error }
+
+func (e chainVerificationError) ConfirmedFailure() (string, string) {
+	return "INCREMENTAL_CHAIN_UNVERIFIED", e.Error()
 }

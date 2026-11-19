@@ -24,7 +24,7 @@ var powerActions = map[string]powerAction{
 
 func ControlAction(kind string) bool {
 	_, ok := powerActions[kind]
-	return ok || kind == "vm.autostart" || kind == "vm.title" || kind == "vm.description"
+	return ok || kind == "vm.rename" || kind == "vm.autostart" || kind == "vm.title" || kind == "vm.description"
 }
 
 func (c *Client) nativeAutostart(ctx context.Context, id string) (string, error) {
@@ -67,7 +67,15 @@ func (c *Client) ReviewControl(ctx context.Context, ch model.Change, id string) 
 		before = v.Title
 	}
 	after := ch.Value
-	if op, ok := powerActions[ch.Kind]; ok {
+	if ch.Kind == "vm.rename" {
+		if ch.Mode != "config" {
+			return p, errors.New("Rename changes the saved VM definition.")
+		}
+		if err = c.reviewRename(ctx, v, ch.Value); err != nil {
+			return p, err
+		}
+		before = v.Name
+	} else if op, ok := powerActions[ch.Kind]; ok {
 		if ch.Mode != "power" || ch.Value != "" || v.State != op.from {
 			return p, errors.New("The VM power state changed. Reopen the VM to review the available actions.")
 		}
@@ -160,6 +168,16 @@ func (c *Client) RunControl(ctx context.Context, p model.Plan, mark func(string)
 		}
 		return "VM_INFO_SAVED", "Native autostart was verified.", nil
 	}
+	if ch.Kind == "vm.rename" {
+		if _, err = c.Call(ctx, "domrename", ch.VMID, ch.Value); err != nil {
+			return "", "", err
+		}
+		v, e := c.VM(ctx, ch.VMID)
+		if e != nil || v.Name != ch.Value || v.UUID != ch.VMID || v.State != "shut off" {
+			return "", "", errors.New("The renamed VM identity could not be verified.")
+		}
+		return "VM_INFO_SAVED", "VM name verified. UUID and data paths are retained.", nil
+	}
 	args := []string{"desc", ch.VMID, "--config"}
 	if ch.Kind == "vm.title" {
 		args = append(args, "--title")
@@ -211,6 +229,9 @@ func (c *Client) InspectControl(ctx context.Context, p model.Plan) (map[string]a
 		if err != nil {
 			return nil, err
 		}
+		scope = "config"
+	case "vm.rename":
+		value = v.Name
 		scope = "config"
 	case "vm.title":
 		value = v.Title

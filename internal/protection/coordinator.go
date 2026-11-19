@@ -80,6 +80,9 @@ func (c *Coordinator) Preview(ctx context.Context, ch model.Change) (model.Plan,
 	if ch.CapacityMiB != 0 && ch.Kind != "disk.create" && ch.Kind != "vm.create" {
 		return model.Plan{}, errors.New("A capacity is only accepted when creating a disk.")
 	}
+	if ch.Kind == cloudTestKind {
+		return c.reviewCloudTest(ctx, ch, model.ID())
+	}
 	if ch.Kind == "backup.retrieve" || ch.Kind == "backup.copy" && ch.Mode == "external" {
 		return c.reviewExternal(ctx, ch)
 	}

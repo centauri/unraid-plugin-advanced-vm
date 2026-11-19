@@ -13,7 +13,7 @@ type Run = (fn: () => Promise<void>) => Promise<void>;
 function taskTitle(j: Job) {
   const labels: Record<string, string> = {
     "vm.autostart":"Native autostart", "vm.restart":"Restart VM", "vm.start":"Start VM", "vm.shutdown":"Shut down", "vm.pause":"Pause", "vm.resume":"Resume",
-    "vm.title":"Display title", "vm.description":"VM description",
+    "vm.rename":"Rename VM", "vm.title":"Display title", "vm.description":"VM description",
     "restore.boot-test": "Test restored VM boot",
     "vm.create":"Create VM", "vm.clone":"Clone VM",
     "restore.define": "Define recovery VM",
@@ -22,9 +22,14 @@ function taskTitle(j: Job) {
     "backup.files.browse": "Browse backup files",
     "backup.files.export": "Export recovered file",
     "backup.retrieve":"Retrieve external backup",
+    "restore.external-test":"Test external restore",
     "backup.complete": "Stopped VM backup",
     "backup.incremental": "Incremental disk backup",
     "backup.prune-chains": "Incremental chain cleanup",
+    "numa.layout":"Guest NUMA topology",
+    "platform.prepare":"Prepare firmware or TPM",
+    "pci.group":"GPU passthrough group",
+    "backup.verify-chain": "Verify incremental chain",
     "backup.materialize": "Reconstruct independent backup",
     "backup.verify": "Backup integrity check",
     "disk.create":"Create virtual disk", "disk.connect":"Connect existing disk to a controller","media.add":"Add CD-ROM drive","controller.add":"Add storage controller",
@@ -291,7 +296,7 @@ function taskPanel(
           "nic.source",
           "nic.reconnect",
           "nic.bridge",
-          "vm.create","vm.clone","boot.first","disk.disconnect","disk.replug","media.remove","controller.remove","usb.attach","usb.detach","restore.boot-test",
+          "vm.create","vm.clone","boot.first","disk.disconnect","disk.replug","media.remove","controller.remove","usb.attach","usb.detach","restore.boot-test","restore.external-test",
           "disk.relocate",
           "vm.relocate",
         ].includes(j.plan.change.kind) ||
@@ -300,6 +305,7 @@ function taskPanel(
         j.plan.change.kind === "vm.import" ||
         j.plan.change.kind === "startup.start"
       ) {
+        if (j.plan.change.kind === "restore.external-test" && result.message) panel.append(el("p",t(result.message)));
         for (const [key, value] of Object.entries(result.outcomes))
           panel.append(el("p", key + " · " + String(value)));
       } else if (result.copyState) {

@@ -26,14 +26,16 @@ export function identityEditor(
   const fold = el("details");
   fold.append(el("summary", t("Edit VM information")));
   for (const [kind, label, value] of [
-    ["vm.title", "Display title", vm.title || ""],
+    ["vm.rename", "VM name", vm.name],
+ ["vm.title", "Display title", vm.title || ""],
     ["vm.description", "VM description", vm.description || ""],
   ]) {
     const area = el("div", "", "avm-edit-info");
-    const control = kind === "vm.title" ? input(value) : el("textarea");
+    const control = kind !== "vm.description" ? input(value) : el("textarea");
     control.value = value;
     if (control instanceof HTMLTextAreaElement) control.rows = 3;
-    control.maxLength = kind === "vm.title" ? 128 : 2048;
+    control.maxLength = kind === "vm.rename" ? 80 : kind === "vm.title" ? 128 : 2048;
+ if(kind==="vm.rename") area.append(el("p",t("Renaming requires a stopped VM without snapshots. UUID, disks and plugin schedules keep their identity.")));
     area.append(field(label, control));
     reviewed(
       area,
@@ -54,6 +56,7 @@ export function identityEditor(
         (p.before.to || "—"),
       () => {
         const blocked = controlReasons(s);
+ if(kind==="vm.rename"&&vm.state!=="shut off") blocked.push(t("Stop the VM before changing its name."));
         return blocked.length
           ? blocked
           : control.value === value

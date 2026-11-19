@@ -38,19 +38,8 @@ func offlineImageIdentity(source string, f *os.File) (offlineImage, error) {
 	if err != nil {
 		return out, err
 	}
-	if real != source {
-		parts := strings.Split(strings.TrimPrefix(source, "/mnt/user/"), "/")
-		if !strings.HasPrefix(source, "/mnt/user/") || len(parts) < 2 {
-			return out, errors.New("only native exclusive share aliases are supported")
-		}
-		share, err := os.Readlink("/mnt/user/" + parts[0])
-		if !filepath.IsAbs(share) {
-			share = filepath.Join("/mnt/user", share)
-		}
-		roots := strings.Split(strings.TrimPrefix(share, "/"), "/")
-		if err != nil || !filepath.IsAbs(share) || len(roots) != 3 || roots[0] != "mnt" || roots[2] != parts[0] || filepath.Join(share, filepath.Join(parts[1:]...)) != real {
-			return out, errors.New("disk source is not a matching exclusive share alias")
-		}
+	if err = nativeExclusiveAlias(source, real); err != nil {
+		return out, err
 	}
 	mount, err := storage.Match(real, mounts)
 	if err != nil || !backupDataMount(real, mount, mounts) || mount.FS == "fuse.shfs" || strings.Contains(","+mount.Options+",", ",ro,") {
@@ -233,4 +222,26 @@ func (c *Client) offlineGrowPlan(ctx context.Context, p model.Plan, apply bool) 
 		return false, errors.New("locked offline resize did not complete; inspect the disk before retrying")
 	}
 	return true, f.Sync()
+}
+
+// Admit only Unraid's native exclusive-share directory alias, never arbitrary file symlinks.
+func nativeExclusiveAlias(source, real string) error {
+	if !filepath.IsAbs(source) || filepath.Clean(source) != source {
+		return errors.New("disk paths must be absolute and clean")
+	}
+	if real != source {
+		parts := strings.Split(strings.TrimPrefix(source, "/mnt/user/"), "/")
+		if !strings.HasPrefix(source, "/mnt/user/") || len(parts) < 2 {
+			return errors.New("only native exclusive share aliases are supported")
+		}
+		share, err := os.Readlink("/mnt/user/" + parts[0])
+		if !filepath.IsAbs(share) {
+			share = filepath.Join("/mnt/user", share)
+		}
+		roots := strings.Split(strings.TrimPrefix(share, "/"), "/")
+		if err != nil || !filepath.IsAbs(share) || len(roots) != 3 || roots[0] != "mnt" || roots[2] != parts[0] || filepath.Join(share, filepath.Join(parts[1:]...)) != real {
+			return errors.New("disk source is not a matching exclusive share alias")
+		}
+	}
+	return nil
 }

@@ -124,6 +124,7 @@ export function hostSettings(
   next: Settings,
   saved: Settings,
   changed: () => void,
+  copyOnly = false,
 ) {
   const root = el("section", "", "avm-card"),
     list = el("div"),
@@ -157,10 +158,11 @@ export function hostSettings(
         n.oninput = () => {
           if (key === "port") p.port = Number(n.value);
           else p[key] = n.value;
+          changed();
         };
         group.append(field(title, n));
       }
-      group.append(
+      if (!copyOnly) group.append(
         button("Remove host", () => {
           fields.splice(fields.indexOf(p), 1);
           edit();
@@ -250,6 +252,10 @@ export function hostSettings(
     } catch (e) { message.textContent = (e as Error).message; }
   });
   copyKey.disabled = !saved.stateDirectory;
+  if (copyOnly) {
+    root.replaceChildren(list, el("p", t("Copy the remote host public key from its trusted console or its Advanced VM settings.")), copyKey, copyInfo, message);
+    return root;
+  }
   root.append(el("h3", t("External backup copies")), field("Allow incoming backup copies", receiveCopies), el("p", t("Incoming copies use this host’s selected backup pool. Apply backup and operation state directories first. Receiving does not start or modify VMs.")), copyKey, copyInfo);
   root.append(
     list,

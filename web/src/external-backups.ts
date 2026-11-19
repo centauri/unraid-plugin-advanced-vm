@@ -51,6 +51,9 @@ export function externalBackups(
           .join(" · "),
       ),
     );
+    const destination = settings.backupTargets?.find(
+      (entry) => entry.id === target.value,
+    );
     const reason =
       set.status !== "completed" || !set.vmId
         ? "Only completed external backups can be retrieved."
@@ -78,6 +81,71 @@ export function externalBackups(
       !reason,
       done,
     );
+    if (destination?.kind === "s3") {
+      const test = el("section"),
+        profile = el("select");
+      for (const [value, label] of [
+        ["", "Guest operating system"],
+        ["windows-secure", "Windows with Secure Boot, TPM and BitLocker"],
+      ]) {
+        const option = el("option", t(label));
+        option.value = value;
+        profile.append(option);
+      }
+      test.append(
+        field("Restore test checks", profile),
+        el(
+          "p",
+          t(
+            "Boot verification requires the QEMU guest agent inside the restored operating system.",
+          ),
+        ),
+      );
+      const blocked =
+        !set.vmId || set.status !== "completed"
+          ? "Select a completed external backup for this VM."
+          : !settings.enabled || !settings.allowChanges
+            ? "Enable experimental changes in Settings to run this operation."
+            : !settings.restoreDirectory || !settings.stateDirectory
+              ? "Select restore and operation state directories in Storage settings."
+              : "";
+      const upcloud =
+        /^https:\/\/[^/]+\.upcloudobjects\.com(?::443)?\/?$/i.test(
+          destination.endpoint || "",
+        );
+      reviewed(
+        test,
+        upcloud ? "Test restore from UpCloud" : "Test restore from S3",
+        "Start isolated restore test",
+        () => ({
+          kind: "restore.external-test",
+          mode: "external",
+          vmId: set.vmId!,
+          target: set.id,
+          value: target.value,
+          extra: profile.value,
+        }),
+        (p) =>
+          [
+            t(
+              "A fresh cloud copy boots without network adapters and is removed after testing.",
+            ),
+            p.before.destination,
+            t("Required space including reserve") +
+              " " +
+              (Number(p.before.requiredBytes) / 2 ** 30).toFixed(2) +
+              " GiB",
+            t("Available pool space") +
+              " " +
+              (Number(p.before.availableBytes) / 2 ** 30).toFixed(2) +
+              " GiB",
+            t("Guest memory") + " " + p.before.memoryMiB + " MiB",
+          ].join(" · "),
+        () => (blocked ? [t(blocked)] : []),
+        done,
+      );
+      details.append(test);
+    }
   };
   const load = async (more = false) => {
     const current = ++generation;

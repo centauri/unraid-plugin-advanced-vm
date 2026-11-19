@@ -1,0 +1,96 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]]
+[[ -z $(virsh list --all --uuid) && -z $(ip route show default) ]]
+[[ $(findmnt -n -T /mnt/ssd-pool -o SOURCE) == /dev/vdb ]]
+mount_test_nas() {
+mkdir -p /run/samba /mnt/ssd-pool/nas-server/backup /mnt/remotes/nas
+chmod 0777 /mnt/ssd-pool/nas-server /mnt/ssd-pool/nas-server/backup
+cat >/run/samba/smb.conf <<'CONFIG'
+[global]
+server role = standalone server
+workgroup = AVMLAB
+interfaces = lo
+bind interfaces only = yes
+smb ports = 445
+map to guest = Bad User
+guest account = nobody
+state directory = /run/samba
+cache directory = /run/samba
+lock directory = /run/samba
+pid directory = /run/samba
+private dir = /run/samba
+log file = /run/samba/log.smbd
+load printers = no
+printing = bsd
+printcap name = /dev/null
+[backup]
+path = /mnt/ssd-pool/nas-server
+guest ok = yes
+read only = no
+force user = root
+CONFIG
+smbd -D -s /run/samba/smb.conf
+for i in {1..50}; do if mount.cifs //127.0.0.1/backup /mnt/remotes/nas -o guest,vers=3.0,soft,nounix,serverino; then break; fi; sleep .2; done
+findmnt -n -T /mnt/remotes/nas -o FSTYPE,OPTIONS
+[[ $(findmnt -n -T /mnt/remotes/nas -o FSTYPE) == cifs ]]
+}
+if [[ ${1:-} == --mount-test-nas ]]; then mount_test_nas; exit; fi
+trap 'echo "FAIL line=$LINENO"; get tasks | jq "map({state,stage,code,message})"' ERR
+mkdir -p /etc/libvirt/qemu/nvram /etc/libvirt/qemu/swtpm/tpm-states
+[[ $(readlink /var/lib/libvirt/swtpm) == /etc/libvirt/qemu/swtpm/tpm-states ]] || { [[ ! -e /var/lib/libvirt/swtpm && ! -L /var/lib/libvirt/swtpm ]] && ln -s /etc/libvirt/qemu/swtpm/tpm-states /var/lib/libvirt/swtpm; }
+id=$(cat /proc/sys/kernel/random/uuid)
+disk=/mnt/ssd-pool/domains/disposable.raw
+truncate -s 8M "$disk"
+cat >/run/profile.xml <<XML
+<domain type="kvm"><name>Platform fixture</name><uuid>$id</uuid><memory unit="MiB">256</memory><vcpu>2</vcpu><os><type arch="x86_64" machine="q35">hvm</type></os><features><acpi/></features><cpu mode="host-passthrough"/><devices><disk type="file" device="disk"><driver name="qemu" type="raw"/><source file="$disk"/><target dev="vda" bus="virtio"/></disk></devices></domain>
+XML
+virsh define --validate /run/profile.xml
+socket=/run/unraid-advanced-vm/api.sock
+get(){ curl -fsS --max-time 30 --unix-socket "$socket" "http://localhost/v1?resource=$1"; }
+post(){ curl -sS --max-time 30 --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+plan(){ jq -nc --arg id "$id" --arg k "$1" --arg m "$2" --arg t "$3" --arg v "$4" '{action:"plan",change:{kind:$k,mode:$m,vmId:$id,target:$t,value:$v}}' | post; }
+execute(){
+ local p="$1" j id
+ jq -e .id <<<"$p" >/dev/null || { echo "$p";return 1; }
+ j=$(jq -c '{action:"submit",planId:.id,key:.id}' <<<"$p"|post)
+ id=$(jq -er .id <<<"$j") || { echo "$j";return 1; }
+ for i in {1..120};do
+  j=$(get tasks | jq -ce --arg id "$id" '.[]|select(.id==$id)')
+  case $(jq -r .state <<<"$j") in succeeded) jq -r .code <<<"$j";return;; queued|running|verifying)sleep .25;; *) echo "$j";return 1;;esac
+ done;return 1
+}
+execute "$(plan hardware.edit config firmware-boot '{"enabled":"yes","timeout":"4000"}')"
+execute "$(plan numa.layout config '' '[{"cpus":"0","memoryMiB":128},{"cpus":"1","memoryMiB":128}]')"
+virsh start "$id"
+virsh dumpxml "$id" | grep -q "cell id='1' cpus='1'"
+plan numa.layout config '' '[]' | jq -e '.error and (.id|not)'
+virsh destroy "$id"
+execute "$(plan numa.layout config '' '[]')"
+execute "$(plan hardware.edit config numa-placement '{"mode":"strict","nodes":"0"}')"
+echo VERIFIED_NUMA_COLD_BOOT_AND_FIRMWARE_MENU
+execute "$(plan backup.complete stopped-full '' '')"
+mount_test_nas
+
+dest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+when=$(date -u -d '+2 minutes' '+%H:%M')
+settings=$(get settings |jq -c --arg vm "$id" --arg when "$when" --arg dest "$dest" '{action:"settings.apply",revision:.revision,settings:(del(.revision)+{backupTargets:[{id:$dest,name:"Lab SMB",kind:"nas",path:"/mnt/remotes/nas/backup"}],copySchedules:[{vmId:$vm,capture:"copy-external",destination:$dest,enabled:true,time:$when,timezone:"UTC",weekdays:[0,1,2,3,4,5,6]}]})}')
+reply=$(post <<<"$settings"); jq -e 'has("error")|not' <<<"$reply" || { echo "$reply";exit 1; }
+for i in {1..100};do
+ if get tasks | jq -e 'any(.[];.plan.change.kind=="backup.copy" and .state=="succeeded")'>/dev/null;then break;fi
+ sleep 2
+done
+get tasks | jq -e '[.[]|select(.plan.change.kind=="backup.copy" and .state=="succeeded" and .code=="BACKUP_COPIED")]|length==1'
+[[ $(find /mnt/remotes/nas/backup -name complete.json |wc -l) == 1 ]]
+[[ $(virsh domstate "$id") == "shut off" ]]
+echo VERIFIED_SCHEDULED_NAS_COPY
+for profile in uefi tpm-crb; do
+ p=$(plan platform.prepare config '' "$profile")
+ execute "$p"; echo "SAVED_PROFILE $profile"
+done
+virsh start "$id"
+virsh domstate "$id"|grep -Fx running
+virsh destroy "$id"
+echo VERIFIED_PLATFORM_COLD_START

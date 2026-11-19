@@ -218,7 +218,7 @@ func (s *Store) Claim(old, next State, run Run) (bool, error) {
 	return n == 1, nil
 }
 func (s *Store) Finish(key, state, reason, job string) error {
-	if state != "submitted" && state != "skipped" && state != "interrupted" {
+	if state != "up_to_date" && state != "submitted" && state != "skipped" && state != "interrupted" {
 		return errors.New("invalid schedule outcome")
 	}
 	if len(reason) > 512 {

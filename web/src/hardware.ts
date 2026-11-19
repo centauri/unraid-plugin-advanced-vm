@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-import { el, button } from "./dom";
+import { el, button, field, input, select } from "./dom";
+import { reviewed } from "./provisioning";
 import { t } from "./i18n";
 import type { VM, Definition, HostHardware } from "./types";
 
@@ -261,3 +262,239 @@ export const hardwareMessages = [
   "PCI inventory is unavailable.",
   "Some PCI device details are unavailable.",
 ];
+
+export function gpuGroups(
+  vm: VM,
+  vms: VM[],
+  host: HostHardware,
+  allowed: boolean,
+  done: () => Promise<void>,
+) {
+  const card = section("GPU passthrough groups");
+  const groups = new Set(
+    host.pci
+      .filter((p) => p.class.startsWith("0x03") && p.group != null)
+      .map((p) => p.group),
+  );
+  if (!groups.size)
+    card.append(el("p", t("No GPU with a known IOMMU group was found.")));
+  for (const group of groups) {
+    const members = host.pci.filter((p) => p.group === group);
+    const ids = members.map((p) => p.address).sort();
+    const assigned = ids.filter((id) =>
+      vm.saved.pciDevices?.some((p) => p.address === id),
+    );
+    const mode = assigned.length ? "detach" : "attach";
+    const panel = el("fieldset");
+    panel.append(
+      el("legend", t("IOMMU group") + " " + group),
+      el("p", ids.join(", ")),
+    );
+    const reasons = () => {
+      if (!allowed)
+        return [t("Enable experimental VM changes in Settings first.")];
+      if (vm.state !== "shut off")
+        return [t("Fully stop the VM before changing PCI assignments.")];
+      if (members.some((p) => p.driver !== "vfio-pci"))
+        return [
+          t(
+            "Bind each group member to vfio-pci in Unraid before assigning it.",
+          ),
+        ];
+      if (members.some((p) => !/^0x(03|0403)/.test(p.class)))
+        return [
+          t(
+            "This group contains a device other than a GPU or its audio function.",
+          ),
+        ];
+      if (assigned.length && assigned.length !== ids.length)
+        return [
+          t("The group is partially assigned or its assignment changed."),
+        ];
+      const owner = vms.find(
+        (v) =>
+          v.uuid !== vm.uuid &&
+          [...(v.saved.pciDevices || []), ...(v.active?.pciDevices || [])].some(
+            (p) => ids.includes(p.address),
+          ),
+      );
+      if (owner) return [t("Assigned") + " · " + owner.name];
+      return [];
+    };
+    reviewed(
+      panel,
+      mode === "attach" ? "Review GPU assignment" : "Review GPU removal",
+      mode === "attach" ? "Assign GPU group" : "Remove GPU group",
+      () => ({
+        kind: "pci.group",
+        mode: "config",
+        vmId: vm.uuid,
+        target: ids.join(","),
+        value: mode,
+      }),
+      () =>
+        vm.name +
+        " · " +
+        ids.join(", ") +
+        " · " +
+        t("Save for next full stop/start"),
+      reasons,
+      done,
+    );
+    card.append(panel);
+  }
+  return card;
+}
+
+export function preparePlatform(
+  vm: VM,
+  allowed: boolean,
+  done: () => Promise<void>,
+) {
+  const card = section("Prepare firmware or TPM");
+  const profile = select(["uefi", "tpm-crb", "tpm-tis"], undefined, false);
+  const labels: Record<string, string> = {
+    uefi: "UEFI without Secure Boot",
+    "tpm-crb": "Software TPM 2.0 (CRB)",
+    "tpm-tis": "Software TPM 2.0 (TIS)",
+  };
+  for (const o of profile.options) o.textContent = t(labels[o.value]);
+  card.append(
+    field("Platform profile", profile),
+    el(
+      "p",
+      t(
+        "Before switching from BIOS to UEFI, take a stopped backup and prepare an EFI bootloader in the guest. Keep the BitLocker recovery key available for platform changes.",
+      ),
+    ),
+  );
+  reviewed(
+    card,
+    "Review platform preparation",
+    "Save platform profile",
+    () => ({
+      kind: "platform.prepare",
+      vmId: vm.uuid,
+      target: "",
+      value: profile.value,
+      mode: "config",
+    }),
+    () =>
+      vm.name +
+      " · " +
+      t(labels[profile.value]) +
+      " · " +
+      t("Save for next full stop/start"),
+    () =>
+      !allowed
+        ? [t("Enable experimental VM changes in Settings first.")]
+        : vm.state !== "shut off"
+          ? [t("Fully stop the VM before preparing firmware or a TPM.")]
+          : vm.saved.tpm
+            ? [
+                t(
+                  "This VM already has a TPM. Its existing identity is protected.",
+                ),
+              ]
+            : profile.value === "uefi" &&
+                (vm.saved.firmware === "efi" || vm.saved.nvram)
+              ? [t("This VM already uses EFI firmware.")]
+              : [],
+    done,
+  );
+  return card;
+}
+
+export function numaLayout(
+  vm: VM,
+  allowed: boolean,
+  done: () => Promise<void>,
+) {
+  const card = section("Guest NUMA topology");
+  const draft = structuredClone(vm.saved.numaCells || []),
+    rows = el("div");
+  const reason = vm.saved.numaReason;
+  card.append(
+    el(
+      "p",
+      t(
+        "Assign each virtual CPU once and divide the configured memory between the cells. Removing all cells restores a flat guest topology.",
+      ),
+    ),
+    rows,
+  );
+  function redraw() {
+    rows.replaceChildren();
+    draft.forEach((cell, i) => {
+      const row = el("fieldset"),
+        cpus = input(cell.cpus),
+        memory = input(String(cell.memoryMiB), "number");
+      cpus.oninput = () => (cell.cpus = cpus.value);
+      memory.min = "1";
+      memory.step = "1";
+      memory.oninput = () => (cell.memoryMiB = memory.valueAsNumber);
+      row.append(
+        el("legend", t("Guest NUMA cell") + " " + i),
+        field("Virtual CPU IDs", cpus),
+        field("Memory (MiB)", memory),
+        button("Remove cell", () => {
+          draft.splice(i, 1);
+          redraw();
+          card.dispatchEvent(new Event("change"));
+        }),
+      );
+      rows.append(row);
+    });
+  }
+  redraw();
+  const add = button("Add cell", () => {
+    if (draft.length < 16) {
+      draft.push({
+        cpus: draft.length
+          ? ""
+          : vm.saved.maxVcpus === 1
+            ? "0"
+            : "0-" + (vm.saved.maxVcpus - 1),
+        memoryMiB: draft.length ? 1 : vm.saved.maxMemoryKiB / 1024,
+      });
+      redraw();
+      card.dispatchEvent(new Event("change"));
+    }
+  });
+  add.disabled = !!reason;
+  card.append(add);
+  reviewed(
+    card,
+    "Review guest NUMA topology",
+    "Save guest NUMA topology",
+    () => ({
+      kind: "numa.layout",
+      vmId: vm.uuid,
+      mode: "config",
+      target: "",
+      value: JSON.stringify(draft),
+    }),
+    () =>
+      vm.name +
+      " · " +
+      (draft.length
+        ? draft
+            .map(
+              (c, i) => i + " · vCPU " + c.cpus + " · " + c.memoryMiB + " MiB",
+            )
+            .join(" / ")
+        : t("Flat topology")),
+    () =>
+      !allowed
+        ? [t("Enable experimental VM changes in Settings first.")]
+        : vm.state !== "shut off"
+          ? [t("Stop the VM before changing this hardware section.")]
+          : reason
+            ? [t(reason)]
+            : JSON.stringify(draft) === JSON.stringify(vm.saved.numaCells || [])
+              ? [t("No change to save.")]
+              : [],
+    done,
+  );
+  return card;
+}

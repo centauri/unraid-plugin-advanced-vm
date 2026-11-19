@@ -143,6 +143,9 @@ test.beforeEach(async ({ page }) => {
         },
       ],
       tasks: [],
+      "task-history": {jobs:[]},
+      "protection-evidence": {},
+      "backup-targets": [],
       vms: [
         {
           uuid,
@@ -5599,6 +5602,7 @@ test("VM notes survive navigation and pool writes have an independent twelve-hou
   await page
     .getByRole("button", { name: "Home services", exact: true })
     .click();
+  await page.locator("summary").filter({hasText:/^Organization/}).click();
   await page
     .getByLabel("VM notes", { exact: true })
     .fill("Test maintenance on Sunday");
@@ -6226,7 +6230,7 @@ test("central backup coverage and the VM share schedule, retention and manual ba
       states: [{vmId:other, next:"2026-11-20T23:00:00Z"}, {kind:"snapshot",vmId:other,next:"2040-01-01T00:00:00Z"}],
       runs: [
         {vmId:other,key:"schedule:snapshot:example",due:"2026-11-17T00:00:00Z",state:"skipped",reason:""},
-        {vmId:other,key:"schedule:example",due:"2026-11-13T23:00:00Z",state:"submitted",reason:""},
+        {vmId:other,key:"schedule:"+other+":2026-11-13",due:"2026-11-13T23:00:00Z",state:"submitted",reason:""},
       ]}});
     if (query.get("resource") === "backups") {
       const set = {id:"a".repeat(32),vmId:other,vmName:"Windows lab",created:"2026-11-13T23:15:00Z",
@@ -6300,7 +6304,7 @@ test("coverage refreshes visible scheduler status independently of the backup re
     if (resource === "schedules") {
       schedules++;
       return route.fulfill({json:{initialized:true, states:[], runs:[
-        {vmId:uuid,key:"schedule:example",due:"2026-11-16T07:00:00Z",state:schedules === 1 ? "claimed" : "skipped",reason:""},
+        {vmId:uuid,key:"schedule:"+uuid+":2026-11-16",due:"2026-11-16T07:00:00Z",state:schedules === 1 ? "claimed" : "skipped",reason:""},
       ]}});
     }
     return route.fallback();
@@ -6308,7 +6312,7 @@ test("coverage refreshes visible scheduler status independently of the backup re
   await page.getByRole("navigation",{name:"Advanced VM navigation"}).getByRole("button",{name:"Backups"}).click();
   const row = page.getByRole("row").filter({hasText:"Home services"});
   await expect(row).toContainText("Claimed");
-  await expect(row.getByRole("cell").last()).toHaveText("Unavailable");
+  await expect(row.getByRole("cell").nth(4)).toHaveText("Unavailable");
   await expect(page.getByText("Backup pool unavailable")).toBeVisible();
   await page.clock.fastForward(61000);
   await expect(row).toContainText("Skipped");
@@ -7049,7 +7053,8 @@ test("NAS and S3 copies and retrieval share the central and per-VM backup views"
           json: {
             id: "external-plan",
             change: body.change,
-            before: { destination: "Cloud archive" },
+            expires: new Date(Date.now()+120000).toISOString(),
+            before: { destination: "/mnt/pool/restores", requiredBytes: 2**30, availableBytes: 4*2**30, memoryMiB: 4096 },
             summary: "Verified copy",
           },
         });
@@ -7062,8 +7067,9 @@ test("NAS and S3 copies and retrieval share the central and per-VM backup views"
           allowChanges: true,
           stateDirectory: "/mnt/pool/state",
           backupDirectory: "/mnt/pool/backups",
+          restoreDirectory: "/mnt/pool/restores",
           organization: {},
-          backupTargets: [{ id: targetId, name: "Cloud archive", kind: "s3" }],
+          backupTargets: [{ id: targetId, name: "Cloud archive", kind: "s3", endpoint: "https://fixture.upcloudobjects.com" }],
         },
       });
     if (q.get("resource") === "backups")
@@ -7114,6 +7120,15 @@ test("NAS and S3 copies and retrieval share the central and per-VM backup views"
     value: targetId,
   });
   expect(queries[0].get("vmId")).toBeNull();
+  async function reviewCloudTest() {
+    await page.getByLabel("Restore test checks").selectOption("windows-secure");
+    await page.getByRole("button", {name:"Test restore from UpCloud", exact:true}).click();
+    await expect(page.getByText(/Required space including reserve 1.00 GiB/)).toContainText("Available pool space 4.00 GiB");
+    await expect(page.getByRole("button", {name:"Start isolated restore test"})).toBeEnabled();
+    expect(changes.at(-1)).toEqual({kind:"restore.external-test", mode:"external", vmId:uuid,
+      value:targetId, target:set.id, extra:"windows-secure"});
+  }
+  await reviewCloudTest();
   // Follow a local set to the same VM, then inspect the external catalogue scoped to its UUID.
   await recoveryChoice(page, "Backup sets", /Fixture VM/).click();
   await page
@@ -7125,6 +7140,7 @@ test("NAS and S3 copies and retrieval share the central and per-VM backup views"
     page.getByRole("button", { name: "Review retrieval", exact: true }),
   ).toBeEnabled();
   await expect(page.getByText("Backup response belongs to another selection.", {exact:true})).toHaveCount(0);
+  await reviewCloudTest();
   await page.screenshot({
     path: "test-results/external-backup-retrieval.png",
     fullPage: true,
@@ -7543,4 +7559,491 @@ test("connected NIC default can be disabled and changing it invalidates the revi
   const review=page.getByRole("button",{name:"Review adapter change",exact:true}),apply=page.getByRole("button",{name:"Apply reviewed adapter change",exact:true});
   await review.click();await expect(apply).toBeVisible();await connected.uncheck();await expect(apply).toHaveCount(0);await review.click();
   expect(changes.map(c=>c.linkState)).toEqual(["up","down"]);
+});
+
+test("hardware field editors stay with their component and submit only changed fields",async({page})=>{
+ const disk={key:"disk:vda",title:"Disk tuning",help:"Disk tuning applies at the next full start. Unsafe write-cache modes are not offered.",offline:false,fields:[{key:"cache",label:"Cache mode",value:"writeback",choices:["","none","writethrough","writeback","directsync"]},{key:"io",label:"I/O backend",value:"",choices:["","native","threads","io_uring"]}]};
+ const nic={key:"nic:0000:03:00.0",title:"Adapter hardware",help:"Adapter model, MAC address and queue changes need a full stop and start. Changing the MAC can change DHCP reservations and guest network settings.",offline:false,fields:[{key:"model",label:"Adapter model",value:"virtio-net",choices:["virtio","virtio-net","e1000e"]},{key:"queues",label:"VirtIO queues",value:"",minimum:1,maximum:256},{key:"mac",label:"MAC address",value:"52:54:00:12:34:56"}]};
+ const platform={key:"platform",title:"Machine type",help:"Machine changes require a stopped VM.",offline:true,reason:"Machine changes with firmware state or a different chipset need a dedicated recovery workflow.",fields:[{key:"machine",label:"Machine type",value:"pc-q35-9.2"}]};
+ const d={...definition,hardwareEditors:[disk,nic,platform],nics:[{...definition.nics[0],type:"bridge",address:"0000:03:00.0"}]};
+ const vm={uuid,name:"Field editor guest",state:"running",saved:d,active:{...d,hardwareEditors:[{...disk,fields:disk.fields.map(f=>f.key==="cache"?{...f,value:"none"}:f)},nic,platform]},revision:"fixture",capabilities:{"hardware.edit":{available:true,modes:["config"]}}};
+ await page.route("**/api.php?resource=vms",r=>r.fulfill({json:[vm]}));
+ await page.route("**/api.php?resource=settings",r=>r.fulfill({json:{enabled:true,allowChanges:true,stateDirectory:"/mnt/test/state",organization:{},monitoring:false}}));
+ const changes:any[]=[];
+ await page.route("**/api.php",r=>{const b=JSON.parse(new URLSearchParams(r.request().postData()||"").get("payload")!);expect(b.action).toBe("plan");changes.push(b.change);return r.fulfill({json:{id:"fields",expires:new Date(Date.now()+60000).toISOString(),change:b.change,before:{change:"Hardware settings reviewed"}}});});
+ await page.reload();await page.getByRole("button",{name:vm.name,exact:true}).click();
+ await page.getByRole("button",{name:"Storage",exact:true}).click();
+ const card=page.locator('[data-hardware-group="disk:vda"]');
+ await expect(card.getByLabel("Cache mode",{exact:true})).toHaveValue("writeback");
+ await expect(card.getByRole("button",{name:"Review hardware settings"})).toBeDisabled();
+ await card.getByLabel("Cache mode",{exact:true}).selectOption("none");
+ await card.getByLabel("I/O backend",{exact:true}).selectOption("native");
+ await card.getByRole("button",{name:"Review hardware settings"}).click();
+ await expect(card.getByRole("button",{name:"Save reviewed hardware settings"})).toBeVisible();
+ expect(changes[0]).toEqual({kind:"hardware.edit",vmId:uuid,mode:"config",target:"disk:vda",value:JSON.stringify({cache:"none",io:"native"})});
+ await card.getByLabel("I/O backend",{exact:true}).selectOption("threads");await expect(card.getByRole("button",{name:"Save reviewed hardware settings"})).toHaveCount(0);
+ await page.getByRole("button",{name:"Network",exact:true}).click();
+ const adapter=page.locator('[data-hardware-group="nic:0000:03:00.0"]');await expect(adapter).toBeVisible();
+ await adapter.getByLabel("VirtIO queues").fill("2");
+ await expect(adapter.getByRole("button",{name:"Review hardware settings"})).toBeDisabled();
+ await expect(adapter).toContainText("Network queues require the virtio adapter model.");
+ expect(changes).toHaveLength(1);
+ await adapter.getByLabel("Adapter model",{exact:true}).selectOption("virtio");
+ await adapter.getByRole("button",{name:"Review hardware settings"}).click();
+ expect(JSON.parse(changes[1].value)).toEqual({model:"virtio",queues:"2"});
+ await page.screenshot({path:"/private/tmp/avm-hardware-network.png",fullPage:true});
+ await page.getByRole("button",{name:"Hardware",exact:true}).click();
+ await page.getByRole("navigation",{name:"Hardware sections"}).getByRole("button",{name:/Machine and firmware/}).click();
+ const machine=page.locator('[data-hardware-group="platform"]');await expect(machine.getByLabel("Machine type")).toBeDisabled();await expect(machine).toContainText("dedicated recovery workflow");
+ await expect(machine.getByRole("button",{name:"Review hardware settings"})).toBeDisabled();
+});
+
+test("hardware policy offers explicit live and saved scopes without a power command",async({page})=>{
+ const d={...definition,ioThreads:[1],hardwareEditors:[{key:"lifecycle",title:"Power event policies",help:"",offline:false,fields:[{key:"poweroff",label:"On power off",value:"destroy"},{key:"reboot",label:"On reboot",value:"restart"},{key:"crash",label:"On crash",value:"restart"}]}]};
+ const vm={uuid,name:"Policy guest",state:"running",saved:d,active:d,revision:"fixture",capabilities:{"lifecycle.set":{available:true,modes:["live","both","config"]}}};
+ await page.route("**/api.php?resource=vms",r=>r.fulfill({json:[vm]}));await page.route("**/api.php?resource=settings",r=>r.fulfill({json:{enabled:true,allowChanges:true,stateDirectory:"/mnt/test/state",organization:{},monitoring:false}}));
+ const changes:any[]=[];await page.route("**/api.php",r=>{const b=JSON.parse(new URLSearchParams(r.request().postData()||"").get("payload")!);expect(b.action).toBe("plan");changes.push(b.change);return r.fulfill({json:{id:"policy",expires:new Date(Date.now()+60000).toISOString(),change:b.change,before:{change:"Policy reviewed"}}});});
+ await page.reload();await page.getByRole("button",{name:vm.name,exact:true}).click();await page.getByRole("button",{name:"Hardware",exact:true}).click();
+ await page.getByRole("navigation",{name:"Hardware sections"}).getByRole("button",{name:"Power event policies",exact:true}).click();
+ await page.getByLabel("Guest power event").selectOption("crash");await page.getByLabel("Event policy").selectOption("preserve");await page.getByLabel("Application mode").selectOption("live");await page.getByRole("button",{name:"Review hardware policy"}).click();
+ expect(changes).toEqual([{kind:"lifecycle.set",vmId:uuid,mode:"live",target:"crash",value:"preserve",extra:""}]);
+ await expect(page.getByRole("button",{name:"Apply reviewed hardware policy"})).toBeVisible();
+});
+
+test("VM overview keeps four fact panels together and editing accessible on small screens", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  const summary = page.locator(".avm-vm-summary");
+  const panels = summary
+    .locator(":scope > section")
+    .filter({
+      has: page.getByRole("heading", {
+        name: /^(VM information|Configured resources|Disks and network|Guest information)$/,
+      }),
+    });
+  await expect(panels).toHaveCount(4);
+  const tops = await panels.evaluateAll((els) =>
+    els.map((el) => Math.round(el.getBoundingClientRect().top)),
+  );
+  expect(new Set(tops).size).toBe(1);
+  await expect(summary.getByLabel("VM notes")).toBeHidden();
+  await page.screenshot({ path: "dist/vm-overview-compact.png" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const dimensions = await summary.evaluate((el) => ({
+    scroll: el.scrollWidth,
+    width: el.clientWidth,
+  }));
+  expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.width + 1);
+  await summary
+    .locator("summary")
+    .filter({ hasText: /^Organization/ })
+    .press("Enter");
+  await expect(summary.getByLabel("VM notes")).toBeVisible();
+});
+test("create and test a destination in the central copy scheduler, then open the same schedule under VM Automation", async ({
+  page,
+}) => {
+  let dest = "";
+  const probes: any[] = [];
+  let saved: any;
+  await page.route("**/api.php*", async (route) => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      const body = JSON.parse(
+        new URLSearchParams(req.postData() || "").get("payload") || "{}",
+      );
+      if (
+        new URL(req.url()).searchParams.get("resource") === "backup-target-test"
+      ) {
+        expect(req.headers()["x-advanced-vm-csrf"]).toBe("fixture-token");
+        probes.push(body);
+        return route.fulfill({ json: { verified: true } });
+      }
+      if (body.action === "settings.apply") {
+        saved = { ...body.settings, revision: "changed" };
+        return route.fulfill({ json: { changed: true } });
+      }
+    } else if (new URL(req.url()).searchParams.get("resource") === "settings") {
+      return route.fulfill({
+        json: saved || {
+          revision: "settings-1",
+          version: 1,
+          enabled: true,
+          allowChanges: true,
+          stateDirectory: "/mnt/cache/state",
+          backupDirectory: "/mnt/cache/backups",
+          backupTargets: [],
+          monitoring: false,
+          organization: {},
+        },
+      });
+    }
+    return route.fallback();
+  });
+  await page.reload();
+  const nav = page.getByRole("navigation", { name: "Advanced VM navigation" });
+  await nav.getByRole("button", { name: "Backups", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Backup scheduler", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Scheduled external copies", exact: true })
+    .click();
+  await page.getByLabel("Virtual machine", { exact: true }).selectOption(uuid);
+  await page.getByLabel("Enable this copy schedule").check();
+  await page.getByLabel("Copy time").fill("07:15");
+  const testTarget = page.getByRole("button", {
+    name: "Test destination",
+    exact: true,
+  });
+  await expect(testTarget).toBeDisabled();
+  await page
+    .getByRole("button", { name: "Add destination", exact: true })
+    .click();
+  await page.getByLabel("Destination connection").selectOption("s3");
+  await expect(page.getByLabel("S3 bucket")).toBeVisible();
+  await page.getByLabel("Destination connection").selectOption("peer");
+  await expect(page.getByLabel("Pinned Ed25519 host public key")).toBeVisible();
+  await page.getByLabel("Destination connection").selectOption("nas");
+  await page.getByLabel("Destination name").fill("Test NAS");
+  await page.getByLabel("NAS backup directory").fill("/mnt/remotes/test");
+  await page
+    .getByRole("button", { name: "Save destination", exact: true })
+    .click();
+  await expect(
+    page.getByLabel("Copy destination").locator("option:checked"),
+  ).toHaveText("Test NAS");
+  expect(saved.copySchedules).toBeUndefined();
+  dest = saved.backupTargets[0].id;
+  expect(dest).toMatch(/^[a-f0-9]{32}$/);
+  await expect(page.getByLabel("Copy time")).toHaveValue("07:15");
+  await testTarget.click();
+  await expect(
+    page.getByText("Destination write and read-back verified.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  expect(probes).toEqual([
+    { kind: "copy-external", target: dest, revision: "changed" },
+  ]);
+  await page.getByRole("button", { name: "Save copy schedule" }).click();
+  await expect.poll(() => saved?.copySchedules?.[0]?.destination).toBe(dest);
+  await nav.getByRole("button", { name: "Overview", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page
+    .getByRole("navigation", { name: "VM sections" })
+    .getByRole("button", { name: "Automation", exact: true })
+    .click();
+  await page.getByRole("button", { name: /Scheduled external copy/ }).click();
+  await expect(page.getByLabel("Copy time")).toHaveValue("07:15");
+  await expect(
+    page.getByLabel("Copy destination").locator("option:checked"),
+  ).toHaveText("Test NAS");
+  await testTarget.click();
+  await expect(
+    page.getByText("Destination write and read-back verified.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  expect(probes).toHaveLength(2);
+  await page
+    .getByRole("button", { name: "Edit selected destination", exact: true })
+    .click();
+  await page.getByLabel("Destination name").fill("Draft change");
+  await expect(testTarget).toBeDisabled();
+});
+
+test("stopped platform, NUMA and complete GPU group previews use the selected VM", async ({
+  page,
+}) => {
+  const vm = {
+    uuid,
+    name: "Platform fixture",
+    state: "shut off",
+    revision: "platform",
+    saved: { ...definition, nvram: "", maxVcpus: 4 },
+    capabilities: {},
+  };
+  const host = {
+    ...hardwareFixture,
+    pci: hardwareFixture.pci.map((p) => ({ ...p, driver: "vfio-pci" })),
+  };
+  await page.route("**/api.php?resource=vms", (r) => r.fulfill({ json: [vm] }));
+  await page.route("**/api.php?resource=hardware", (r) =>
+    r.fulfill({ json: host }),
+  );
+  await page.route("**/api.php?resource=settings", (r) =>
+    r.fulfill({
+      json: {
+        revision: "one",
+        enabled: true,
+        allowChanges: true,
+        stateDirectory: "/mnt/test/state",
+        organization: {},
+        monitoring: false,
+      },
+    }),
+  );
+  const requested: Record<string, string>[] = [];
+  await page.route("**/api.php", (r) => {
+    const body = JSON.parse(
+      new URLSearchParams(r.request().postData() || "").get("payload")!,
+    );
+    expect(body.action).toBe("plan");
+    requested.push(body.change);
+    return r.fulfill({
+      json: {
+        id: "platform-review",
+        expires: new Date(Date.now() + 60000).toISOString(),
+        change: body.change,
+      },
+    });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: vm.name, exact: true }).click();
+  await page.getByRole("button", { name: "Hardware", exact: true }).click();
+  const nav = page.getByRole("navigation", { name: "Hardware sections" });
+  await nav.getByRole("button", { name: /^Machine and firmware/ }).click();
+  await page.getByLabel("Platform profile").selectOption("tpm-crb");
+  await page
+    .getByRole("button", { name: "Review platform preparation" })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Save platform profile" }),
+  ).toBeVisible();
+  await nav.getByRole("button", { name: /^Memory/ }).click();
+  await page.getByRole("button", { name: "Add cell" }).click();
+  await page
+    .getByRole("button", { name: "Review guest NUMA topology" })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Save guest NUMA topology" }),
+  ).toBeVisible();
+  await nav.getByRole("button", { name: /^PCI devices/ }).click();
+  await page.getByRole("button", { name: "Review GPU assignment" }).click();
+  await expect(
+    page.getByRole("button", { name: "Assign GPU group" }),
+  ).toBeVisible();
+  expect(requested).toEqual([
+    {
+      kind: "platform.prepare",
+      mode: "config",
+      vmId: uuid,
+      target: "",
+      value: "tpm-crb",
+    },
+    {
+      kind: "numa.layout",
+      mode: "config",
+      vmId: uuid,
+      target: "",
+      value: JSON.stringify([{ cpus: "0-3", memoryMiB: 8192 }]),
+    },
+    {
+      kind: "pci.group",
+      mode: "config",
+      vmId: uuid,
+      target: "0000:03:00.0,0000:03:00.1",
+      value: "attach",
+    },
+  ]);
+});
+
+test("source VM protection links keep local sets, remote copies and restore boots separate", async ({
+  page,
+}) => {
+  const set = (id: string, created: string, copySource?: string) => ({
+    id: id.repeat(32),
+    vmId: uuid,
+    vmName: "Home services",
+    created,
+    copySource,
+    status: "completed",
+    mode: "stopped-full",
+    consistency: "shutdown",
+  });
+  const local = set("b", "2026-10-01T05:00:00Z"),
+    received = set("a", "2026-11-10T12:00:00Z", "sender");
+  const copyID = "c".repeat(32),
+    restoreID = "d".repeat(32);
+  const evidence = {
+    [uuid]: {
+      copy: { jobId: copyID, setId: local.id, at: "2026-10-02T05:00:00Z" },
+      restore: {
+        jobId: restoreID,
+        setId: local.id,
+        at: "2026-10-03T05:00:00Z",
+      },
+    },
+  };
+  await page.route("**/api.php*", async (route) => {
+    const q = new URL(route.request().url()).searchParams;
+    if (q.get("resource") === "protection-evidence")
+      return route.fulfill({ json: evidence });
+    if (q.get("resource") === "backups")
+      return route.fulfill({
+        json: {
+          configured: true,
+          vmId: q.get("vmId") || undefined,
+          directory: "/mnt/cache/backups",
+          sets: [received, local],
+        },
+      });
+    return route.fallback();
+  });
+  const nav = page.getByRole("navigation", { name: "Advanced VM navigation" });
+  await nav.getByRole("button", { name: "Backups", exact: true }).click();
+  const coverage = page.locator(".avm-coverage-table");
+  const row = coverage.getByRole("row").filter({ hasText: "Home services" });
+  for (const title of [
+    "Latest local backup",
+    "Last verified external copy",
+    "Last successful restore test",
+  ])
+    await expect(
+      coverage.getByRole("columnheader", { name: title }),
+    ).toBeVisible();
+  await expect(row.getByRole("button")).toHaveCount(4);
+  const dates = await row.getByRole("button").allTextContents();
+  const expected = await page.evaluate(
+    (timestamps) =>
+      timestamps.map((value) =>
+        new Date(value).toLocaleString(undefined, {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+          timeZoneName: "short",
+        }),
+      ),
+    [local.created, evidence[uuid].copy.at, evidence[uuid].restore.at],
+  );
+  expect(dates.slice(1)).toEqual(expected);
+  await row.getByRole("button").nth(1).click();
+  await expect(page.getByRole("article")).toContainText(local.id);
+  await page
+    .getByRole("button", { name: "Open VM backups", exact: true })
+    .click();
+  await expect(coverage.getByRole("button")).toHaveCount(3);
+  expect(await coverage.getByRole("button").allTextContents()).toEqual(
+    dates.slice(1),
+  );
+  const request = page.waitForRequest(
+    (req) => new URL(req.url()).searchParams.get("taskId") === restoreID,
+  );
+  await coverage.getByRole("button").last().click();
+  await expect(
+    page
+      .getByRole("navigation", { name: "VM sections" })
+      .getByRole("button", { name: "Activity" }),
+  ).toHaveAttribute("aria-current", /page|true/);
+  await request;
+});
+
+test("VM copy scheduler saves S3 credentials separately and reports a failed read-back inline", async ({
+  page,
+}) => {
+  let settings: any = {
+    revision: "before",
+    enabled: true,
+    allowChanges: true,
+    monitoring: false,
+    organization: {},
+    stateDirectory: "/mnt/test/state",
+    backupDirectory: "/mnt/test/backups",
+  };
+  let attempts = 0,
+    credentialRevision = "";
+  await page.route("**/api.php*", async (route) => {
+    const req = route.request(),
+      resource = new URL(req.url()).searchParams.get("resource");
+    if (req.method() === "POST") {
+      const payload = JSON.parse(
+        new URLSearchParams(req.postData() || "").get("payload")!,
+      );
+      if (payload.action === "settings.apply") {
+        expect(payload.revision).toBe("before");
+        expect(JSON.stringify(payload.settings)).not.toContain("secretKey");
+        expect(payload.settings.copySchedules).toBeUndefined();
+        settings = { ...payload.settings, revision: "after" };
+        return route.fulfill({ json: { changed: true } });
+      }
+      if (payload.action === "backup-target.credentials") {
+        expect(payload.targetId).toBe(settings.backupTargets[0].id);
+        credentialRevision = payload.credentials.targetRevision;
+        return route.fulfill({ json: { changed: true } });
+      }
+      if (resource === "backup-target-test") {
+        expect(payload).toEqual({
+          kind: "copy-external",
+          target: settings.backupTargets[0].id,
+          revision: "after",
+        });
+        attempts++;
+        return route.fulfill({
+          status: 409,
+          json: { error: "Destination conditional-write verification failed." },
+        });
+      }
+    }
+    if (resource === "settings") return route.fulfill({ json: settings });
+    if (resource === "backup-targets")
+      return route.fulfill({
+        json: (settings.backupTargets || []).map((t: any) => ({
+          id: t.id,
+          revision: "saved-endpoint",
+          credentialsConfigured: !!credentialRevision,
+        })),
+      });
+    return route.fallback();
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Home services", exact: true })
+    .click();
+  await page
+    .getByRole("navigation", { name: "VM sections" })
+    .getByRole("button", { name: "Automation" })
+    .click();
+  await page.getByRole("button", { name: /Scheduled external copy/ }).click();
+  await page
+    .getByRole("button", { name: "Add destination", exact: true })
+    .click();
+  await page.getByLabel("Destination connection").selectOption("s3");
+  await page.getByLabel("Destination name").fill("Bucket test");
+  await page.getByLabel("S3 endpoint").fill("https://bucket.example.test");
+  await page.getByLabel("S3 bucket").fill("test-backups");
+  await page
+    .getByRole("button", { name: "Save destination", exact: true })
+    .click();
+  await expect(
+    page.getByLabel("Copy destination").locator("option:checked"),
+  ).toHaveText("Bucket test");
+  await page
+    .locator("summary")
+    .filter({ hasText: /^S3 credentials$/ })
+    .click();
+  await page.getByLabel("Access key ID", { exact: true }).fill("fixture");
+  await page.getByLabel("Secret access key").fill("fixture-secret");
+  await page.getByRole("button", { name: "Save S3 credentials" }).click();
+  await expect(
+    page.getByText("Credentials saved on the state pool.", { exact: true }),
+  ).toBeVisible();
+  expect(credentialRevision).toBe("saved-endpoint");
+  await expect(page.getByLabel("Secret access key")).toHaveValue("");
+  expect(attempts).toBe(0);
+  await page.getByRole("button", { name: "Test destination" }).click();
+  await expect(
+    page.getByText("Destination conditional-write verification failed.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  expect(attempts).toBe(1);
 });

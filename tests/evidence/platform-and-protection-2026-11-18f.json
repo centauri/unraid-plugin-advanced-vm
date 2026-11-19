@@ -1,0 +1,87 @@
+{
+  "date": "2026-11-18",
+  "installedVersion": "2026.11.18e",
+  "localCandidate": "2026.11.18f",
+  "production": {
+    "os": "Unraid 7.3.4",
+    "packageSHA256": "af068018160b264a89214220d1dfd4b7a41ff06d4f6a5bee728f1ff81cbd872c",
+    "packageRegistrationDaemonAndWebAssetsVerified": true,
+    "authenticatedWebGUI": [
+      "A virtio-net adapter with a proposed queue count of two displayed the virtio model requirement and disabled review.",
+      "The selected disk displayed the Btrfs buffered cache and threaded I/O guidance."
+    ],
+    "productionVMJobsSubmitted": 0,
+    "afterLabRemoved": [
+      "Active and inactive definition digests, state and instance IDs matched pre-installation values for all domains.",
+      "The protected Windows VM remained stopped. Snapshot catalogue, disk and NVRAM identity and metadata matched.",
+      "The protected Linux VM remained running with the same instance ID.",
+      "Settings content and existing task IDs matched."
+    ]
+  },
+  "candidate": {
+    "packageSHA256": "374c0acf576957725474b5e5fa65b8bfb96bf4726472391b2ef61a0911879a7d",
+    "recoveryHelperSHA256": "606c871bdbbf12e7e45cdeb93f3c3375003b92bec9e486c661ed400ed2dfec64",
+    "productionDeployment": false
+  },
+  "isolatedPlatform": {
+    "host": "Unraid 7.3.4, independent kernel, private libvirt registry and Btrfs pool, no uplink",
+    "scenario": "tests/integration/platform-and-copy-scenario",
+    "observations": [
+      "Saved a firmware boot menu and two NUMA cells with one vCPU and 128 MiB each. A cold Q35 start exposed both cells in live XML.",
+      "A running VM rejected the topology reset. A stopped VM accepted the flat layout and strict host node placement.",
+      "A due external-copy schedule transferred exactly one full backup to a real SMB mount. The destination contained one completed set and the source VM stayed stopped.",
+      "A separate cold Q35 start succeeded after saving a native UEFI profile and a fresh CRB TPM 2.0. This fixture had a blank virtual disk.",
+      "Earlier runs exposed unavailable generic OVMF paths and missing durable TPM storage. The candidate verifies the native firmware pair and mounted libvirt state location."
+    ]
+  },
+  "fileRecovery": {
+    "helper": "Packaged Linux amd64 recovery helper in a separate kernel",
+    "filesystems": [
+      "ext4 on RAW",
+      "NTFS on partitioned QCOW2"
+    ],
+    "folder": "Nested ext4 directory with a Unicode filename, TAR entries and member bytes compared independently",
+    "verifiedPayloadBytes": 1600000,
+    "sha256": "1ff47d4cb39463bd816ee3ef1e6beb2f0438561868f7f3b9e86a3dab16b40eac",
+    "unsafeSelectionTests": [
+      "symlink",
+      "reserved Windows device name",
+      "stream delimiter",
+      "trailing dot"
+    ],
+    "isolatedLabRemoved": true
+  },
+  "otherCoverage": {
+    "incremental": "Verified an intact two-point chain, corrupted one parent disk byte and verified a failed integrity job. Both repository entries were retained.",
+    "gpu": "Tested IOMMU membership and driver changes against a sysfs fixture, XML add/remove with profile restrictions, and selected group review in the browser.",
+    "scheduler": "Tested isolated capture/copy schedule slots, already-complete outcomes, restart claims, missed slots and clock changes.",
+    "overview": "Four information panels share a desktop row at 1600 px. At 390 px the overview fits horizontally and the organization form opens with the keyboard.",
+    "checks": [
+      "Go tests with race detector",
+      "go vet",
+      "TypeScript",
+      "locales",
+      "package metadata, PHP and shell checks",
+      "PHP authentication, CSRF and resource boundaries",
+      "WebGUI asset cache invalidation"
+    ],
+    "browserTestsPassed": 135
+  },
+  "fedora": {
+    "image": "registry.fedoraproject.org/fedora@sha256:7c3386912aadb548067b267d51dc4a3de32273e8e7af4f03b7518a8fefb0bce5",
+    "version": 44,
+    "arch": "amd64",
+    "runtime": "Read-only container, no network, dropped capabilities, no-new-privileges",
+    "checks": [
+      "Platform detector identified Fedora.",
+      "Inspection reported OSTree boot marker absent, SELinux visibility unknown and neither libvirt socket available.",
+      "The legacy 7.x daemon refused service startup on generic Fedora."
+    ]
+  },
+  "unverified": [
+    "Physical GPU assignment, display output and guest drivers.",
+    "Guest OS boot or BitLocker recovery after changing an existing VM's firmware profile.",
+    "Provider-specific S3 or production NFS for scheduled copies.",
+    "Native Unraid 8 installation, SDK lifecycle, permissions and WebGUI. The owner has no alpha access."
+  ]
+}

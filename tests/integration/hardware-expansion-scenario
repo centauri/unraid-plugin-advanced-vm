@@ -1,0 +1,100 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Source supplies strict private-kernel/registry/no-uplink guards and a RAM Linux guest.
+source /lab/attach-network-scenario
+trap 'echo "HARDWARE_LAB_FAIL line=$LINENO"; tail -20 /run/net-guest.log; get tasks | jq "map({state,stage,code,message})"' ERR
+change(){
+ jq -nc --arg id "$id" --arg k "$1" --arg mode "$2" --arg target "$3" --arg value "$4" --arg extra "${5:-}" '{action:"plan",change:{kind:$k,vmId:$id,mode:$mode,target:$target,value:$value,extra:$extra}}' | post
+}
+edit(){ execute "$(change hardware.edit config "$1" "$2")"; }
+# This outer kernel and pool are disposable; the production host is not rebooted.
+virsh destroy "$id"
+truncate -s 512M /mnt/ssd-pool/zfs-vdev.raw
+zpool create -f -m /mnt/lab-pool lab-pool /mnt/ssd-pool/zfs-vdev.raw
+zfs create lab-pool/domains
+zfs create lab-pool/domains/guest
+mkdir -p /mnt/user
+ln -s ../lab-pool/domains /mnt/user/domains
+for disk in root data; do
+ qemu-img create -f raw "/mnt/lab-pool/domains/guest/$disk.img" 8M
+ printf '%s' "hardware-$disk-data-preserved" | dd of="/mnt/lab-pool/domains/guest/$disk.img" conv=notrunc status=none
+done
+source=/mnt/user/domains/guest/data.img
+original=$(sha256sum "$source" | cut -d' ' -f1)
+# Add guest-visible block checks to the existing minimal Linux initramfs.
+path=$(type -P sha256sum);cp -L "$path" "$guest/bin/sha256sum"
+while read -r lib;do cp --parents -L "$lib" "$guest";done < <(ldd "$path" | awk '{for(i=1;i<=NF;i++)if($i ~ /^\//)print $i}')
+sed -i '/while true; do/a\    if [[ -b /dev/vdb && ${diskSeen:-no} == no ]]; then sha256sum /dev/vdb; diskSeen=yes; fi\n    [[ -b /dev/vdb ]] || diskSeen=no' "$guest/init"
+(cd "$guest" && find . -print0 | cpio --null -o -H newc --quiet | gzip -1) >/lab/attach-initrd
+sed -e "s/machine='pc'/machine='q35'/" -e "s/model='pci-root'/model='pcie-root'/" -e 's@</domain>@<cpu mode="host-passthrough"><topology sockets="1" cores="1" threads="1"/></cpu><clock offset="utc"><timer name="rtc" tickpolicy="catchup"/></clock><on_poweroff>destroy</on_poweroff><on_reboot>restart</on_reboot><on_crash>restart</on_crash><metadata><vmtemplate xmlns="http://unraid" name="Linux" icon="linux.png" os="linux"/><test:fixture xmlns:test="urn:avm:hardware">preserve-me</test:fixture></metadata></domain>@' /run/attach-vm.xml >/run/hardware-vm.xml
+sed -i 's@</devices>@<controller type="pci" index="1" model="pcie-root-port"><target chassis="1" port="0x10"/><address type="pci" bus="0" slot="2" function="0" multifunction="on"/></controller><controller type="pci" index="2" model="pcie-root-port"><target chassis="2" port="0x11"/><address type="pci" bus="0" slot="2" function="1"/></controller><disk type="file" device="disk"><driver name="qemu" type="raw" cache="writeback" discard="unmap"/><source file="/mnt/user/domains/guest/root.img"/><target dev="hdc" bus="virtio"/><boot order="1"/><address type="pci" bus="1" slot="0"/></disk><disk type="file" device="disk"><driver name="qemu" type="raw" cache="writeback"/><source file="/mnt/user/domains/guest/data.img"/><target dev="hdd" bus="virtio"/><address type="pci" bus="2" slot="0"/></disk></devices>@' /run/hardware-vm.xml
+virsh define --validate /run/hardware-vm.xml
+execute "$(change pcie.prepare config '' 4)"
+inventory | jq -e '.saved.nicSlots|length==4'
+execute "$(change cpu.assign config '' 2)"
+edit cpu '{"cores":"1","threads":"2"}'
+execute "$(change cpu.feature config aes require)"
+edit disk:hdd '{"cache":"none","io":"native","queues":"2","serial":"data-disk"}'
+edit metadata '{"icon":"ubuntu.png","webui":"http://guest.example/"}'
+edit timer:rtc '{"tickpolicy":"delay"}'
+edit memory-backing '{"sharing":"yes","source":"memfd","access":"shared"}'
+edit watchdog '{"action":"pause"}'
+virsh dumpxml "$id" --inactive | grep preserve-me
+start_guest
+first=$(virsh domid "$id")
+for i in {1..40};do grep -q "$original" /run/net-guest.log && break;sleep .25;done
+grep "$original" /run/net-guest.log
+echo 'Q35_PREPARATION_CPU_DISK_METADATA_TIMER_COLD_BOOT_VERIFIED'
+# New reserved ports support a connected live NIC without moving existing disks.
+free=$(slot)
+p=$(jq -nc --arg id "$id" --arg mac "$flat" --arg slot "$free" '{action:"plan",change:{kind:"nic.attach",vmId:$id,mode:"both",target:$mac,value:"br-flat",extra:$slot,networkType:"bridge",linkState:"up"}}' | post)
+execute "$p"
+reachable peer-10 192.0.10.2
+[[ $(virsh domid "$id") == "$first" ]]
+address=$(inventory | jq -r '.saved.nics[0].address')
+saved=$(virsh dumpxml "$id" --inactive | sha256sum)
+execute "$(change lifecycle.set live crash preserve)"
+[[ $(virsh dumpxml "$id" --inactive | sha256sum) == "$saved" ]]
+execute "$(change lifecycle.set both reboot destroy)"
+execute "$(change iothread.add both 9 '')"
+execute "$(change iothread.tune both 9 1000 poll-max-ns)"
+execute "$(change iothread.tune both 9 2 thread-pool-max)"
+# A saved disk reference must block thread deletion, with no extra job or live mutation.
+edit disk:hdd '{"iothread":"9"}'
+change iothread.remove both 9 '' | jq -e '.error and (.id|not)'
+edit disk:hdd '{"iothread":""}'
+execute "$(change iothread.remove both 9 '')"
+[[ $(virsh domid "$id") == "$first" ]]
+echo 'LIVE_POWER_POLICIES_AND_IOTHREAD_ADD_TUNE_REMOVE_VERIFIED'
+# Save-only adapter tuning does not interrupt the guest's current network.
+edit "nic:$address" '{"queues":"2","rxfilter":"yes"}'
+reachable peer-10 192.0.10.2
+[[ $(virsh domid "$id") == "$first" ]]
+echo 'ADAPTER_SAVED_TUNING_RETAINS_LIVE_NETWORK'
+# Native hdd VirtIO identity and exclusive-share child dataset are accepted.
+inventory | jq -e '.active.disks[]|select(.target=="hdd")|.detachable'
+# Obtain the actual reviewed slot; no forced detach and no file deletion.
+disk=$(inventory | jq -ce '.active.disks[]|select(.target=="hdd")')
+p=$(jq -nc --arg id "$id" --argjson disk "$disk" '{action:"plan",change:{kind:"disk.detach",vmId:$id,mode:"both",target:$disk.target,value:$disk.source,extra:$disk.address,format:$disk.format}}' | post)
+execute "$p"
+[[ $(sha256sum "$source"|cut -d' ' -f1) == "$original" ]]
+echo 'NATIVE_HDD_DETACHED_FROM_EXCLUSIVE_ZFS_CHILD_DATA_RETAINED'
+# Reattach the same independent image at the released PCI address using a new valid target.
+p=$(jq -nc --arg id "$id" --argjson disk "$disk" '{action:"plan",change:{kind:"disk.attach",vmId:$id,mode:"both",target:"vdb",value:$disk.source,extra:$disk.address,format:$disk.format}}' | post)
+execute "$p"
+for i in {1..40};do [[ $(grep -c "$original" /run/net-guest.log) -ge 2 ]] && break;sleep .25;done
+[[ $(grep -c "$original" /run/net-guest.log) -ge 2 ]]
+[[ $(virsh domid "$id") == "$first" ]]
+echo 'VIRTIO_REATTACH_GUEST_DATA_SAME_BOOT_VERIFIED'
+virsh destroy "$id"
+start_guest
+reachable peer-10 192.0.10.2
+inventory | jq -e '.active.hardwareEditors[]|select(.key|startswith("nic:"))|.fields[]|select(.key=="queues")|.value=="2"'
+echo 'SAVED_ADAPTER_TUNING_COLD_BOOT_VERIFIED'
+virsh destroy "$id"
+[[ $(sha256sum "$source"|cut -d' ' -f1) == "$original" ]]
+execute "$(change vm.rename config '' 'Hardware qualification renamed')"
+[[ $(virsh domname "$id") == "Hardware qualification renamed" ]]
+[[ $(sha256sum "$source"|cut -d' ' -f1) == "$original" ]]
+echo 'RENAMED_STOPPED_VM_UUID_AND_DISKS_RETAINED'
+zpool export lab-pool

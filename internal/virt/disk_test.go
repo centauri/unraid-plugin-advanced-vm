@@ -404,3 +404,22 @@ func TestDiskReviewDuringBalloonConvergence(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 }
+
+func TestNativeVirtioTargetPreservesBootProtection(t *testing.T) {
+	primary := strings.Replace(primaryDisk, `dev="vda"`, `dev="hdc"`, 1)
+	primary = strings.Replace(primary, `</disk>`, `<boot order="1"/></disk>`, 1)
+	secondary := `<disk type="file" device="disk"><driver type="raw"/><source file="/mnt/pool/data.img"/><target dev="hdd" bus="virtio"/><address type="pci" bus="0" slot="6"/></disk>`
+	for _, bus := range []string{"virtio", "ide"} {
+		_, d, err := Parse(netDomain(tuningID, "pc-i440fx-9.2", pciRoot+primary+strings.Replace(secondary, `bus="virtio"`, `bus="`+bus+`"`, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Disks[0].Detachable || d.Disks[1].Detachable != (bus == "virtio") {
+			t.Fatal(d.Disks)
+		}
+		ch := model.Change{Kind: "disk.detach", Target: "hdd", Value: "/mnt/pool/data.img", Format: "raw", Extra: "0000:00:06.0"}
+		if (validateDiskDevice(d, ch) == nil) != (bus == "virtio") {
+			t.Fatal("native target validation", bus)
+		}
+	}
+}

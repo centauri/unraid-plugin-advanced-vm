@@ -623,6 +623,7 @@ export function backupView(
     schedule: (vm: VM) => HTMLElement;
     switchView: (vm: VM, key: string) => void;
     openScheduler: () => void;
+    openTask:(vm:VM,id:string)=>void;
   },
   jobs: Job[],
   filter: BackupFilter,
@@ -869,10 +870,6 @@ export function backupView(
     },
     sections,
     (redraw) => {
-      if (vm)
-        return button("Open in backup management", () =>
-          actions.switchView(vm, selection.key),
-        );
       center = backupCenter(
         vms,
         settings,
@@ -881,8 +878,9 @@ export function backupView(
           selection.key = key;
           redraw();
         },
-        actions.openScheduler,
+        actions.openScheduler, actions.openTask, vm,
       );
+      if(vm) center.root.prepend(button("Open in backup management",()=>actions.switchView(vm,selection.key)));
       return center.root;
     },
   );

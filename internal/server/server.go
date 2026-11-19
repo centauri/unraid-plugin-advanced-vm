@@ -32,7 +32,7 @@ import (
 	"unraid-advanced-vm/internal/virt"
 )
 
-const BuildVersion = "2026.11.18c-beta"
+const BuildVersion = "2026.11.19a-beta"
 
 type API struct {
 	overviewSlot chan struct{}
@@ -171,6 +171,7 @@ type settingsInput struct {
 	HistoryOverride *string `json:"historyDirectory"`
 	// Older tabs must not erase external destinations when applying unrelated settings.
 	BackupTargetsOverride *[]backupcopy.Target `json:"backupTargets"`
+	CopySchedulesOverride *[]scheduler.Spec    `json:"copySchedules"`
 }
 
 type request struct {
@@ -194,6 +195,10 @@ func respond(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == "POST" && r.URL.Path == "/v1/backup-target-test" {
+		a.testBackupTarget(w, r)
+		return
+	}
 	// Selection checks can traverse host metadata. Keep them out of the job/settings mutex.
 	deviceCheck := r.Method == "POST" && r.URL.Path == "/v1/disk-device"
 	if deviceCheck || (r.Method == "GET" && r.URL.Path == "/v1" && r.URL.Query().Get("resource") == "disk-growth") {
@@ -370,6 +375,14 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 			defer cancel()
 			value, err = a.Virt.List(ctx)
+		case "protection-evidence":
+			if a.Settings.Get().StateDirectory == "" {
+				err = errors.New("Select an operation state directory first.")
+			} else if err = a.ensure(); err == nil {
+				ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+				defer cancel()
+				value, err = a.engine.Store.ProtectionEvidence(ctx)
+			}
 		case "tasks", "task-history":
 			q := r.URL.Query()
 			vmID, taskID := q.Get("vmId"), q.Get("taskId")
@@ -456,6 +469,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					break
 				}
 				old := a.Settings.Get()
+				req.Settings.CopySchedules = old.CopySchedules
+				if req.Settings.CopySchedulesOverride != nil {
+					req.Settings.CopySchedules = *req.Settings.CopySchedulesOverride
+				}
 				req.Settings.BackupTargets = old.BackupTargets
 				if req.Settings.BackupTargetsOverride != nil {
 					req.Settings.BackupTargets = *req.Settings.BackupTargetsOverride

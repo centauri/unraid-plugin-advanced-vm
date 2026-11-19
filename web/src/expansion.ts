@@ -178,6 +178,55 @@ export function expansionView(
     root.append(box);
   }
   if (section !== "preparation") return root;
+  const pci = el("section");
+  pci.append(
+    el("h4", t("Reserve free PCIe ports")),
+    el(
+      "p",
+      t(
+        "New network adapters and VirtIO disks need a free prepared port. Existing devices keep their addresses.",
+      ),
+    ),
+  );
+  const free = el(
+    "p",
+    t("Free ports") +
+      ": " +
+      (vm.active?.nicSlots?.length ?? "—") +
+      " / " +
+      (vm.saved.nicSlots?.length || 0),
+  );
+  pci.append(free);
+  if (vm.capabilities["pcie.prepare"]?.available) {
+    const count = input(
+      String(Math.min(16, Math.max(4, (vm.saved.nicSlots?.length || 0) + 1))),
+      "number",
+    );
+    count.min = "1";
+    count.max = "16";
+    count.required = true;
+    pci.append(field("Desired free PCIe ports", count));
+    reviewed(
+      pci,
+      "Review PCIe reservation",
+      "Reserve PCIe ports",
+      () => {
+        if (!count.reportValidity())
+          throw Error(t("Choose between 1 and 16 free PCIe ports."));
+        return {
+          kind: "pcie.prepare",
+          vmId: vm.uuid,
+          mode: "config",
+          target: "",
+          value: count.value,
+        };
+      },
+      (p) => p.before.change,
+      allowed,
+      done,
+    );
+  } else pci.append(el("p", t("Stop a Q35 VM to reserve free PCIe ports.")));
+  root.append(pci);
   const c = vm.capabilities["resource.prepare"];
   if (c?.available) {
     const prep = el("section"),

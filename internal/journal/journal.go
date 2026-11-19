@@ -168,8 +168,8 @@ func (s *Store) Create(j model.Job) (model.Job, error) {
 		return j, e
 	}
 	defer tx.Rollback()
-	// Only completed records expire; recovery-required records retain their locks.
-	_, e = tx.Exec("DELETE FROM jobs WHERE state IN ('succeeded','failed','cancelled') AND updated < ?", time.Now().Add(-30*24*time.Hour).Unix())
+	// Preserve the latest verified copy and restore test when older task history expires.
+	_, e = tx.Exec("DELETE FROM jobs WHERE state IN ('succeeded','failed','cancelled') AND updated < ? AND id NOT IN ("+latestProtectionJobs+")", time.Now().Add(-30*24*time.Hour).Unix())
 	if e != nil {
 		return j, e
 	}

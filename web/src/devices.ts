@@ -1,3 +1,4 @@
+import {hardwareEditors} from "./hardware-editor";
 // SPDX-License-Identifier: GPL-2.0-only
 import { el, field } from "./dom";
 import { t } from "./i18n";
@@ -172,6 +173,7 @@ export function deviceWorkspace(
         ["Throttle group", (d) => d.ioGroup],
       ],
       (id) => [
+        hardwareEditors(vm,k=>k==="disk:"+id,enabled,submitted),
         operation("disk.grow", id),
         operation("disk.throttle", id),
         relocationView(vm, id, enabled, submitted),
@@ -255,6 +257,7 @@ export function deviceWorkspace(
       ],
       (id) => [
         networkSourceEditor(vm, id, settings, submitted),
+        hardwareEditors(vm,k=>k==="nic:"+vm.saved.nics.find(n=>n.mac.toLowerCase()===id.toLowerCase())?.address,enabled,submitted),
         operation("nic.link", id),
         operation("nic.bandwidth", id),
         networkEditor(vm, id, enabled, run, submitted),

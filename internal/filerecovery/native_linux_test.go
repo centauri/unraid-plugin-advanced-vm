@@ -2,6 +2,7 @@
 package filerecovery
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -53,6 +54,35 @@ func TestNativeHelper(t *testing.T) {
 	run("/sbin/mkfs.ext4", "-q", "-F", ext)
 	run("/sbin/debugfs", "-w", "-R", "write "+input+" /bewijs.txt", ext)
 	run("/sbin/debugfs", "-w", "-R", "symlink /unsafe /etc/shadow", ext)
+	run("/sbin/debugfs", "-w", "-R", "mkdir /documents", ext)
+	run("/sbin/debugfs", "-w", "-R", "mkdir /documents/nested", ext)
+	run("/sbin/debugfs", "-w", "-R", "write "+input+" /documents/nested/bewijs-ë", ext)
+	t.Run("recursive-archive", func(t *testing.T) {
+		f, err := os.Open(ext)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		var got bytes.Buffer
+		reply, err := Run(ctx, f, "raw", Request{Version, "archive", "vda", "documents"}, &got)
+		if err != nil || reply.File == nil || reply.File.Name != "documents.tar" || int64(got.Len()) != reply.File.Bytes {
+			t.Fatal(reply, err)
+		}
+		reader := tar.NewReader(&got)
+		for _, name := range []string{"documents/", "documents/nested/", "documents/nested/bewijs-ë"} {
+			h, err := reader.Next()
+			if err != nil || h.Name != name {
+				t.Fatal(h, err)
+			}
+		}
+		data, err := io.ReadAll(reader)
+		if err != nil || !bytes.Equal(data, content) {
+			t.Fatal("recovered content differs", err)
+		}
+		if _, err = reader.Next(); err != io.EOF {
+			t.Fatal(err)
+		}
+	})
 	ntfs := filepath.Join(dir, "ntfs.raw")
 	create(ntfs, 64<<20)
 	run("/sbin/mkntfs", "-F", "-Q", ntfs)
@@ -246,4 +276,35 @@ func checkParentDeath(t *testing.T, ctx context.Context, source string) {
 		t.Fatal("owned lock was not released after crash", e)
 	}
 	t.Log("Parent SIGKILL terminated the unprivileged, chrooted, seccomp-filtered helper. A fresh inspection acquired the lock.")
+}
+
+func TestFolderArchiveRejectsUnsafeMembersBeforePublishing(t *testing.T) {
+	for _, member := range []string{"symlink", "CON", "x:stream", "trail."} {
+		t.Run(member, func(t *testing.T) {
+			base := t.TempDir()
+			dir := filepath.Join(base, "folder")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			p := filepath.Join(dir, member)
+			var e error
+			if member == "symlink" {
+				e = os.Symlink("../outside", p)
+			} else {
+				e = os.WriteFile(p, []byte("test"), 0600)
+			}
+			if e != nil {
+				t.Fatal(e)
+			}
+			root, e := os.OpenRoot(base)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer root.Close()
+			var output bytes.Buffer
+			if e = exportArchive(&output, root, "folder"); e == nil || output.Len() != 0 {
+				t.Fatal("unsafe archive published", e)
+			}
+		})
+	}
 }

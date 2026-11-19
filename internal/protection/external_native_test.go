@@ -140,6 +140,9 @@ func TestNativeExternalTransports(t *testing.T) {
 			}
 			stage.Close()
 			c := &Coordinator{MoveHost: strings.Repeat("1", 64), CopyTargets: func() []backupcopy.Target { return []backupcopy.Target{target} }, StateDirectory: func() string { return base + "/state" }, BackupDirectory: func() string { return base + "/source" }}
+			if err := c.TestCopyDestination(ctx, "copy-external", target.ID); err != nil {
+				t.Fatal("destination read-back test", err)
+			}
 			ch := model.Change{Kind: "backup.copy", Mode: "external", VMID: i.VMID, Target: i.ID, Value: target.ID}
 			run := func() (string, error) {
 				p, e := c.Preview(ctx, ch)

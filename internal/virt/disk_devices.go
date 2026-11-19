@@ -19,6 +19,7 @@ import (
 const diskDetachReason = "Only secondary non-boot file-backed VirtIO disks on supported PCI slots can be removed"
 
 var diskTarget = regexp.MustCompile(`^vd[b-z]$`)
+var existingVirtioTarget = regexp.MustCompile(`^(vd|hd)[a-z]{1,3}$`)
 
 func diskDeviceChange(ch model.Change) bool {
 	return ch.Kind == "disk.attach" || ch.Kind == "disk.detach"
@@ -103,12 +104,12 @@ func inspectDiskTopology(raw string, d *model.Definition, live bool) {
 			hot, allowed := all[disk.Address]
 			disk.HotplugSlot = hot
 			switch {
-			case len(x.node.Boot) > 0 || disk.Target == "vda" || (i == 0 && !hasBootDisk):
+			case len(x.node.Boot) > 0 || disk.Target == "vda" || (i == 0 && !hasBootDisk) || (!hasBootDisk && strings.HasPrefix(disk.Target, "hd")):
 				disk.DetachReason = "This disk is protected by the VM boot order."
 			case disk.Backing:
 				disk.DetachReason = "This disk depends on a backing chain or snapshot."
-			case !diskTarget.MatchString(disk.Target) || disk.Bus != "virtio":
-				disk.DetachReason = "Removal supports secondary VirtIO disk targets vdb through vdz."
+			case !existingVirtioTarget.MatchString(disk.Target) || disk.Bus != "virtio":
+				disk.DetachReason = "Removal requires a secondary VirtIO disk with a recognized target."
 			case disk.ReadOnly || !simple || disk.Source == "" || (disk.Format != "raw" && disk.Format != "qcow2"):
 				disk.DetachReason = "Removal requires an independent writable RAW or QCOW2 file."
 			case targets[disk.Target] != 1 || disk.Address == "" || slots[disk.Address[:10]] != 1:
@@ -140,7 +141,7 @@ func simpleDiskXML(raw string) bool {
 	}
 }
 func validateDiskDevice(d model.Definition, ch model.Change) error {
-	if !diskTarget.MatchString(ch.Target) || !filepath.IsAbs(ch.Value) || filepath.Clean(ch.Value) != ch.Value || strings.ContainsAny(ch.Value, "\x00\r\n") || (ch.Format != "raw" && ch.Format != "qcow2") {
+	if !(ch.Kind == "disk.attach" && diskTarget.MatchString(ch.Target) || ch.Kind == "disk.detach" && existingVirtioTarget.MatchString(ch.Target)) || !filepath.IsAbs(ch.Value) || filepath.Clean(ch.Value) != ch.Value || strings.ContainsAny(ch.Value, "\x00\r\n") || (ch.Format != "raw" && ch.Format != "qcow2") {
 		return errors.New("a secondary VirtIO target, absolute image path and supported format are required")
 	}
 	if ch.Kind == "disk.attach" {

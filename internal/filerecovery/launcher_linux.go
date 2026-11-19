@@ -162,7 +162,7 @@ func Run(parent context.Context, source *os.File, format string, q Request, out 
 	if reply.Error != "" {
 		return reply, errors.New(reply.Error)
 	}
-	if q.Operation != "export" {
+	if q.Operation != "export" && q.Operation != "archive" {
 		if reply.File != nil || len(reply.Entries) > MaxEntries || len(reply.Volumes) > 1000 {
 			return Reply{}, errors.New("Invalid recovery helper listing.")
 		}

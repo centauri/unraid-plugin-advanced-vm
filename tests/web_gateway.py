@@ -32,6 +32,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     except OSError:time.sleep(.02)
    else:raise RuntimeError('PHP gateway did not start')
    cases=[('GET','?resource=console&vmId=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',False,401),('GET','?resource=console&vmId[]=bad',True,400),('GET','?resource=schedules',False,401),('GET','?resource=schedules',True,503),('GET','?resource=backups',False,401),('GET','?resource=backups&vmId[]=bad',True,400),('GET','?resource=backups&vmId=../bad',True,400),('GET','?resource=backups',True,503),('GET','?resource=snapshots&vmId=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',False,401),('GET','?resource=snapshots&vmId[]=x',True,400),('GET','?resource=snapshots&vmId=../x',True,400),('GET','?resource=snapshots&vmId=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',True,503),('GET','?resource=settings',False,401),('GET','?resource=execute',True,404),('DELETE','',True,405),('POST','',True,403),('GET','?resource=settings',True,503),('GET','?resource=hardware',True,503),('GET','?resource=networks',False,401),('GET','?resource=networks',True,503),('GET','?resource=history&vmId[]=x',True,400),('GET','?resource=history&before='+('x'*41),True,400),('GET','?resource=history&vmId=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',True,503)]
+   cases.extend([('GET','?resource=protection-evidence',False,401),('GET','?resource=protection-evidence',True,503),('GET','?resource=backup-target-test',True,404),('POST','?resource=backup-target-test',True,403)])
    files='?resource=backup-files&taskId='+('a'*32)
    cases.extend([('GET',files,False,401),('GET',files,True,503),('GET','?resource=backup-files',True,400),('GET','?resource=backup-files&taskId[]=x',True,400),('GET','?resource=backup-files&taskId=../x',True,400)])
    external='?resource=external-backups&targetId='+('a'*32)
@@ -56,6 +57,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     conn.request('POST','/api.php','csrf_token=fixture-token',headers={'Cookie':'PHPSESSID=gatewayfixture','X-CSRF-Token':'fixture-token','X-Advanced-VM-CSRF':token,'Content-Type':'application/x-www-form-urlencoded'})
     response=conn.getresponse();body=json.loads(response.read());conn.close()
     assert response.status==wanted and body['error']==('Invalid request' if wanted==400 else 'Invalid CSRF token'),(response.status,body)
+   conn=http.client.HTTPConnection('127.0.0.1',port,timeout=3)
+   conn.request('POST','/api.php?resource=backup-target-test','csrf_token=fixture-token&payload=%7B%7D',headers={'Cookie':'PHPSESSID=gatewayfixture','X-Advanced-VM-CSRF':'fixture-token','Content-Type':'application/x-www-form-urlencoded'})
+   response=conn.getresponse();response.read();conn.close()
+   assert response.status==503,'Authenticated probe should reach the unavailable fixture daemon'
   finally:process.terminate();process.wait(timeout=5)
 code=r"""require $argv[1]; $tests = [[null,'token',false], [[], 'token',false], ['','',false], ['wrong','token',false], ['token','token',true]]; foreach ($tests as [$given,$expected,$wanted]) { if (\AdvancedVM\csrfValid($given,$expected)!==$wanted) {exit(1);} }"""
 subprocess.run(['php','-r',code,str(root/'web/include/bootstrap.php')],check=True)

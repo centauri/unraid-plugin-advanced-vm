@@ -58,7 +58,7 @@ func ValidPath(p string) bool {
 	return p == "." || !strings.HasPrefix(p, "../") && p != ".."
 }
 func (q Request) Validate() error {
-	if q.Version != Version || (q.Operation != "volumes" && q.Operation != "list" && q.Operation != "export") {
+	if q.Version != Version || (q.Operation != "volumes" && q.Operation != "list" && q.Operation != "export" && q.Operation != "archive") {
 		return errors.New("Unsupported file recovery request.")
 	}
 	if q.Operation == "volumes" {
@@ -67,7 +67,7 @@ func (q Request) Validate() error {
 		}
 		return nil
 	}
-	if !volumeName.MatchString(q.Volume) || !ValidPath(q.Path) || q.Operation == "export" && q.Path == "." {
+	if !volumeName.MatchString(q.Volume) || !ValidPath(q.Path) || (q.Operation == "export" || q.Operation == "archive") && q.Path == "." {
 		return errors.New("Invalid recovery volume or file path.")
 	}
 	return nil

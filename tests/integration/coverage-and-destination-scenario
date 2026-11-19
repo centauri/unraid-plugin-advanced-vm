@@ -1,0 +1,61 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]]
+[[ -z $(virsh list --all --uuid) && -z $(ip route show default) && $(findmnt -n -T /mnt/ssd-pool -o SOURCE) == /dev/vdb ]]
+socket=/run/unraid-advanced-vm/api.sock
+get(){ curl -fsS --max-time 30 --unix-socket "$socket" "http://localhost/v1?resource=$1"; }
+post(){ curl -sS --max-time 30 --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- "http://localhost/v1${1:-}"; }
+trap 'echo "COVERAGE_FAILURE line=$LINENO"; get tasks | jq "map({state,stage,code,message})"; tail -15 /var/log/libvirt/qemu/*log' ERR
+job(){
+ local draft record task
+ draft=$(jq -nc --arg id "$id" --arg k "$1" --arg mode "$2" --arg t "${3:-}" --arg v "${4:-}" '{action:"plan",change:{kind:$k,mode:$mode,vmId:$id,target:$t,value:$v}}' | post)
+ plan=$(jq -er .id <<<"$draft") || { echo "$draft";return 1; }
+ task=$(jq -c '{action:"submit",planId:.id,key:.id}' <<<"$draft"|post | jq -er .id)
+ for i in {1..480};do
+  record=$(get tasks|jq -ce --arg id "$task" '.[]|select(.id==$id)')
+  case $(jq -r .state <<<"$record") in succeeded) echo "$(jq -r .code <<<"$record")";return;; queued|running|verifying)sleep .3;; *) echo "$record";return 1;; esac
+ done;return 1
+}
+bash /lab/platform-and-copy-scenario --mount-test-nas
+dest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+get settings | jq -c --arg dest "$dest" '{action:"settings.apply",revision:.revision,settings:(del(.revision)+{backupTargets:[{id:$dest,name:"Isolated NAS",kind:"nas",path:"/mnt/remotes/nas/backup"}]})}' | post |jq -e '.changed'
+probe(){ get settings|jq -c --arg id "$dest" '{kind:"copy-external",target:$id,revision:.revision}' |post /backup-target-test; }
+probe | jq -e '.verified'
+[[ $(find /mnt/remotes/nas/backup -name complete.json|wc -l) == 0 && $(get protection-evidence) == '{}' ]]
+umount /mnt/remotes/nas
+probe | jq -e '.error and (.verified|not)'
+[[ ! -e /mnt/remotes/nas/backup ]]
+mount.cifs //127.0.0.1/backup /mnt/remotes/nas -o guest,vers=3.0,soft,nounix,serverino
+echo VERIFIED_DESTINATION_WRITE_READBACK_AND_LOST_MOUNT
+bash /lab/guest-hardware-scenario --recovery-fixture
+id=$(virsh domuuid 'Recovery fixture')
+vars=/mnt/ssd-pool/domains/fixture-vars.fd
+cp /usr/share/qemu/ovmf-x64/OVMF_VARS-pure-efi.fd "$vars"
+sed "s|</os>|<loader type='pflash' readonly='yes'>/usr/share/qemu/ovmf-x64/OVMF_CODE-pure-efi.fd</loader><nvram>$vars</nvram></os>|" /run/clone-source.xml >/run/test-efi.xml
+virsh define --validate /run/test-efi.xml
+job backup.complete stopped-full; setid=$plan
+get backups|jq -e --arg vm "$id" --arg set "$setid" 'any(.sets[]; .vmId==$vm and .id==$set and .status=="completed" and (.copySource|not))'
+[[ $(get protection-evidence) == '{}' ]]
+when=$(date -u -d '+2 minutes' '+%H:%M')
+get settings|jq -c --arg vm "$id" --arg when "$when" --arg dest "$dest" '{action:"settings.apply",revision:.revision,settings:(del(.revision)+{copySchedules:[{vmId:$vm,capture:"copy-external",destination:$dest,enabled:true,time:$when,timezone:"UTC",weekdays:[0,1,2,3,4,5,6]}]})}'|post|jq -e '.changed'
+for i in {1..120};do if get protection-evidence|jq -e --arg id "$id" '.[$id].copy.jobId' >/dev/null;then break;fi;sleep 2;done
+proof=$(get protection-evidence)
+jq -e --arg id "$id" --arg set "$setid" '.[$id].copy.setId==$set and (.[$id].restore|not) and length==1' <<<"$proof"
+copyjob=$(jq -r --arg id "$id" '.[$id].copy.jobId' <<<"$proof")
+get tasks|jq -e --arg id "$copyjob" 'any(.[];.id==$id and .state=="succeeded" and .code=="BACKUP_COPIED")'
+job restore.stage isolated-validation "$setid"; ready=$plan
+job restore.define isolated-validation "$ready"
+[[ $(get protection-evidence) == "$proof" ]]
+job restore.boot-test isolated-validation "$ready"
+evidence=$(get protection-evidence)
+jq -e --arg vm "$id" --arg set "$setid" --arg copy "$copyjob" 'length==1 and .[$vm].copy.jobId==$copy and .[$vm].restore.setId==$set and .[$vm].restore.at>.[$vm].copy.at' <<<"$evidence"
+restored=$(virsh list --uuid|awk 'NF{print}')
+[[ $restored != "$id" && $(virsh domstate "$id") == "shut off" ]]
+virsh guestinfo "$restored" --os|head -8
+virsh destroy "$restored"
+/usr/local/emhttp/plugins/unraid-advanced-vm/scripts/rc.avm restart
+for i in {1..80};do [[ -S $socket ]] && break;sleep .25;done
+[[ $(get protection-evidence) == "$evidence" ]]
+echo VERIFIED_LOCAL_COPY_AND_GUEST_BOOT_EVIDENCE_AFTER_RESTART

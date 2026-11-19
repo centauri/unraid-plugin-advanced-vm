@@ -59,6 +59,12 @@ func (r ExecRunner) run(ctx context.Context, name string, input io.Reader, file 
 	if !ok {
 		return nil, errors.New("command is not allowed")
 	}
+	// Fedora ships the system emulator under libexec in several package profiles.
+	if name == "qemu-system-x86_64" {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			path = "/usr/libexec/qemu-kvm"
+		}
+	}
 	t := r.Timeout
 	if t == 0 {
 		t = 30 * time.Second

@@ -1,0 +1,48 @@
+{
+  "version": "2026.11.18f-beta",
+  "packageSHA256": "374c0acf576957725474b5e5fa65b8bfb96bf4726472391b2ef61a0911879a7d",
+  "nativeRegistrationVerified": true,
+  "installedAssetsVerified": true,
+  "allVMDefinitionsStatesAndRunningInstanceIDsUnchanged": true,
+  "protectedWindowsSnapshotAndDiskMetadataUnchanged": true,
+  "settingsContentUnchanged": true,
+  "taskIDsUnchanged": true,
+  "date": "2026-11-18",
+  "hostOS": "Unraid 7.3.4",
+  "previousVersion": "2026.11.18e-beta",
+  "webGUI": {
+    "overview": "The VM information, configured resources, disks and network, and guest information headings shared a single desktop row. The running Linux VM showed 16 GiB assigned and 24 GiB configured.",
+    "hardware": [
+      "Firmware boot menu, UEFI and CRB/TIS TPM 2.0 profiles were visible. The existing EFI profile and the running VM each showed the appropriate guard.",
+      "Guest NUMA topology and host NUMA placement appeared in Memory. Topology review was disabled on the running Linux VM.",
+      "Two GPU IOMMU groups were visible. The running VM required a full stop. The stopped VM required binding every member to vfio-pci."
+    ],
+    "copySchedule": {
+      "views": [
+        "Backups / Backup scheduler / Scheduled external copies",
+        "VM / Automation / Scheduled external copy"
+      ],
+      "vmsCompared": 2,
+      "fieldsCompared": [
+        "enabled",
+        "available destinations",
+        "time",
+        "timezone",
+        "weekdays",
+        "schedule status and execution history"
+      ],
+      "matching": true,
+      "configuredDestinations": 0,
+      "configuredSchedulesForTestedVMs": 0,
+      "defaultTime": "05:00",
+      "defaultTimezone": "Europe/Amsterdam",
+      "saveDisabled": true,
+      "schedulesSaved": 0,
+      "copiesStarted": 0
+    }
+  },
+  "protectedVMs": {
+    "windows": "Remained stopped. Native and libvirt snapshot listings, native catalogue checksum and metadata, all disk layer identities and metadata, and NVRAM checksum and metadata matched the baseline.",
+    "linux": "Remained running with the same domain ID and active/saved definition hashes."
+  }
+}

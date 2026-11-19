@@ -1,3 +1,4 @@
+import {hardwareEditors, runtimeHardware, cpuFeatureEditor} from "./hardware-editor";
 import { powerControls } from "./power";
 import {installationWizard} from "./wizard";
 import {usbEditor} from "./usb";
@@ -21,7 +22,7 @@ import { resourceOverview } from "./resource-overview";
 import { backupScheduler } from "./backup-scheduler";
 import { backupView } from "./backups";
 import { snapshotView } from "./snapshots";
-import { hardwareView } from "./hardware";
+import { numaLayout, preparePlatform, gpuGroups, hardwareView } from "./hardware";
 import { comparison, operationEditor } from "./operations";
 import { savedCPUEditor, savedMemoryEditor } from "./saved-hardware";
 import { deviceWorkspace } from "./devices";
@@ -436,6 +437,10 @@ function backupWorkspace(vm?: VM) {
     }, openScheduler, vms),
     switchView: (target, key) => vm ? openBackupManagement(target, key) : openVMBackup(target, key),
     openScheduler,
+    openTask:(target,id)=>{
+      selected=target;view="Overview";tab="Activity";
+      vmTaskSelection={vm:target.uuid,key:id};render();
+    },
   }, tasks, backupFilter, vm);
 }
 
@@ -509,6 +514,12 @@ function renderVM(vm: VM) {
       tab=area;if(part)hardwareSection=part;render();
     },tasks));
     metricsCard(vm);
+    const metadata = hardwareEditors(vm,k=>k==="metadata",settings.allowChanges,showSubmittedTask);
+    if (metadata.childElementCount) {
+      const fold = el("details", "", "avm-card avm-summary-fold");
+      fold.append(el("summary", t("Unraid VM metadata")), metadata);
+      content.append(fold);
+    }
     content.append(cloneEditor(vm,settings,controlSubmitted));
   } else if (tab === "Hardware") {
     const d = vm.active || vm.saved;
@@ -525,7 +536,7 @@ function renderVM(vm: VM) {
         }
         if (!box.isConnected) return;
         const observed = hardwareView(vm, vms, hardware);
-        box.replaceChildren(...(pci ? [observed.pci, nativeEditor("Edit PCI assignments in Unraid")] : []), observed.local);
+        box.replaceChildren(...(pci ? [observed.pci, gpuGroups(vm,vms,hardware!,settings.allowChanges,showSubmittedTask), nativeEditor("Edit PCI assignments in Unraid")] : []), observed.local);
       }, liveCadence() ? Math.max(300000, liveCadence()) : 0);
       return box;
     }
@@ -555,6 +566,8 @@ function renderVM(vm: VM) {
             open: () =>
               panel(
                 savedCPUEditor(vm, settings, showSubmittedTask),
+                hardwareEditors(vm,k=>k==="cpu"||k.startsWith("feature:"),settings.allowChanges,showSubmittedTask),
+                cpuFeatureEditor(vm,settings.allowChanges,showSubmittedTask),
                 parts.cpu,
                 editor([
                   "cpu.pin",
@@ -573,23 +586,32 @@ function renderVM(vm: VM) {
             open: () =>
               panel(
                 savedMemoryEditor(vm, settings, showSubmittedTask),
+                numaLayout(vm,settings.allowChanges,showSubmittedTask),
+                hardwareEditors(vm,k=>k==="memory-backing"||k==="numa-placement"||k.startsWith("numa-cell:"),settings.allowChanges,showSubmittedTask),
                 expansion("memory"),
                 editor(["memory.balloon"]),
               ),
           },
+          {
+            title: "I/O threads", icon:"sliders",
+            open:()=>panel(runtimeHardware(vm,settings.allowChanges,showSubmittedTask,"threads"),hardwareEditors(vm,k=>k.startsWith("iothread:"),settings.allowChanges,showSubmittedTask)),
+          },
+          {title:"Power event policies",icon:"power-off",open:()=>runtimeHardware(vm,settings.allowChanges,showSubmittedTask,"lifecycle")},
+          {title:"Display and input",icon:"desktop",open:()=>hardwareEditors(vm,k=>["graphics","video","sound"].includes(k)||k.startsWith("input:"),settings.allowChanges,showSubmittedTask)},
+          {title:"Clock and watchdog",icon:"clock-o",open:()=>hardwareEditors(vm,k=>k==="clock"||k==="watchdog"||k.startsWith("timer:"),settings.allowChanges,showSubmittedTask)},
           {
             title: "Hotplug preparation",
             icon: "sliders",
             open: () => panel(expansion("preparation")),
           },
           {
-            title:"USB devices",icon:"usb",open:()=>usbEditor(vm,settings,vms,showSubmittedTask),
+            title:"USB devices",icon:"usb",open:()=>panel(usbEditor(vm,settings,vms,showSubmittedTask),hardwareEditors(vm,k=>k.startsWith("usb-controller:"),settings.allowChanges,showSubmittedTask)),
           },
           {
             title: "PCI devices",
             icon: "plug",
             detail: String(d.pciDevices?.length || 0) + " " + t("Assigned"),
-            open: () => hostPanel(true),
+            open: () => panel(hostPanel(true),hardwareEditors(vm,k=>k.startsWith("pci-rom:"),settings.allowChanges,showSubmittedTask)),
           },
           {
             title: "Host hardware",
@@ -605,6 +627,8 @@ function renderVM(vm: VM) {
               card.append(
                 el("h3", t("Machine and firmware")),
                 bootEditor(vm,settings,showSubmittedTask),
+                preparePlatform(vm,settings.allowChanges,showSubmittedTask),
+                hardwareEditors(vm,k=>["platform","firmware-boot","tpm-interface"].includes(k),settings.allowChanges,showSubmittedTask),
                 comparison([
                   ["Machine", vm.active?.machine || "—", vm.saved.machine],
                   [
@@ -617,7 +641,7 @@ function renderVM(vm: VM) {
                 el(
                   "p",
                   t(
-                    "Use VM Manager with the VM shut off to change machine type or firmware.",
+                    "Use the native editor for custom firmware images and existing NVRAM conversions.",
                   ),
                 ),
               );
@@ -719,8 +743,8 @@ function renderVM(vm: VM) {
     );
 }
 function organization(vm: VM) {
-  const c = el("section", "", "avm-card");
-  c.append(el("h3", t("Organization")));
+  const c = el("details", "", "avm-card avm-summary-fold");
+  c.append(el("summary", t("Organization")));
   const org = settings.organization[vm.uuid] || { group: "", tags: [] };
   const group = input(org.group);
   const tags = input((org.tags || []).join(", "));
@@ -728,6 +752,8 @@ function organization(vm: VM) {
   notes.value = org.notes || "";
   notes.maxLength = 2048;
   notes.rows = 3;
+  const summaryText = [org.group, ...(org.tags || []), org.notes?.trim()].filter(Boolean).join(" · ");
+  if(summaryText) c.querySelector("summary")!.append(el("span",summaryText,"avm-org-preview"));
   c.append(
     field("Group", group),
     field("Tags separated by commas", tags),
@@ -876,7 +902,7 @@ function download(name: string, data: unknown) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-function metricsCard(vm: VM) {
+function metricsCard(vm: VM, previous?:HTMLElement) {
   const savedPage = historyPage?.vmId === vm.uuid ? historyPage : undefined;
   const c = card(
     "Resource history",
@@ -886,11 +912,10 @@ function metricsCard(vm: VM) {
         ? "Recent RAM samples and available pool history are shown together."
         : "Monitoring is disabled.",
   );
-  content.append(c);
+  if(previous?.parentNode) previous.replaceWith(c); else content.append(c);
   const controls = el("div", "", "avm-actions");
   function redraw() {
-    c.remove();
-    metricsCard(vm);
+    metricsCard(vm,c);
   }
   const periods = [["1h", "Last hour"], ["24h", "Last 24 hours"], ["7d", "Last 7 days"]];
   const ranges = el("div", "", "avm-actions");

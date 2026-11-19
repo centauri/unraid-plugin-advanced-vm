@@ -90,6 +90,10 @@ func xmlText(v string) string {
 // Only typed hardware fields enter this definition. Incoming XML and OVF are
 // descriptive input and can never install a host path, hook or command line.
 func importDefinition(a appliance, fw firmwareState, id, name, dir, bridge string) (string, error) {
+	return portableDefinition(a, fw, id, name, dir, bridge, false)
+}
+
+func portableDefinition(a appliance, fw firmwareState, id, name, dir, bridge string, bootTest bool) (string, error) {
 	if !virt.ValidUUID(id) || !provisionName.MatchString(name) || !machineName.MatchString(a.Machine) || a.Memory < 32 || a.Memory > 1<<20 || a.CPUs < 1 || a.CPUs > 256 || a.Networks < 0 || a.Networks > 8 || len(a.Disks) == 0 || len(a.Disks) > 32 {
 		return "", errors.New("unsupported imported VM configuration")
 	}
@@ -110,7 +114,14 @@ func importDefinition(a appliance, fw firmwareState, id, name, dir, bridge strin
 	if fw.SMM {
 		b.WriteString("<smm state='on'/>")
 	}
-	b.WriteString("</features><devices>")
+	b.WriteString("</features>")
+	if bootTest {
+		b.WriteString("<cpu mode='host-passthrough'/>")
+	}
+	b.WriteString("<devices>")
+	if bootTest {
+		b.WriteString("<controller type='virtio-serial'/><channel type='unix'><target type='virtio' name='org.qemu.guest_agent.0'/></channel>")
+	}
 	for _, d := range a.Disks {
 		if !diskName.MatchString(d.Target) {
 			return "", errors.New("invalid disk target")

@@ -15,7 +15,7 @@ import (
 )
 
 func ResourceAction(kind string) bool {
-	return usbAction(kind) || StorageEdit(kind) || storageAddition(kind) || kind == "nic.reconnect" || kind == "nic.bridge" || savedHardwareAction(kind) || kind == "resource.prepare" || kind == "cpu.hotplug" || kind == "memory.hotplug"
+	return runtimeHardwareAction(kind) || usbAction(kind) || StorageEdit(kind) || storageAddition(kind) || kind == "nic.reconnect" || kind == "nic.bridge" || savedHardwareAction(kind) || kind == "resource.prepare" || kind == "cpu.hotplug" || kind == "memory.hotplug"
 }
 
 type guestUnits struct {
@@ -82,7 +82,9 @@ func (c *Client) guestUnits(ctx context.Context, id, kind string) (guestUnits, e
 	slices.Sort(g.online)
 	return g, nil
 }
-func hostMemoryRoom(mib int64) error {
+
+// RequireHostMemory checks the requested guest capacity against available RAM and a host reserve.
+func RequireHostMemory(mib int64) error {
 	b, e := os.ReadFile("/proc/meminfo")
 	if e != nil {
 		return e
@@ -108,6 +110,9 @@ func parsePreparation(ch model.Change) (int, int64, error) {
 }
 func (c *Client) ReviewResource(ctx context.Context, ch model.Change, id string) (model.Plan, error) {
 	var p model.Plan
+	if runtimeHardwareAction(ch.Kind) {
+		return c.reviewRuntimeHardware(ctx, ch, id)
+	}
 	if usbAction(ch.Kind) {
 		return c.reviewUSB(ctx, ch, id)
 	}
@@ -188,7 +193,7 @@ func (c *Client) ReviewResource(ctx context.Context, ch model.Change, id string)
 			if value%128 != 0 || (g.block > 0 && value*(1<<20)%g.block != 0) || delta > live.Hotplug.LimitKiB-live.MaxMemoryKiB || ch.Mode == "both" && (saved.MaxMemoryKiB != live.MaxMemoryKiB || delta > saved.Hotplug.LimitKiB-saved.MaxMemoryKiB) {
 				return p, errors.New("DIMM size must fit the reserved ceiling and align to 128 MiB and guest block size")
 			}
-			if e := hostMemoryRoom(value); e != nil {
+			if e := RequireHostMemory(value); e != nil {
 				return p, e
 			}
 			b["expected"] = fmt.Sprint(live.MaxMemoryKiB + delta)
@@ -256,6 +261,9 @@ func (c *Client) observeGuest(ctx context.Context, p model.Plan) (string, bool) 
 	return fmt.Sprintf("%d online blocks of %d bytes", count, g.block), e == nil && block == g.block && int64(count-old)*block == int64(want)<<20
 }
 func (c *Client) RunResource(ctx context.Context, p model.Plan, cp func(string) error) (string, string, error) {
+	if runtimeHardwareAction(p.Change.Kind) {
+		return c.runRuntimeHardware(ctx, p, cp)
+	}
 	if usbAction(p.Change.Kind) {
 		return c.runUSB(ctx, p, cp)
 	}
@@ -322,7 +330,7 @@ func (c *Client) RunResource(ctx context.Context, p model.Plan, cp func(string) 
 		} else {
 			if scope == "live" {
 				v, _ := strconv.ParseInt(ch.Value, 10, 64)
-				if e = hostMemoryRoom(v); e != nil {
+				if e = RequireHostMemory(v); e != nil {
 					return "", "", e
 				}
 			}
@@ -360,6 +368,9 @@ func (c *Client) RunResource(ctx context.Context, p model.Plan, cp func(string) 
 	}
 }
 func (c *Client) InspectResource(ctx context.Context, p model.Plan) (map[string]any, error) {
+	if runtimeHardwareAction(p.Change.Kind) {
+		return c.inspectRuntimeHardware(ctx, p)
+	}
 	if usbAction(p.Change.Kind) {
 		return c.inspectUSB(ctx, p)
 	}

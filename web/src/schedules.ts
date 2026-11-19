@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+import { plannerDestinations } from "./planner-destinations";
 import { scheduleActivity } from "./schedule-status";
 import { button, el, field, input } from "./dom";
 import { t } from "./i18n";
@@ -12,7 +13,11 @@ export const weekdays = [
   "Friday",
   "Saturday",
 ];
-export function timingFields(draft: BackupSchedule, snapshot = false) {
+export function timingFields(
+  draft: BackupSchedule,
+  snapshot = false,
+  copy = false,
+) {
   const section = el("div");
   const enabled = input("", "checkbox");
   enabled.checked = draft.enabled;
@@ -25,10 +30,15 @@ export function timingFields(draft: BackupSchedule, snapshot = false) {
     field(
       snapshot
         ? "Enable this snapshot schedule"
-        : "Enable this backup schedule",
+        : copy
+          ? "Enable this copy schedule"
+          : "Enable this backup schedule",
       enabled,
     ),
-    field(snapshot ? "Snapshot time" : "Backup time", time),
+    field(
+      snapshot ? "Snapshot time" : copy ? "Copy time" : "Backup time",
+      time,
+    ),
     field("IANA timezone", zone),
   );
   const days = el("fieldset", "", "avm-weekdays");
@@ -273,4 +283,131 @@ export function scheduleEditor(
     ),
   );
   return layout;
+}
+
+export function copyScheduleEditor(
+  vm: VM,
+  settings: Settings,
+  save: (s: Settings) => Promise<void>,
+  action: (f: () => Promise<void>) => Promise<void>,
+  openTask?: (id: string) => void,
+) {
+  const records = settings.copySchedules || [];
+  const saved = records.find((s) => s.vmId === vm.uuid);
+  const draft: BackupSchedule = structuredClone(
+    saved || {
+      vmId: vm.uuid,
+      capture: "copy-external",
+      enabled: false,
+      time: "05:00",
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      weekdays: [0, 1, 2, 3, 4, 5, 6],
+    },
+  );
+  const card = el("section", "", "avm-card");
+  const destination = el("select");
+  const targets = () => [
+    ...(settings.backupTargets || []).map((target) => ({
+      mode: "copy-external",
+      id: target.id,
+      label: target.name,
+    })),
+    ...(settings.hosts || []).map((peer) => ({
+      mode: "copy-remote",
+      id: peer.label,
+      label: peer.label,
+    })),
+  ];
+  let choices = targets();
+  const drawChoices = (mode?: string, id?: string) => {
+    choices = targets();
+    destination.replaceChildren();
+    for (const [i, target] of choices.entries()) {
+      const option = el("option", target.label);
+      option.value = String(i);
+      option.selected = target.mode === mode && target.id === id;
+      destination.append(option);
+    }
+  };
+  drawChoices(draft.capture, draft.destination);
+  const selected = () => choices[destination.selectedIndex];
+  const manager = plannerDestinations(settings, selected, (item) => {
+    drawChoices(item.mode, item.id);
+    manager.sync();
+    update();
+  });
+  destination.onchange = manager.sync;
+  card.append(
+    el("h3", t("Scheduled external copy")),
+    el("p", vm.name),
+    el(
+      "p",
+      t(
+        "Copy the latest completed local full backup at this time. A copy already present at the destination is skipped.",
+      ),
+    ),
+    field("Copy destination", destination),
+    manager.root,
+    timingFields(draft, false, true),
+  );
+  const currentRecords = () => {
+    const all = settings.copySchedules || [];
+    if (
+      JSON.stringify(all.find((s) => s.vmId === vm.uuid)) !==
+      JSON.stringify(saved)
+    )
+      throw Error(t("Destination settings changed. Reload before testing."));
+    return all;
+  };
+  const submit = button("Save copy schedule", () =>
+    action(async () => {
+      const target = selected();
+      if (!target || !draft.time || !draft.timezone || !draft.weekdays.length)
+        throw Error(t("Choose a destination, time, timezone and weekday."));
+      await save({
+        ...settings,
+        copySchedules: [
+          ...currentRecords().filter((s) => s.vmId !== vm.uuid),
+          { ...draft, capture: target.mode, destination: target.id },
+        ],
+      });
+    }),
+  );
+  const hint = el(
+    "p",
+    t("Configure a paired host, NAS share or S3 bucket first."),
+    "avm-guidance",
+  );
+  function update() {
+    hint.hidden = choices.length > 0;
+    submit.disabled =
+      !choices.length || !settings.stateDirectory || !settings.backupDirectory;
+  }
+  update();
+  card.append(hint);
+  if (!settings.stateDirectory || !settings.backupDirectory)
+    card.append(
+      el(
+        "p",
+        t(
+          "Configure the backup directory and operation state directory first.",
+        ),
+        "avm-guidance",
+      ),
+    );
+  card.append(submit);
+  if (saved)
+    card.append(
+      button("Remove copy schedule", () =>
+        action(() =>
+          save({
+            ...settings,
+            copySchedules: currentRecords().filter((s) => s.vmId !== vm.uuid),
+          }),
+        ),
+      ),
+    );
+  const pane = el("div", "", "avm-automation-panels");
+  pane.append(card, scheduleActivity(vm.uuid, "copy", saved, openTask));
+  return pane;
 }

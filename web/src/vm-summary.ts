@@ -95,7 +95,7 @@ export function vmSummary(vm: VM, organization: HTMLElement, cadence: number, id
     );
   if (!d.disks.length && !d.nics.length)
     devices.replaceWith(el("p", t("No disks or network adapters.")));
-  layout.append(pendingChanges(vm,jobs));
+  const pending = pendingChanges(vm,jobs);
   const hwActions=el("div","","avm-toolbar"),deviceActions=el("div","","avm-toolbar");
   hwActions.append(button("Edit processors",()=>edit("Hardware","Processor")),button("Edit memory",()=>edit("Hardware","Memory")));
   deviceActions.append(button("Manage disks",()=>edit("Storage")),button("Manage adapters",()=>edit("Network")));
@@ -134,6 +134,7 @@ export function vmSummary(vm: VM, organization: HTMLElement, cadence: number, id
       }
     }, cadence);
   }
-  layout.append(organization);
+  pending.classList.add('avm-summary-pending');
+  layout.append(pending, organization);
   return layout;
 }

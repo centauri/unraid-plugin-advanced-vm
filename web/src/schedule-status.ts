@@ -22,6 +22,7 @@ export type ScheduleStatus = {
 };
 
 const outcomes: Record<string, string> = {
+  up_to_date: "Already copied",
   submitted: "Submitted",
   skipped: "Skipped",
   claimed: "Claimed",
@@ -34,7 +35,7 @@ export function scheduleOutcome(state: string) {
 
 export function scheduleActivity(
   vmID?: string,
-  kind?: "backup" | "snapshot",
+  kind?: "backup" | "snapshot" | "copy",
   saved?: BackupSchedule,
   openTask?: (id: string) => void,
 ) {
@@ -58,7 +59,8 @@ export function scheduleActivity(
     );
   output.setAttribute("aria-live", "polite");
   async function load() {
-    if (!output.childElementCount) output.append(el("p", t("Reading schedule status…")));
+    if (!output.childElementCount)
+      output.append(el("p", t("Reading schedule status…")));
     try {
       const data: ScheduleStatus = await api("schedules");
       if (!panel.isConnected) return;
@@ -100,7 +102,9 @@ export function scheduleActivity(
               t(
                 type === "snapshot"
                   ? "Next scheduled snapshot"
-                  : "Next scheduled backup",
+                  : type === "copy"
+                    ? "Next external copy"
+                    : "Next scheduled backup",
               ) +
                 ": " +
                 s.next +
@@ -118,7 +122,9 @@ export function scheduleActivity(
               kind ===
                 (r.key?.startsWith("schedule:snapshot:")
                   ? "snapshot"
-                  : "backup")),
+                  : r.key?.startsWith("schedule:copy:")
+                    ? "copy"
+                    : "backup")),
         )
         .slice(0, 100);
       if (!runs.length)
@@ -130,7 +136,14 @@ export function scheduleActivity(
           el(
             "strong",
             [
-              !selected && t(isSnapshot ? "Snapshot" : "Backup"),
+              !selected &&
+                t(
+                  isSnapshot
+                    ? "Snapshot"
+                    : run.key?.startsWith("schedule:copy:")
+                      ? "External copy"
+                      : "Backup",
+                ),
               scheduleOutcome(run.state),
               run.due,
             ]
