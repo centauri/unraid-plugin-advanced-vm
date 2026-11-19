@@ -7591,7 +7591,7 @@ test("hardware field editors stay with their component and submit only changed f
  await adapter.getByLabel("Adapter model",{exact:true}).selectOption("virtio");
  await adapter.getByRole("button",{name:"Review hardware settings"}).click();
  expect(JSON.parse(changes[1].value)).toEqual({model:"virtio",queues:"2"});
- await page.screenshot({path:"/private/tmp/avm-hardware-network.png",fullPage:true});
+ await page.screenshot({path:test.info().outputPath("avm-hardware-network.png"),fullPage:true});
  await page.getByRole("button",{name:"Hardware",exact:true}).click();
  await page.getByRole("navigation",{name:"Hardware sections"}).getByRole("button",{name:/Machine and firmware/}).click();
  const machine=page.locator('[data-hardware-group="platform"]');await expect(machine.getByLabel("Machine type")).toBeDisabled();await expect(machine).toContainText("dedicated recovery workflow");
