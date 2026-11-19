@@ -31,12 +31,14 @@ BEGIN {
     unraid_id = (id == "unraid-os" || id == "unraid")
     fedora = (id == "fedora" || id == "ucore" || family["fedora"] || tolower(release["IMAGE_ID"]) == "ucore")
     base = fedora ? "fedora" : ((id == "slackware" || family["slackware"]) ? "slackware" : (id ? "other" : "unknown"))
+    # Older GNU awk can abort when an absent array field is passed to a function.
+    declared_version = release["VERSION_ID"] ""
     v = marker["version"]
     marked = valid_version(v)
-    if (!marked) v = unraid_id && valid_version(release["VERSION_ID"]) ? release["VERSION_ID"] : ""
+    if (!marked) v = unraid_id && valid_version(declared_version) ? declared_version : ""
     split(v, parts, /[.]/)
-    split(release["VERSION_ID"], declared, /[.]/)
-    mismatch = unraid_id && valid_version(release["VERSION_ID"]) && declared[1]+0 != parts[1]+0
+    split(declared_version, declared, /[.]/)
+    mismatch = unraid_id && valid_version(declared_version) && declared[1]+0 != parts[1]+0
 
     supported = 0
     if (fedora)
