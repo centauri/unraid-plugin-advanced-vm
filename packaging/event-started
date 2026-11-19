@@ -1,0 +1,26 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Unraid emits started after disks_mounted. Repeated delivery shares one token.
+set -eu
+umask 077
+root=/run/unraid-advanced-vm
+plugin=/usr/local/emhttp/plugins/unraid-advanced-vm
+"$plugin/bin/avmd" --check-runtime
+attempt=0
+while ! test -S "$root/api.sock"; do
+ attempt=$((attempt+1))
+ if test "$attempt" -gt 8; then
+  echo "Advanced VM could not submit array startup: service unavailable" >&2
+  exit 1
+ fi
+ sleep 1
+done
+if test ! -f "$root/array-epoch"; then
+ tmp=$(mktemp "$root/.epoch-XXXXXXXX")
+ trap 'rm -f "$tmp"' EXIT
+ cat /proc/sys/kernel/random/uuid > "$tmp"
+ ln "$tmp" "$root/array-epoch" 2>/dev/null || test -f "$root/array-epoch"
+fi
+epoch=$(cat "$root/array-epoch")
+case "$epoch" in ''|*[!0-9a-f-]*) exit 1;; esac
+curl -fsS --max-time 30 --unix-socket "$root/api.sock" -H 'Content-Type: application/json' --data "{\"action\":\"startup.array\",\"key\":\"$epoch\"}" http://localhost/v1/array-start > /dev/null

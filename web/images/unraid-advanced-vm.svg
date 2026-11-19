@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"
+     role="img" aria-labelledby="title description">
+  <title id="title">Unraid Advanced VM</title>
+  <desc id="description">An orange, vermilion and plum cube represents a virtual machine. It floats above a thin platform representing the hypervisor on the Unraid host.</desc>
+  <defs>
+    <linearGradient id="left-face" x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#fa2c15"/>
+      <stop offset="1" stop-color="#ee2219"/>
+    </linearGradient>
+  </defs>
+  <g id="hypervisor">
+    <path fill="#fc3016" d="M39 193.5 79 170 127.5 199 176 170.5 216 193.5V208l-90 44-87-44Z"/>
+    <path fill="#f02218" d="m39 193.5 40-23.5 48.5 29 48.5-28.5 40 23-89.5 44.5Z"/>
+    <path fill="#fd6e01" d="m39 193.5 40-23.5 48.5 29-36.2 20.6Z"/>
+    <path fill="#6c0146" d="m127.5 199 48.5-28.5 40 23-53.5 26.6Z"/>
+  </g>
+  <g id="virtual-machine">
+    <path fill="#59013e" d="M48.5 60.5 128 12.5l78.5 48v84L127 190l-78.5-45.5Z"/>
+    <path fill="url(#left-face)" d="m48.5 60.5 79 45.5-.5 84-78.5-45.5Z"/>
+    <path fill="#fd6f01" d="M48.5 60.5 128 12.5l78.5 48-79 45.5Z"/>
+  </g>
+</svg>

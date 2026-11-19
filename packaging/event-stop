@@ -1,0 +1,3 @@
+#!/bin/sh
+/usr/local/emhttp/plugins/unraid-advanced-vm/scripts/rc.avm shutdown || exit $?
+rm -f /run/unraid-advanced-vm/array-epoch
