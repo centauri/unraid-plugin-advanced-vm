@@ -18,13 +18,19 @@ with tarfile.open(package) as tar:
   assert member.name.startswith(prefix) or member.isdir() and member.name in parents,member.name
   assert member.uid==0 and member.gid==0 and member.mode&0o022==0,member.name
   assert member.isfile() or member.isdir(),member.name
- binary=tar.extractfile(prefix+'bin/avmd').read()
- assert binary[:6]==b'\x7fELF\x02\x01','Not a little-endian ELF64 executable'
- assert struct.unpack_from('<H',binary,18)[0]==62,'Not amd64'
- offset=struct.unpack_from('<Q',binary,32)[0];size,count=struct.unpack_from('<HH',binary,54)
- for i in range(count):assert struct.unpack_from('<I',binary,offset+i*size)[0]!=3,'Dynamic interpreter present'
+ binaries = {'bin/avmd', 'bin/avm-file-helper'}
+ for name in binaries:
+     member = tar.getmember(prefix + name)
+     assert member.mode == 0o755, name
+     binary = tar.extractfile(member).read()
+     assert binary[:6] == b'\x7fELF\x02\x01', name
+     assert struct.unpack_from('<H', binary, 18)[0] == 62, name
+     offset = struct.unpack_from('<Q', binary, 32)[0]
+     size, count = struct.unpack_from('<HH', binary, 54)
+     for i in range(count):
+         assert struct.unpack_from('<I', binary, offset + i * size)[0] != 3, name
  expected = {
-     'LICENSE', 'README.md', 'bin/avmd',
+     'LICENSE', 'README.md', *binaries,
      'AdvancedVM.page', 'AdvancedVMSettings.page', 'api.php', 'include/bootstrap.php',
      'assets/app.js', 'assets/app.css', 'images/unraid-advanced-vm.png', 'icons/unraid-advanced-vm.png',
      'locales/en_US.txt', 'locales/nl_NL.txt',
@@ -53,7 +59,7 @@ with tarfile.open(package) as tar:
          match = re.search(r'^' + field + r'="([^"/]+\.png)"$', header, re.M)
          assert match and tar.extractfile(prefix+directory+'/'+match[1]).read() == icon, (page, field)
  for name in files:
-     if name.startswith('third_party/') or name in ('bin/avmd', 'LICENSE'):
+     if name.startswith('third_party/') or name in binaries or name == 'LICENSE':
          continue
      data = tar.extractfile(prefix+name).read()
      assert not re.search(rb'(?:docs/|tests/evidence/)[^\s"<>]*\.md\b|sourceMappingURL=', data, re.I), name
