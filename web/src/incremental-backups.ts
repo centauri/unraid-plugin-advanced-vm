@@ -227,7 +227,7 @@ export function incrementalDetail(
     el(
       "p",
       t(
-        "To restore a VM, recover files or send an external copy, first reconstruct an independent full disk backup. Existing source data is preserved.",
+        "Reconstruct an independent disk backup for VM or file recovery, or copy this point and its ancestors to an external destination.",
       ),
     ),
   );
@@ -246,6 +246,15 @@ export function incrementalDetail(
       return [t("Select an operation state directory in Storage settings.")];
     return [];
   };
+  const targets = settings.backupTargets || [];
+  if (targets.length){
+    const transfer=el("section"), destination=el("select");
+    for(const target of targets){ const option=el("option",target.name);option.value=target.id;destination.append(option); }
+    transfer.append(field("External destination",destination));
+    reviewed(transfer,"Review incremental copy","Copy recovery point",()=>({kind:"backup.copy-chain",mode:"external",target:set.id,vmId:set.vmId!,value:destination.value}),
+      p=>[p.before.externalName,p.before.points+" "+t("Required recovery points"),t("Existing ancestors are verified and reused.")].join(" · "),reasons,submitted);
+    info.append(transfer);
+  }
   reviewed(
     info,
     "Review chain verification",

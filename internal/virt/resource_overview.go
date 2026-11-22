@@ -22,6 +22,7 @@ type ResourceUse struct {
 	Kind       string `json:"kind"`
 	Device     string `json:"device"`
 	Source     string `json:"source"`
+	DiskSource string `json:"diskSource,omitempty"`
 	Live       bool   `json:"live"`
 	Saved      bool   `json:"saved"`
 	Connection string `json:"connection,omitempty"`
@@ -299,6 +300,7 @@ func (i *resourceIndex) nic(u ResourceUse, bridge, tap string, tags *inventoryVL
 func (i *resourceIndex) domain(x XMLDomain, live bool, network func(string, bool) *inventoryNetwork) {
 	u := ResourceUse{VMID: strings.ToLower(x.UUID), VMName: x.Name}
 	for _, d := range x.Devices.Disks {
+		u.DiskSource = ""
 		u.Device = d.Target.Dev
 		u.Kind = d.Device
 		u.Source = d.Source.File
@@ -314,6 +316,7 @@ func (i *resourceIndex) domain(x XMLDomain, live bool, network func(string, bool
 		i.file(u, live)
 		parent := d.Source.File
 		for layer := d.Backing; layer != nil && layer.Type != ""; layer = layer.Backing {
+			u.DiskSource = d.Source.File
 			u.Kind = "backing"
 			u.Source = layer.Source.File
 			if u.Source == "" {
@@ -325,6 +328,7 @@ func (i *resourceIndex) domain(x XMLDomain, live bool, network func(string, bool
 			parent = u.Source
 		}
 	}
+	u.DiskSource = ""
 	for _, nic := range x.Devices.NICs {
 		u.Kind = "nic"
 		u.Device = strings.ToLower(nic.MAC.Address)

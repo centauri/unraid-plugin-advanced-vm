@@ -4,6 +4,7 @@ package protection
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -15,8 +16,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unraid-advanced-vm/internal/backupcopy"
 	"unraid-advanced-vm/internal/model"
+	"unraid-advanced-vm/internal/transfer"
 )
 
 // Opt-in tests run only inside the disposable outer kernel, never the owner's host.
@@ -44,6 +47,7 @@ func TestNativeExternalTransports(t *testing.T) {
 			var mu sync.Mutex
 			objects := map[string][]byte{}
 			rejectPart := false
+			var wireUp, wireDown int64
 			if kind == "nas" {
 				target.Path = "/mnt/remotes/nas/backup"
 			} else {
@@ -55,6 +59,16 @@ func TestNativeExternalTransports(t *testing.T) {
 						return
 					}
 					if r.URL.Query().Get("list-type") == "2" {
+						if strings.HasSuffix(r.URL.Query().Get("prefix"), "/chains/") {
+							fmt.Fprint(w, "<ListBucketResult><IsTruncated>false</IsTruncated>")
+							for k := range objects {
+								if strings.HasPrefix(k, "/native-backups/"+r.URL.Query().Get("prefix")) && strings.HasSuffix(k, "/complete.json") {
+									fmt.Fprintf(w, "<CommonPrefixes><Prefix>%s</Prefix></CommonPrefixes>", strings.TrimSuffix(strings.TrimPrefix(k, "/native-backups/"), "complete.json"))
+								}
+							}
+							fmt.Fprint(w, "</ListBucketResult>")
+							return
+						}
 						fmt.Fprintf(w, `<ListBucketResult><IsTruncated>false</IsTruncated><CommonPrefixes><Prefix>avm/sets/%s/</Prefix></CommonPrefixes></ListBucketResult>`, strings.Repeat("a", 32))
 						return
 					}
@@ -76,6 +90,9 @@ func TestNativeExternalTransports(t *testing.T) {
 							w.WriteHeader(400)
 							return
 						}
+						if strings.Contains(r.URL.Path, "/part-") {
+							wireUp += int64(len(b))
+						}
 						objects[r.URL.Path] = b
 						return
 					}
@@ -83,6 +100,9 @@ func TestNativeExternalTransports(t *testing.T) {
 					if !ok {
 						w.WriteHeader(404)
 						return
+					}
+					if strings.Contains(r.URL.Path, "/part-") {
+						wireDown += int64(len(b))
 					}
 					w.Write(b)
 				}))
@@ -116,6 +136,57 @@ func TestNativeExternalTransports(t *testing.T) {
 				}
 				os.Chmod(secret, 0600)
 			}
+			if kind == "s3" {
+				c, source, points, want := incrementalFixture(t)
+				defer source.Close()
+				c.StateDirectory = func() string { return base + "/state" }
+				c.MoveHost = strings.Repeat("2", 64)
+				enc := target
+				recovery := sha256.Sum256([]byte("disposable recovery key"))
+				enc.ClientKeyID = fmt.Sprintf("%x", sha256.Sum256(recovery[:]))
+				enc.ID = model.ID()
+				cred := backupcopy.Credentials{AccessKey: "isolated-test", SecretKey: "isolated-secret-never-real", RecoveryKey: fmt.Sprintf("%x", recovery), TargetRevision: backupcopy.Revision(enc)}
+				if err := backupcopy.SaveCredentials(base+"/state", enc, cred); err != nil {
+					t.Fatal(err)
+				}
+				c.CopyTargets = func() []backupcopy.Target { return []backupcopy.Target{enc} }
+				ch := model.Change{Kind: copyChain, Mode: "external", VMID: points[1].Point.VMID, Target: points[1].Point.ID, Value: enc.ID}
+				runPoint := func() model.Plan {
+					p, err := c.Preview(ctx, ch)
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, _, err = c.RunWorkflow(ctx, model.Job{ID: model.ID(), Plan: p}, func(string) error { return nil })
+					if err != nil {
+						t.Fatal(err)
+					}
+					return p
+				}
+				runPoint()
+				inv, err := c.ExternalChains(ctx, enc.ID, ch.VMID, "")
+				if err != nil || len(inv.Sets) != 2 {
+					t.Fatal(inv, err)
+				}
+				mu.Lock()
+				for k, b := range objects {
+					if strings.Contains(k, "/sealed-v1/") && (!bytes.HasPrefix(b, []byte("AVMS3E01")) || bytes.Contains(b, []byte("Incremental fixture"))) {
+						t.Fatal("plaintext in encrypted S3 target")
+					}
+				}
+				mu.Unlock()
+				empty := t.TempDir()
+				c.BackupDirectory = func() string { return empty }
+				ch.Kind = retrieveChain
+				got, err := os.ReadFile(filepath.Join(empty, "set-"+runPoint().ID, "disk-00.raw"))
+				if err != nil || !bytes.Equal(got, want) {
+					t.Fatal("S3 chain reconstruction failed", err)
+				}
+				mu.Lock()
+				wireUp = 0
+				wireDown = 0
+				mu.Unlock()
+				t.Log("S3_ENCRYPTED_CHAIN_COLD_RECOVERY_PASS")
+			}
 			r, e := OpenRepository(base + "/source")
 			if e != nil {
 				t.Fatal(e)
@@ -140,6 +211,10 @@ func TestNativeExternalTransports(t *testing.T) {
 			}
 			stage.Close()
 			c := &Coordinator{MoveHost: strings.Repeat("1", 64), CopyTargets: func() []backupcopy.Target { return []backupcopy.Target{target} }, StateDirectory: func() string { return base + "/state" }, BackupDirectory: func() string { return base + "/source" }}
+			if kind == "s3" {
+				c.Transfers = &transfer.Manager{}
+				c.Transfers.Configure(map[string]transfer.Policy{target.ID: {KiB: 16384}})
+			}
 			if err := c.TestCopyDestination(ctx, "copy-external", target.ID); err != nil {
 				t.Fatal("destination read-back test", err)
 			}
@@ -149,7 +224,38 @@ func TestNativeExternalTransports(t *testing.T) {
 				if e != nil {
 					return "", e
 				}
-				code, _, e := c.runExternal(ctx, model.Job{Plan: p}, func(string) error { return nil })
+				id := model.ID()
+				mu.Lock()
+				up, down := wireUp, wireDown
+				mu.Unlock()
+				started := time.Now()
+				code, _, e := c.RunWorkflow(ctx, model.Job{ID: id, Plan: p}, func(string) error { return nil })
+				if kind == "s3" {
+					s := c.Transfers.Snapshot(id)
+					if s == nil || s.Done > s.Total {
+						t.Fatal("missing or invalid transfer measurement", s)
+					}
+					if e == nil {
+						mu.Lock()
+						sent, received := wireUp-up, wireDown-down
+						mu.Unlock()
+						if s.Sent != sent || s.Received != received || s.Verified != s.Total || s.Done != s.Total {
+							t.Fatal("observed and measured bytes differ", s, sent, received)
+						}
+						if code == "BACKUP_COPIED" && (s.Sent == 0 || s.Sent >= s.Total-backupcopy.ChunkBytes+1 || s.Received != 2*s.Total) {
+							t.Fatal("resumed chunk counted incorrectly", s)
+						}
+						if code == "BACKUP_RETRIEVED" && (s.Sent != 0 || s.Received != s.Total) {
+							t.Fatal("wrong download bytes", s)
+						}
+						if float64(sent+received)/time.Since(started).Seconds() > 1.02*16384*1024 {
+							t.Fatal("destination limit exceeded")
+						}
+						t.Logf("%s sent=%d received=%d verified=%d elapsed=%.2fs", code, sent, received, s.Verified, time.Since(started).Seconds())
+					} else {
+						t.Logf("interrupted sent=%d received=%d verified=%d", s.Sent, s.Received, s.Verified)
+					}
+				}
 				return code, e
 			}
 			if kind == "s3" {

@@ -158,6 +158,27 @@ func (c *Coordinator) runMaterialize(ctx context.Context, j model.Job, cp func(s
 	return "INCREMENTAL_MATERIALIZED", "A new independent disk backup was verified and published. Open it in Backups for file recovery, supported VM restore or external copy. The incremental chain was preserved.", nil
 }
 func (c *Coordinator) inspectIncremental(ctx context.Context, j model.Job) (map[string]any, error) {
+	if j.Plan.Change.Kind == retrieveChain {
+		return c.inspectBackup(ctx, j)
+	}
+	if j.Plan.Change.Kind == copyChain {
+		_, store, e := c.externalTarget(j.Plan.Change.Value)
+		if e != nil {
+			return nil, e
+		}
+		defer store.Close()
+		if store.Identity() != j.Plan.Before["storeIdentity"] {
+			return nil, errors.New("Incremental transfer destination changed.")
+		}
+		_, e = readRemoteChain(ctx, store, j.Plan.Change.Target)
+		state := "complete"
+		if os.IsNotExist(e) {
+			state = "incomplete"
+		} else if e != nil {
+			return nil, e
+		}
+		return map[string]any{"canResolve": true, "revision": model.Revision(j.ID, state), "outcomes": map[string]string{"remotePoint": state}, "guidance": "Review a new transfer to verify all remote chunks. Existing objects are preserved."}, nil
+	}
 	if j.Plan.Change.Kind == "backup.prune-chains" || strings.HasPrefix(j.Stage, "chain_") {
 		return c.inspectChainCleanup(ctx, j)
 	}

@@ -15,12 +15,15 @@ for (const name of ['pcie_prepare','gpu_group','platform_prepare','numa_layout',
  const raw=fs.readFileSync('internal/virt/'+name+'.go','utf8');
  for(const m of raw.matchAll(/"([A-Z][^"\n]+)"/g)) if(!['CODE','VARS'].includes(m[1])&&!m[1].includes('`')&&!m[1].includes('\\'))sources.add(m[1]);
 }
-for (const name of ['clone','restore_boot','cloud_restore','cloud_attestation','create_vm','incremental_jobs','incremental_materialize','incremental_retention']) {
+for (const name of ['chain_transport','clone','restore_original','restore_boot','cloud_restore','cloud_attestation','create_vm','incremental_jobs','incremental_materialize','incremental_retention','maintenance_resume']) {
  const raw=fs.readFileSync('internal/protection/'+name+'.go','utf8');
  for (const m of raw.matchAll(/errors\.New\("([A-Z][^"\n]+)"\)/g)) sources.add(m[1]);
 }
 for (const m of fs.readFileSync('internal/virt/usb.go','utf8').matchAll(/\.Blocked = "([^"\n]+)"/g)) sources.add(m[1]);
+sources.add('The maintenance timeline exceeds the task record limit. Select fewer VMs.');
+sources.add('The remaining VMs started and passed their readiness checks.');
 sources.add('Save hardware changes while the VM is running or fully stopped.');
+for (const message of fs.readFileSync('internal/server/maintenance.go','utf8').matchAll(/blocked = "([^"]+)"/g)) sources.add(message[1]);
 const topology = fs.readFileSync('internal/virt/network_topology.go','utf8');
 for (const m of topology.matchAll(/(?:return nil, nil, (?:nil|devices), |reason = )"([A-Z][^"\n]+)"/g)) sources.add(m[1]);
 for (const m of ['network_removal','network_reconnect'].map(n=>fs.readFileSync('internal/virt/'+n+'.go','utf8')).join('\n').matchAll(/return "([A-Z][^"\n]+)"/g)) sources.add(m[1]);
@@ -35,6 +38,11 @@ for (const file of ['internal/protection/files.go',...fs.readdirSync('internal/f
  for (const m of raw.matchAll(/(?:errors\.New\(|return "(?:encrypted|unknown|ext4)", |(?:e|item)\.Blocked = )"([A-Z][^"\n]+)"/g)) sources.add(m[1]);
 }
 for (const s of sources) if (/^[A-Z]+(?:_[A-Z]+)+$/.test(s)) sources.delete(s);
+for (const file of ['internal/transfer/bandwidth.go','internal/backupcopy/target.go','internal/backupcopy/retirement.go','internal/protection/cloud_retention.go']) {
+ const raw=fs.readFileSync(file,'utf8');
+ for(const m of raw.matchAll(/errors\.New\("([A-Z][^"\n]+)"\)/g)) sources.add(m[1]);
+}
+for(const m of fs.readFileSync('internal/protection/cloud_retention.go','utf8').matchAll(/(?:row\.Reason\s*=\s*|out\.block\()"([A-Z][^"\n]+)"/g))sources.add(m[1]);
 const entries=[...sources].sort().map(source=>[key(source),source]);
 for (const [k] of entries) {
  if (/[;=\r\n]/.test(k)) throw new Error('Native INI translation key contains an unsupported delimiter: '+k);

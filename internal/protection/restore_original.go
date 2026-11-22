@@ -16,6 +16,17 @@ import (
 )
 
 const originalIdentity = "original-identity"
+const retiredSource = "source-start-disabled"
+
+func checkRecoveryHandover(registered bool, confirmation string) error {
+	if !registered && confirmation != retiredSource {
+		return errors.New("Confirm that the source VM cannot start before registering its UUID on this host.")
+	}
+	if registered && confirmation != "" {
+		return errors.New("The original UUID is now registered. Review its current registration.")
+	}
+	return nil
+}
 
 func recoveryID(ch model.Change, stage string) string {
 	if ch.Mode == originalIdentity {
@@ -76,6 +87,9 @@ func (c *Coordinator) reviewReplacement(ctx context.Context, ch model.Change, pr
 	if err != nil {
 		return p, err
 	}
+	if err = checkRecoveryHandover(prior.XML != "", ch.Extra); err != nil {
+		return p, err
+	}
 	if _, err = os.Lstat(filepath.Join(r.Directory, "previous-registration.json")); !os.IsNotExist(err) {
 		return p, errors.New("this recovery stage has already entered registration; inspect the earlier task")
 	}
@@ -127,7 +141,7 @@ func (c *Coordinator) reviewReplacement(ctx context.Context, ch model.Change, pr
 	if prior.XML != "" {
 		status = "stopped"
 	}
-	return model.Plan{ID: model.ID(), Change: ch, Expires: time.Now().UTC().Add(2 * time.Minute), Revision: model.Revision(prepared.seal, prior.XML, strconv.FormatBool(prior.Autostart)), Summary: "Register the verified disks under the original VM UUID and name. Retain previous storage and configuration. Leave the VM stopped with autostart off.", Resources: []string{"vm:" + r.NewVM, scope(c.BackupDirectory(), ch.VMID), "restore-set:" + r.Directory, "backup-set:" + c.BackupDirectory() + ":" + r.SourceSet}, Before: map[string]string{"repository": c.BackupDirectory(), "destination": c.RestoreDirectory(), "directory": r.Directory, "newVM": r.NewVM, "newName": r.Name, "priorState": status, "priorHash": model.Revision(prior.XML), "priorAutostart": strconv.FormatBool(prior.Autostart)}, BeforeScopes: map[string]model.ScopeValue{}}, nil
+	return model.Plan{ID: model.ID(), Change: ch, Expires: time.Now().UTC().Add(2 * time.Minute), Revision: model.Revision(prepared.seal, prior.XML, strconv.FormatBool(prior.Autostart), ch.Extra), Summary: "Register the verified disks under the original VM UUID and name. Retain previous storage and configuration. Leave the VM stopped with autostart off.", Resources: []string{"vm:" + r.NewVM, scope(c.BackupDirectory(), ch.VMID), "restore-set:" + r.Directory, "backup-set:" + c.BackupDirectory() + ":" + r.SourceSet}, Before: map[string]string{"repository": c.BackupDirectory(), "destination": c.RestoreDirectory(), "directory": r.Directory, "newVM": r.NewVM, "newName": r.Name, "priorState": status, "priorHash": model.Revision(prior.XML), "priorAutostart": strconv.FormatBool(prior.Autostart)}, BeforeScopes: map[string]model.ScopeValue{}}, nil
 }
 
 func (c *Coordinator) registerReplacement(ctx context.Context, p model.Plan, staged preparedRestore, root *os.Root, mark func(string) error, checkFiles func() error) (string, string, error) {

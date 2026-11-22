@@ -168,6 +168,31 @@ func TestSharedScheduleValidation(t *testing.T) {
 	}
 }
 
+func TestSharedScheduleIdentity(t *testing.T) {
+	members := sharedBackupMembers()
+	const id = "shared:0123456789abcdef0123456789abcdef"
+	for _, key := range []string{id, "group:" + members[0].Group} {
+		for i := range members {
+			members[i].GroupID = key
+		}
+		if err := Validate(members); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, change := range []func(*Spec){
+		func(s *Spec) { s.GroupID = id },
+		func(s *Spec) { s.GroupID = "group:" },
+		func(s *Spec) { s.Group = "Another group" },
+		func(s *Spec) { s.Group = "" },
+	} {
+		modified := append([]Spec(nil), members...)
+		change(&modified[1])
+		if Validate(modified) == nil {
+			t.Fatal("accepted conflicting or invalid schedule identity", modified)
+		}
+	}
+}
+
 func TestInterruptedSharedSubmissionResolvedByExistingJob(t *testing.T) {
 	r, _, lost, _ := fixture(t)
 	specs := sharedBackupMembers()

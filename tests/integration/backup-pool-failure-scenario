@@ -4,7 +4,7 @@
 set -Eeuo pipefail
 export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
 fault=$1
-[[ $fault == full || $fault == lost ]]
+[[ $fault == full || $fault == lost || $fault == restore ]]
 pool=/mnt/backup-pool
 [[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* && -z $(ip route show default) ]]
 [[ $(findmnt -n -T "$pool" -o SOURCE) == /dev/vdc && $(virsh list --all --uuid) == "" ]]
@@ -35,6 +35,30 @@ start; wait_job
 [[ $state == succeeded ]]
 good="$pool/backups/set-$setid"
 (cd "$good" && sha256sum -- *) >/run/last-good.sha256
+if [[ $fault == restore ]]; then
+calljob(){
+  local draft
+  draft=$(jq -nc --arg k "$1" --arg target "$2" --arg id "$id" '{action:"plan",change:{kind:$k,mode:"isolated-validation",target:$target,vmId:$id}}' |post)
+  stage=$(jq -er .id <<<"$draft") || { echo "$draft";return 1; }
+  job=$(jq -c '{action:"submit",planId:.id,key:.id}' <<<"$draft"|post|jq -er .id)
+  wait_job
+  if [[ $state != succeeded ]]; then
+    jq -c '{state,stage,code}' <<<"$result"
+    exit 1
+  fi
+}
+calljob restore.stage "$setid"
+ready=$stage
+calljob restore.define "$ready"
+other=$(virsh list --all --uuid|awk -v id="$id" 'NF && $1!=id{print $1}')
+[[ $other =~ ^[0-9a-f-]{36}$ && $(virsh domstate "$other") == 'shut off' && -z $(virsh list --all --autostart --uuid|xargs) ]]
+actual=$(virsh domblklist "$other" --details --inactive|awk '$1=="file" && $2=="disk"{print $4}')
+[[ $(realpath -e "$actual") == "/mnt/ssd-pool/restores/restore-$ready/"* && ! "$actual" -ef "$disk" ]]
+cmp -- "$disk" "$actual"
+[[ $(sha256sum "$disk") == "$diskHash" && $(virsh domstate "$id") == 'shut off' ]]
+echo "CROSS_RELEASE_RESTORE_PASS source and recovered RAW disk match; new UUID, stopped, autostart off"
+  exit 0
+fi
 # Pause only qemu-img convert, after the plugin has recorded its copy stage and
 # opened the destination. All normal reads and the first backup used stock QEMU.
 mv /usr/bin/qemu-img /usr/bin/qemu-img.lab-original

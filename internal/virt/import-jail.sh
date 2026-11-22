@@ -22,13 +22,15 @@ for tool in /usr/bin/qemu-img /usr/bin/setpriv; do
     done < <(ldd "$tool" | awk '{for(i=1;i<=NF;i++) if ($i ~ /^\//) print $i}' | sort -u)
 done
 attach /proc/$$/fd/3 /input ro,noexec
-case "$1" in convert) attach /proc/$$/fd/4 /output rw,noexec;; compare) attach /proc/$$/fd/4 /output ro,noexec;; esac
+case "$1" in convert|vhdx-export) attach /proc/$$/fd/4 /output rw,noexec;; compare|vhdx-compare) attach /proc/$$/fd/4 /output ro,noexec;; esac
 # Make all other directory entries immutable; file submounts retain their flags.
 mount -o remount,ro,nosuid,nodev /tmp
 mode=$1; format=$2; bytes=$3
 case "$mode" in
  info) set -- info --output=json -f "$format" /input ;;
  convert) set -- convert -q -n --target-is-zero -f "$format" -O raw /input /output ;;
+ vhdx-export) set -- convert -q -f "$format" -O vhdx -o block_size=1048576 /input /output ;;
+ vhdx-compare) set -- compare -q -f "$format" -F vhdx /input /output ;;
  compare) set -- compare -q -f "$format" -F raw /input /output ;;
  *) exit 2 ;;
 esac

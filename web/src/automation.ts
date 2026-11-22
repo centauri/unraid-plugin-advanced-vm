@@ -2,8 +2,10 @@
 import { button, el } from "./dom";
 import { t } from "./i18n";
 import { sectionMenu, type Section } from "./sections";
+import { centralScheduleLink, vmScheduleKinds, vmSchedules, vmScheduleItem, unavailableSchedule } from "./schedule-selection";
 import { startupEditor } from "./provisioning";
-import { scheduleEditor, copyScheduleEditor } from "./schedules";
+import { vmScheduleEditors } from "./vm-schedule-editors";
+import { scheduleEditor } from "./schedules";
 import type { VM, Settings } from "./types";
 
 type Rules = NonNullable<Settings["startupRules"]>;
@@ -58,32 +60,39 @@ export function automationView(
   openTask: (id: string) => void,
   openPolicy: (vm: VM) => void,
   openBackupManagement: () => void,
-  openShared: (name: string) => void,
+  openScheduler: (key: string) => void,
+  changed: (initial: boolean) => void,
+  navigationSlot: HTMLElement,
 ) {
   const rules = s.startupRules || {},
     rule = rules[vm.uuid];
   const items: Section[] = [];
-  for (const snapshot of [false, true]) {
-    const schedule = (snapshot ? s.snapshotSchedules : s.backupSchedules)?.find(
-      (r) => r.vmId === vm.uuid,
-    );
+  const backupItem = vmScheduleItem(s, vm.uuid);
+  if (selection.key === "backup") selection.key = backupItem;
+  const backup = s.backupSchedules?.find(row => row.vmId === vm.uuid);
+  items.push({
+    key: backupItem, title: t("Backup schedule"), icon: "calendar",
+    detail: backup?.enabled ? [backup.group, backup.time, backup.timezone].filter(Boolean).join(" · ")
+      : t(backup ? "Schedule disabled" : "Not configured"),
+    open: () => {
+      const editor = scheduleEditor(vm, s, save, action, false, openTask, openScheduler, vms);
+      editor.querySelector("section")?.append(button("Open in backup management", openBackupManagement));
+      return editor;
+    },
+  });
+  for (const kind of vmScheduleKinds) {
+    const { title, icon, settings: records } = vmSchedules[kind];
+    const spec = s[records]?.find(row => row.vmId === vm.uuid);
     items.push({
-      key: snapshot ? "snapshot" : "backup",
-      title: t(snapshot ? "Snapshot schedule" : "Backup schedule"),
-      icon: snapshot ? "camera" : "calendar",
-      detail: schedule?.enabled
-        ? [schedule.group, schedule.time, schedule.timezone].filter(Boolean).join(" · ")
-        : t(schedule ? "Schedule disabled" : "Not configured"),
+      key: kind, title: t(title), icon,
+      detail: spec?.enabled ? spec.time + " · " + spec.timezone : t(spec ? "Schedule disabled" : "Not configured"),
       open: () => {
-        const editor = scheduleEditor(vm, s, save, action, snapshot, openTask, openShared, vms);
-        if (!snapshot) editor.querySelector("section")?.append(button("Open in backup management", openBackupManagement));
-        return editor;
+        const pane = el("section");
+        pane.append(centralScheduleLink(kind, vm.uuid, openScheduler), vmScheduleEditors[kind](vm, s, save, action, openTask));
+        return pane;
       },
     });
   }
-  const copy = s.copySchedules?.find(spec=>spec.vmId===vm.uuid);
-  items.push({key:"copy", title:t("Scheduled external copy"),icon:"cloud-upload",detail:copy?.enabled ? copy.time+" · "+copy.timezone : t(copy?"Schedule disabled":"Not configured"),
-    open:()=>copyScheduleEditor(vm,s,save,action,openTask)});
   items.push({
     key: "startup",
     title: t("Startup dependencies"),
@@ -157,11 +166,13 @@ export function automationView(
       },
     });
   }
+  if (selection.key.startsWith("schedule:") && selection.key !== backupItem)
+    items.unshift(unavailableSchedule(selection.key, {settings:s, vmId:vm.uuid}));
   const menu = sectionMenu(
     "Automation items",
     items,
     selection.key,
-    (key) => (selection.key = key),
+    (key, initial) => { selection.key = key; changed(initial); }, false, navigationSlot,
   );
   menu.classList.add("avm-devices");
   return menu;

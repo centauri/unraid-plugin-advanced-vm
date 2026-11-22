@@ -1,0 +1,87 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Provision the disposable BIOS/Q35 Windows 10 build 19044 fixture first.
+# Its sole writable disk must be QCOW2, with the guest agent installed.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+id=$(cat /lab/guest-id)
+sourceid=$id
+[[ $(hostname) == avm-disk-lab && -z $(ip route show default) && $(findmnt -n -T /mnt/ssd-pool -o SOURCE) == /dev/vdb ]]
+[[ $(virsh list --all --uuid | xargs) == "$id" && $(virsh domname "$id") == 'Windows BIOS incremental fixture' ]]
+[[ $(virsh domstate "$id") == 'shut off' && -z $(virsh list --all --autostart --uuid | xargs) ]]
+api=/run/unraid-advanced-vm/api.sock
+get(){ curl -fsS --unix-socket "$api" "http://localhost/v1?resource=$1"; }
+post(){ curl -sS --unix-socket "$api" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+run_job() {
+ local draft jid record
+ draft=$(jq -nc --arg extra "${5:-}" --arg i "$id" --arg k "$1" --arg m "$2" --arg t "${3:-}" --arg v "${4:-}" '{action:"plan",change:{vmId:$i,kind:$k,mode:$m,target:$t,value:$v,extra:$extra}}' |post)
+ plan=$(jq -er .id <<<"$draft") || { echo "$draft"; return 1; }
+ jid=$(jq -c '{action:"submit",planId:.id,key:.id}' <<<"$draft" |post|jq -er .id)
+ for i in {1..7200}; do
+  record=$(get tasks | jq -ce --arg j "$jid" '.[]|select(.id==$j)')
+  case $(jq -r .state <<<"$record") in
+   succeeded) echo "$record"|jq -c '{job:.id,action:.plan.change.kind,result:.code}';return 0;;
+   queued|running|verifying) sleep 1;;
+   *) echo "$record"|jq -c '{state,code,message}';return 1;;
+  esac
+ done
+ return 1
+}
+ga(){ virsh qemu-agent-command "$id" "$1" --timeout 8; }
+windows(){
+ local os
+ for ((wi=0;wi<900;wi++)); do
+  if os=$(ga '{"execute":"guest-get-osinfo"}' 2>/dev/null) && jq -e '.return.id=="mswindows" and .return["kernel-release"]=="19044"' <<<"$os" >/dev/null; then return 0; fi
+  [[ $(virsh domstate "$id") == running ]] || return 1
+  sleep 2
+ done
+ return 1
+}
+ps(){
+ local action=$1 script req pid info output
+ [[ $action =~ ^[a-z]+$ ]]
+ script=$(printf "try { & {\n"; sed "s/EXPECTED_LAB_UUID/$id/" /lab/windows-incremental-files.ps1; printf "\n} '%s' } catch { [Console]::Error.WriteLine(\u0024_.Exception.Message); exit 1 }" "$action")
+ req=$(jq -nc --arg p "$script" '{execute:"guest-exec",arguments:{path:"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",arg:["-NoLogo","-NoProfile","-NonInteractive","-Command",$p],"capture-output":true}}')
+ pid=$(ga "$req" | jq -er .return.pid)
+ req=$(jq -nc --argjson p "$pid" '{execute:"guest-exec-status",arguments:{pid:$p}}')
+ for ((pi=0;pi<150;pi++)); do
+  if ! info=$(ga "$req" 2>/dev/null); then sleep 1; continue; fi
+  if jq -e .return.exited <<<"$info" >/dev/null; then break; fi; sleep 1
+ done
+ if ! jq -e '.return.exited and .return.exitcode==0 and (.return["out-truncated"]!=true)' <<<"$info" >/dev/null; then
+   jq -r '.return["err-data"] // ""' <<<"$info" | base64 -d | tr -d '\r' | head -c 480 >&2; return 1
+ fi
+ jq -er '.return["out-data"]' <<<"$info" | base64 -d | tr -d '\r'
+}
+stopwin(){
+ [[ $(virsh domstate "$id") == running ]]
+ virsh shutdown "$id" --mode agent >/dev/null
+ for ((si=0;si<120;si++)); do if [[ $(virsh domstate "$id" --reason) == 'shut off (shutdown)' ]]; then return 0; fi; sleep 2; done
+ return 1
+}
+
+virsh start "$id"
+windows
+for attempt in {1..10}; do if ps base; then break; fi; sleep 6; done
+ps base
+run_job backup.incremental base '' crash
+base=$plan
+ps change
+run_job backup.incremental next "$base" crash
+selected=$plan
+ps later
+stopwin
+run_job backup.verify-chain verify "$selected"
+run_job backup.materialize standalone "$selected"
+setid=$plan
+run_job restore.stage isolated-validation "$setid"
+stage=$plan
+run_job restore.define isolated-validation "$stage"
+run_job restore.boot-test isolated-validation "$stage"
+id=$(virsh list --uuid | xargs)
+[[ -n $id && $id != "$sourceid" && $(virsh domstate "$sourceid") == 'shut off' ]]
+[[ -z $(virsh domiflist "$id" | awk 'NR>2 && NF') ]]
+windows
+ps verify
+stopwin
+echo WINDOWS_INCREMENTAL_FILE_STATE_PASS

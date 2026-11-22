@@ -10,5 +10,5 @@ if (!\AdvancedVM\authenticated()) { http_response_code(401); return; }
 ?>
 <link rel="stylesheet" href="<?= \AdvancedVM\asset('app.css') ?>">
 <div id="avm-root"></div>
-<script>window.AVM = <?= \AdvancedVM\json(['consoles' => \AdvancedVM\consolePreferences(), 'csrf' => \AdvancedVM\csrfToken(), 'catalog' => \AdvancedVM\catalog(), 'view' => 'Settings']) ?>;</script>
+<script>window.AVM = <?= \AdvancedVM\json(['consoles' => \AdvancedVM\consolePreferences(), 'host' => gethostname(), 'locale' => \AdvancedVM\displayLocale(), 'csrf' => \AdvancedVM\csrfToken(), 'catalog' => \AdvancedVM\catalog(), 'view' => 'Settings']) ?>;</script>
 <script src="<?= \AdvancedVM\asset('app.js') ?>" defer></script>

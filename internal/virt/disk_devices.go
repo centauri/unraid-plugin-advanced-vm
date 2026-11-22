@@ -199,6 +199,9 @@ func (c *Client) readDiskScope(ctx context.Context, ch model.Change, scope strin
 	return out, nil
 }
 func (c *Client) ApplyPlan(ctx context.Context, p model.Plan, scope string) error {
+	if p.Change.Kind == "memory.reporting" {
+		return c.applyMemoryReporting(ctx, p, scope)
+	}
 	if networkChange(p.Change) {
 		return c.applyNetworkDevice(ctx, p.Change, scope, &p)
 	}
@@ -218,16 +221,23 @@ func (c *Client) ApplyPlan(ctx context.Context, p model.Plan, scope string) erro
 	return c.applyDiskDevice(ctx, p, scope)
 }
 func (c *Client) VerifyPlan(ctx context.Context, p model.Plan, scope string) (bool, error) {
+	if p.Change.Kind == "memory.reporting" {
+		if err := c.checkReviewedInstance(ctx, p); err != nil {
+			return false, err
+		}
+		value, err := c.ReadScope(ctx, p.Change, scope)
+		return err == nil && value.Value == p.Change.Value && value.Extra == p.Before["liveInstance"], err
+	}
 	if p.Change.Kind == "nic.detach" && scope == "live" {
 		// A later instance can also lack the MAC. Only verify the reviewed boot.
-		if err := c.checkRemovalInstance(ctx, p); err != nil {
+		if err := c.checkReviewedInstance(ctx, p); err != nil {
 			return false, err
 		}
 		ok, err := c.verifyNetworkDevice(ctx, p.Change, scope)
 		if err != nil || !ok {
 			return false, err
 		}
-		if err = c.checkRemovalInstance(ctx, p); err != nil {
+		if err = c.checkReviewedInstance(ctx, p); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -289,7 +299,7 @@ func (c *Client) applyDiskDevice(ctx context.Context, p model.Plan, scope string
 		}
 	} else if scope == "live" {
 		domain = p.Before["liveInstance"]
-		if err := c.checkRemovalInstance(ctx, p); err != nil {
+		if err := c.checkReviewedInstance(ctx, p); err != nil {
 			return err
 		}
 	} else {
@@ -350,7 +360,7 @@ func (c *Client) applyDiskDevice(ctx context.Context, p model.Plan, scope string
 		}
 	}
 	if scope == "live" {
-		if err := c.checkRemovalInstance(ctx, p); err != nil {
+		if err := c.checkReviewedInstance(ctx, p); err != nil {
 			return err
 		}
 	}
@@ -371,7 +381,7 @@ func (c *Client) verifyDiskDevice(ctx context.Context, p model.Plan, scope strin
 			return false, err
 		}
 		if scope == "live" {
-			if err := c.checkRemovalInstance(ctx, p); err != nil {
+			if err := c.checkReviewedInstance(ctx, p); err != nil {
 				return false, err
 			}
 		}

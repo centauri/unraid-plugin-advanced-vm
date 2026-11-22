@@ -1,0 +1,26 @@
+{
+  "version": "2026.11.21m-beta",
+  "packageSHA256": "47b747625ce6b927ac1dddf57eb3765276eeef48c54bf14e1a5b9b2bafe6066e",
+  "environment": "Packaged WebGUI assets in Chromium against the daemon in an Unraid 7.3.4 simulator with its own kernel, libvirt registry, network devices and Btrfs pool.",
+  "fixture": {
+    "guestState": "shut off",
+    "disks": ["vda (RAW)", "vdb (QCOW2)"],
+    "adapters": 2,
+    "completedTasks": [
+      "Grow vdb to 64 MiB",
+      "Set the serial of vdb to TASK-DISK-02",
+      "Move the second adapter to br1",
+      "Change the first adapter's MAC on its existing PCI slot"
+    ]
+  },
+  "observations": [
+    "Each task opened the expected device from both host Tasks and VM Activity. Chromium checked the selected row, detail panel, owning VM, journal ID and originating view across all eight routes.",
+    "Browser Back returned to the task. Forward and reload restored the device, including the adapter with a changed MAC. Back to task also restored the originating task and view. The adapter selection remained visible at 390 CSS pixels.",
+    "During navigation the browser issued zero mutating requests and encountered zero API or page errors. The read-only disk selection check was allowed. The full journal, domain definition, snapshot list, settings and SHA-256 checksums for both disks matched before and after navigation. The guest stayed stopped.",
+    "The separate browser fixture verified an unavailable panel for a reused disk target and a changed PCI address on Forward. It also covered ambiguous MACs, completed detach, missing legacy identity, null device lists, conflicting active and saved paths and a device replaced between drawing the task and clicking its link."
+  ],
+  "simulatorRoutesPassed": 8,
+  "browserSuitePassed": 148,
+  "simulatorPoweredDown": true,
+  "temporarySimulatorStorageRemoved": true
+}

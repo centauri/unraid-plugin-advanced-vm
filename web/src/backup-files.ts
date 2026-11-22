@@ -48,7 +48,7 @@ export function backupFiles(
     el(
       "p",
       t(
-        "BitLocker, LUKS, encrypted files, symbolic links and special files are unsupported. File exports are limited to 8 GiB. Ownership, ACLs and sparse allocation are not restored.",
+        "The file browser exports ordinary files up to 8 GiB. For BitLocker, Windows permissions or alternate data streams, export the disk and open it read-only in Windows.",
       ),
     ),
     el(
@@ -129,6 +129,10 @@ export function backupFiles(
         el("code", report.output),
         el("p", "SHA-256" + ": " + report.result.sha256),
       );
+      if(report.selection.mode==="windows-vhdx") {
+        content.append(el("p",t("Copy the verified VHDX to a Windows recovery workstation. In Disk Management, choose Attach VHD and select Read-only. Unlock the volume in Windows if prompted.")),
+          el("p",t("Copy the required files to a new NTFS folder. Use Robocopy with /COPYALL and backup privileges to preserve permissions and alternate data streams.")));
+      }
       const volumes = button("Browse volumes", () =>
         navigate(build("backup.files.browse")),
       );
@@ -317,7 +321,16 @@ export function backupFiles(
   browse.dataset.fileBrowse = "true";
   browse.disabled = !disk.options.length;
   controls.append(browse);
+  const windows=el("div");
+  const drawWindows=()=> {
+    windows.replaceChildren();
+    reviewed(windows,"Review Windows recovery disk","Export verified VHDX",()=>({...build("backup.files.export"),mode:"windows-vhdx"}),
+      p=>[t("Required space including reserve")+" "+(Number(p.before.requiredBytes)/2**30).toFixed(2)+" GiB",p.before.output].join(" · "),
+      ()=>busy||!disk.value?[t("Select an available backup disk.")]:[],async job=>{await follow(job.id)});
+  };
+  controls.append(windows);drawWindows();
   disk.onchange = () => {
+    drawWindows();
     generation++;
     content.replaceChildren();
     status.textContent = "";

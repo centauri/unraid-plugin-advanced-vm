@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import { capacityField } from "./capacity";
+import {readWhileOpen} from "./live-read";
+import type {Job} from "./types";
 import { networkLabel } from "./network";
 import { api } from "./api";
 import { button, el, field, input } from "./dom";
@@ -29,10 +31,59 @@ function savedPanel(title: string) {
   return panel;
 }
 
+export function assignmentEditor(
+  vm: VM, settings: Settings, kind: "Processor" | "Memory",
+  observed: (vm: VM) => void, openTask: (id: string) => void,
+) {
+  const root = el("div");
+  const feedback = el("div", "", "avm-adapter-result");
+  const build = kind === "Memory" ? savedMemoryEditor : savedCPUEditor;
+  let editor = build(vm, settings, submitted);
+  root.append(editor, feedback);
+  async function submitted(task: {id: string}) {
+    if (!root.isConnected || !task.id) return;
+    const moveFocus = editor.contains(document.activeElement);
+    editor.inert = true;
+    const note = el("span", t("Task submitted"));
+    note.setAttribute("role", "status");
+    note.tabIndex = -1;
+    const link = button("Open task", () => openTask(task.id));
+    feedback.replaceChildren(note, link);
+    if (moveFocus) note.focus({preventScroll:true});
+    // Only this editor waits for its own job. Other hardware drafts stay editable.
+    const stop = readWhileOpen(note, async () => {
+      try {
+        const page: {jobs: Job[]} = await api("task-history", undefined, {vmId:vm.uuid, taskId:task.id});
+        if (!note.isConnected) return;
+        const job = page.jobs?.find(j => j.id === task.id && j.plan?.change.vmId === vm.uuid);
+        if (!job) throw Error();
+        note.textContent = [t(job.state), job.message ? t(job.message) : ""].filter(Boolean).join(" · ");
+        if (["queued", "running", "verifying"].includes(job.state)) return;
+        const inventory: VM[] = await api("vms");
+        if (!note.isConnected) return;
+        const current = inventory.find(item => item.uuid === vm.uuid);
+        if (!current || current.error) {
+          note.textContent = current?.error || t("This VM is no longer available.");
+          stop();
+          return;
+        }
+        observed(current);
+        const next = build(current, settings, submitted);
+        editor.replaceWith(next);
+        editor = next;
+        stop();
+      } catch {
+        if (note.isConnected) note.textContent = t("Status could not be verified. Check the task before trying again.");
+      }
+    }, 3000);
+  }
+  return root;
+}
+
 export function savedMemoryEditor(
   vm: VM,
   settings: Settings,
-  done: () => Promise<void>,
+  done: (job: {id: string}) => Promise<void>,
 ) {
   const panel = savedPanel("Edit assigned memory");
   const initial = input(String(vm.saved.memoryKiB / 1024), "number");
@@ -105,7 +156,8 @@ export function networkSourceEditor(
   vm: VM,
   mac: string,
   settings: Settings,
-  done: () => Promise<void>,
+  openTask: (id: string) => void,
+  rememberVM: (vm: VM) => void,
 ) {
   const panel = el("section", "", "avm-card");
   const choice = el("select"),
@@ -378,7 +430,44 @@ export function networkSourceEditor(
     change,
     (p) => p.before.change,
     reasons,
-    done,
+    async ({id}) => {
+      if (!panel.isConnected || !id) return;
+      const submitted = el("span", t("Task submitted"));
+      submitted.setAttribute("role", "status");
+      const task = button("View task", () => openTask(id));
+      const feedback = el("div", "", "avm-adapter-result");
+      feedback.append(submitted, task);
+      panel.append(feedback);
+      for (const control of panel.querySelectorAll("input,select,button")) {
+        if (control !== task) (control as HTMLInputElement).disabled = true;
+      }
+      task.focus({preventScroll:true});
+      let finished = false;
+      readWhileOpen(feedback, async () => {
+        if (finished) return;
+        try {
+          const response: {jobs: Job[]} = await api("task-history", undefined, {vmId: vm.uuid, taskId:id});
+          const job = response.jobs?.find(j => j.id === id);
+          if (!job || !feedback.isConnected) return;
+          submitted.textContent = t(job.state) + (job.message ? " · " + t(job.message) : "");
+          if (["queued", "running", "verifying"].includes(job.state)) return;
+          const inventory: VM[] = await api("vms");
+          if (!feedback.isConnected) return;
+          const fresh = inventory.find(item => item.uuid === vm.uuid);
+          if (!fresh) { submitted.textContent = t("This VM is no longer available."); return; }
+          rememberVM(fresh);
+          stop();
+          // Keep the task link and keyboard focus in place when the editor updates.
+          const restoreFocus = document.activeElement === task;
+          const updated = networkSourceEditor(fresh, mac, settings, openTask, rememberVM);
+          const result = el("div", "", "avm-adapter-result");
+          result.append(submitted, task);
+          updated.append(result);
+          panel.replaceWith(updated);
+          if (restoreFocus) task.focus({preventScroll:true});
+        } catch { submitted.textContent = t("Status could not be verified. Check the task before trying again."); }
+      }, 2500);
+    },
   );
   if (!blocked.length) void load();
   return panel;
@@ -387,7 +476,7 @@ export function networkSourceEditor(
 export function savedCPUEditor(
   vm: VM,
   settings: Settings,
-  done: () => Promise<void>,
+  done: (job: {id: string}) => Promise<void>,
 ) {
   const panel = savedPanel("Edit assigned processors");
   const count = input(String(vm.saved.vcpus), "number");

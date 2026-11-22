@@ -311,6 +311,25 @@ func (c *Client) reviewSavedHardware(ctx context.Context, ch model.Change, id st
 		return p, errors.New("Saved hardware edit could not be verified before application.")
 	}
 	before := map[string]string{"change": ch.Kind + " → " + ch.Value, "savedRevision": model.Revision(v.SavedXML), "definition": model.Revision(raw), "hostInterface": link}
+	if ch.Kind == "hardware.edit" {
+		if target, ok := strings.CutPrefix(ch.Target, "disk:"); ok {
+			if disk, err := findDisk(v.Saved, target); err == nil {
+				before["source"] = disk.Source
+			}
+		}
+		if address, ok := strings.CutPrefix(ch.Target, "nic:"); ok {
+			for _, item := range v.Saved.NICs {
+				if item.Address == address {
+					before["originalMAC"] = item.MAC
+				}
+			}
+			for _, item := range parsed.NICs {
+				if item.Address == address {
+					before["resultMAC"] = item.MAC
+				}
+			}
+		}
+	}
 	if ch.Kind == "boot.first" {
 		before["change"] = strings.Join(v.Saved.BootOrder, ", ") + " → " + ch.Value
 	}

@@ -1,0 +1,166 @@
+{
+  "version": "2026.11.21a",
+  "date": "2026-11-21",
+  "packageSHA256": "37c7a4e1fe8811a38cea99a50dff177a69bc772bdcf01e04da1196e032b0a007",
+  "checks": [
+    {
+      "check": "Linux incremental guest boot",
+      "scope": "Guest agent read files inside all three recovered BIOS guests, including the deleted-file and future-file boundaries.",
+      "observed": [
+        "GUEST_FILE_STATE_PASS base",
+        "GUEST_FILE_STATE_PASS selected",
+        "GUEST_FILE_STATE_PASS latest"
+      ],
+      "rawSerialLogSHA256": "37566678028063b4a7fe31ba9bd4122df2cb48cb317ffd015f5c8e9a9416f1f2"
+    },
+    {
+      "check": "NFS cold recovery",
+      "scope": "Real NFSv4.1 server over TCP inside the isolated simulator. Local points were moved out of the catalog before retrieving and booting the selected remote point.",
+      "observed": [
+        "NFS_RETRIEVE_AND_MOUNT_LOSS_PASS",
+        "EXTERNAL_INCREMENTAL_GUEST_BOOT_PASS"
+      ],
+      "rawSerialLogSHA256": "37566678028063b4a7fe31ba9bd4122df2cb48cb317ffd015f5c8e9a9416f1f2"
+    },
+    {
+      "check": "Encrypted S3 incremental cold recovery",
+      "scope": "Signed HTTPS S3 simulator. Ciphertext was checked at rest and a fresh repository reconstructed the tip.",
+      "observed": [
+        "S3_ENCRYPTED_CHAIN_COLD_RECOVERY_PASS"
+      ],
+      "rawSerialLogSHA256": "37566678028063b4a7fe31ba9bd4122df2cb48cb317ffd015f5c8e9a9416f1f2"
+    },
+    {
+      "check": "Encrypted S3 full-set retention",
+      "scope": "Synthetic data only. Conditional removal, verification and failure paths ran in the S3 simulator.",
+      "observed": [
+        "ENCRYPTED_RETENTION_PASS"
+      ],
+      "rawSerialLogSHA256": "aedf6e02db6c9f4839d0dee2b34c2b76981e3de5d5d30071aa597d60288575d1"
+    },
+    {
+      "check": "Replacement-host restore from UpCloud",
+      "scope": "Actual existing full sets. Clean registry, local operation database and pool. The Windows guest confirmed Secure Boot, a ready software TPM, TPM protector, an unlocked and fully encrypted OS volume, and active protection. No recovery password was supplied.",
+      "observed": [
+        "EMPTY_HOST_BOOT_PASS guest=linux original_uuid=true autostart=false",
+        "EMPTY_HOST_BOOT_PASS guest=windows original_uuid=true autostart=false"
+      ],
+      "rawSerialLogSHA256": "a8041f64a0c13374f8e83f6b775cf280d6eabf90739211284324d4a02276f777"
+    },
+    {
+      "check": "Original-identity ownership guard",
+      "scope": "Separate candidate qualification. A missing source registration required acknowledgment; successful registration stayed stopped with autostart off.",
+      "observed": [
+        "ORIGINAL_UUID_SOURCE_HANDOVER_PASS"
+      ],
+      "rawSerialLogSHA256": "37566678028063b4a7fe31ba9bd4122df2cb48cb317ffd015f5c8e9a9416f1f2"
+    },
+    {
+      "check": "Windows recovery disk export",
+      "scope": "Verified VHDX compared using the virtual sectors of the source disk.",
+      "observed": [
+        "WINDOWS_RECOVERY_VHDX_VERIFIED"
+      ],
+      "rawSerialLogSHA256": "37566678028063b4a7fe31ba9bd4122df2cb48cb317ffd015f5c8e9a9416f1f2"
+    },
+    {
+      "check": "BitLocker NTFS file-level recovery",
+      "scope": "Windows mounted the VHDX read-only, unlocked the synthetic BitLocker volume, read both streams and compared the SDDL returned by Get-Acl (owner, group and DACL). No audit SACL was installed as a fixture. Repeated the comparisons after native NTFS copy.",
+      "observed": [
+        "WINDOWS_NTFS_verify",
+        "WINDOWS_BITLOCKER_ACL_ADS_PASS"
+      ],
+      "rawSerialLogSHA256": "ead0a12f4291b3c7700b0a9f6198e9f35a156eba43efeddbc8382d75508794b5"
+    },
+    {
+      "check": "7.2.8 full",
+      "scope": "Isolated vendor kernel/userspace. Recovered a 24 MiB RAW disk byte for byte, or injected the indicated pool fault and verified the last complete set and source.",
+      "observed": [
+        "POOL_FAULT_PASS full"
+      ],
+      "rawSerialLogSHA256": "8ea52de549c1ad4b72c90f816b2ffde90113cc2d2e2d5e9213301e657133b41b",
+      "environment": "COMPAT_HOST version=\"7.2.8\" 6.12.98-Unraid PHP 8.4.23 libvirt 12.2.0 QEMU emulator version 10.2.3"
+    },
+    {
+      "check": "7.2.8 lost",
+      "scope": "Isolated vendor kernel/userspace. Recovered a 24 MiB RAW disk byte for byte, or injected the indicated pool fault and verified the last complete set and source.",
+      "observed": [
+        "POOL_FAULT_PASS lost"
+      ],
+      "rawSerialLogSHA256": "181492b6d1e77c3563c0eecd00b11c99de599e2496c640f87b1620569b54e405",
+      "environment": "COMPAT_HOST version=\"7.2.8\" 6.12.98-Unraid PHP 8.4.23 libvirt 12.2.0 QEMU emulator version 10.2.3"
+    },
+    {
+      "check": "7.2.8 restore",
+      "scope": "Isolated vendor kernel/userspace. Recovered a 24 MiB RAW disk byte for byte, or injected the indicated pool fault and verified the last complete set and source.",
+      "observed": [
+        "CROSS_RELEASE_RESTORE_PASS"
+      ],
+      "rawSerialLogSHA256": "a6c29ed00029675b8dec60e55603a1f52bd74c5081e4c8d8dedeac09bd0d8108",
+      "environment": "COMPAT_HOST version=\"7.2.8\" 6.12.98-Unraid PHP 8.4.23 libvirt 12.2.0 QEMU emulator version 10.2.3"
+    },
+    {
+      "check": "7.4.0 full",
+      "scope": "Isolated vendor kernel/userspace. Recovered a 24 MiB RAW disk byte for byte, or injected the indicated pool fault and verified the last complete set and source.",
+      "observed": [
+        "POOL_FAULT_PASS full"
+      ],
+      "rawSerialLogSHA256": "d8d18e4d4cf1d971903cd48bc344d3dc2ba2a5f0dbf98a97d7ea1d146c8b174d",
+      "environment": "COMPAT_HOST version=\"7.4.0\" 6.18.60-Unraid PHP 8.4.27 libvirt 12.2.0 QEMU emulator version 10.2.3"
+    },
+    {
+      "check": "7.4.0 lost",
+      "scope": "Isolated vendor kernel/userspace. Recovered a 24 MiB RAW disk byte for byte, or injected the indicated pool fault and verified the last complete set and source.",
+      "observed": [
+        "POOL_FAULT_PASS lost"
+      ],
+      "rawSerialLogSHA256": "795ec124e022fe78edecfe3fb236df49227132f7c520a03321ba8984b113cc9c",
+      "environment": "COMPAT_HOST version=\"7.4.0\" 6.18.60-Unraid PHP 8.4.27 libvirt 12.2.0 QEMU emulator version 10.2.3"
+    },
+    {
+      "check": "7.4.0 restore",
+      "scope": "Isolated vendor kernel/userspace. Recovered a 24 MiB RAW disk byte for byte, or injected the indicated pool fault and verified the last complete set and source.",
+      "observed": [
+        "CROSS_RELEASE_RESTORE_PASS"
+      ],
+      "rawSerialLogSHA256": "b04f596a7c446d80c9b3968dc702e582266e1dd710ca400387567f291f890241",
+      "environment": "COMPAT_HOST version=\"7.4.0\" 6.18.60-Unraid PHP 8.4.27 libvirt 12.2.0 QEMU emulator version 10.2.3"
+    },
+    {
+      "check": "Windows BIOS incremental recovery",
+      "scope": "Windows 10 IoT Enterprise LTSC, build 19044, BIOS and QCOW2. Guest-observed selected boundary after a cold restore.",
+      "observed": [
+        "WINDOWS_FILES_base",
+        "WINDOWS_FILES_change",
+        "WINDOWS_FILES_later",
+        "WINDOWS_FILES_verify",
+        "WINDOWS_INCREMENTAL_FILE_STATE_PASS"
+      ],
+      "rawSerialLogSHA256": "c45480a408e1b83870b5fb7f1455404ed77a5a7b4210fe1ff0cbf1de922c16b4"
+    }
+  ],
+  "scopeLimits": [
+    "UEFI NVRAM and software TPM state require a stopped full backup for synchronized recovery.",
+    "Real UpCloud verification covered complete copies. The configured list permission for the new chains prefix returned HTTP 403.",
+    "Remote retention of dependent points and unattended scheduled direct-chain uploads are outside this version.",
+    "No hardware-specific NAS interoperability or Unraid 8 qualification is implied."
+  ],
+  "nativeSuitePackageSHA256": "60817b6e3b866c030f93edebb1e780eb018bc64b38fc36a21143ac3ddf1caf5c",
+  "packagingNote": "Native suite used the candidate daemon. The final package adds the empty-host navigation and its translations.",
+  "localChecks": [
+    "go test -race ./...",
+    "go vet ./...",
+    "TypeScript typecheck",
+    "English and Dutch catalogs",
+    "141 Playwright browser tests",
+    "PHP authentication and CSRF gateway checks",
+    "Native package metadata and static ELF validation",
+    "Two identical final release builds"
+  ],
+  "postconditions": {
+    "productionDefinitionsAndSnapshotMatchedBaseline": true,
+    "productionSettingsRevisionMatchedBaseline": true,
+    "productionAutomaticExternalPruning": false,
+    "ownedSimulatorPoolsRemoved": true
+  }
+}

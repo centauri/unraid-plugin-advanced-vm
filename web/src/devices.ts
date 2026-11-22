@@ -1,3 +1,5 @@
+import {diskEditors, diskSources} from "./disk-workspace";
+import {componentFacts, componentSettings} from "./component-settings";
 import {hardwareEditors} from "./hardware-editor";
 // SPDX-License-Identifier: GPL-2.0-only
 import { el, field } from "./dom";
@@ -18,6 +20,7 @@ import type {
   Disk,
   NIC,
   Bandwidth,
+  Job,
   Definition,
   OtherStorage,
 } from "./types";
@@ -59,25 +62,39 @@ export function deviceWorkspace(
   remember: (value: string) => void,
   refreshMedia: () => Promise<void>,
   showMediaTask: (id: string) => void,
+  currentDevice: (vm: VM, key: string) => boolean,
+  diskFromPool: (key: string) => boolean,
+  acceptDisk: (vm: VM, key: string, job: Job) => boolean,
+  rememberVM: (fresh: VM) => void,
 ) {
+  let updateHeading: (() => void) | undefined;
+  function adapterUpdated(fresh: VM) {
+    vm = fresh;
+    rememberVM(fresh);
+    updateHeading?.();
+  }
   const enabled = settings.allowChanges;
+  let deviceMenu: HTMLElement | null;
   const sections: Section[] = [];
   const operation = (kind: string, id: string) =>
     operationEditor(vm, [kind], enabled, run, submitted, showSnapshots, id);
   function devices<D extends Source>(
     kind: "disk" | "optical" | "nic" | "other",
-    active: D[],
-    saved: D[],
+    active: () => D[],
+    saved: () => D[],
     identify: (d: D) => string,
     summary: (d: D) => string,
     description: (d: D) => string,
     fields: [string, (d: D) => string | undefined][],
     actions: (id: string) => HTMLElement[],
   ) {
-    const keys = new Set([...active, ...saved].map(identify));
+    const identity = (record: D) => kind === "nic" ? identify(record).toLowerCase() : identify(record);
+    const keys = new Set([...active(), ...saved()].map(identity));
     for (const id of keys) {
-      const live = active.filter((d) => identify(d) === id),
-        config = saved.filter((d) => identify(d) === id);
+      function records() {
+        return [active().filter(d => identity(d) === id), saved().filter(d => identity(d) === id)];
+      }
+      const [live, config] = records();
       const a = live[0],
         s = config[0],
         current = a || s;
@@ -98,12 +115,28 @@ export function deviceWorkspace(
               : "hdd-o",
         detail: [summary(current), scope].filter(Boolean).join(" · "),
         open: () => {
+          const [live, config] = records();
+          const a = live[0], s = config[0], current = a || s;
+          if (!current || !currentDevice(vm, kind + ":" + id)) return el("p", t("This device is no longer available. Select another device."));
           const panel = el("div", "", "avm-device-panel");
           const header = el("section", "", "avm-card avm-device-heading");
           header.append(el("h3", title));
-          const line = description(current);
+          const line = kind === "nic" ? "" : description(current);
           if (line || scope)
-            header.append(el("p", [line, scope].filter(Boolean).join(" · ")));
+            header.append(el("p", [line, scope].filter(Boolean).join(" · "), "avm-device-description"));
+          function facts(device: D) {
+            if (kind === "nic") {
+              const nic = device as NIC;
+              return componentFacts([["Network backend",nic.bridge || nic.hostDevice || nic.network || nic.type],
+                ["Model",nic.model],["Link state",nic.link ? t(nic.link) : undefined],
+                ["Access VLAN",nic.bridgePort?.vlan?.toString()]]);
+            }
+            const disk = device as Disk;
+            return componentFacts([["Format",disk.format?.toUpperCase()],["Bus",disk.bus],
+              ["Capacity",disk.capacity ? capacityText(disk.capacity) : undefined]]);
+          }
+          const summaryFacts = facts(current);
+          header.append(summaryFacts);
           const details = el("details");
           details.append(
             el("summary", t("Active and saved configuration")),
@@ -118,6 +151,27 @@ export function deviceWorkspace(
                 ),
               ),
             );
+          if (kind === "nic" || kind === "disk") {
+            updateHeading = () => {
+              if (!header.isConnected) return;
+              const [live, saved] = records();
+              const observed = live[0] || saved[0];
+              if (!observed) return;
+              const text = [kind === "nic" ? "" : description(observed), scope].filter(Boolean).join(" · ");
+              const line = header.querySelector(".avm-device-description");
+              if (line) line.textContent = text;
+              summaryFacts.replaceChildren(...Array.from(facts(observed).children));
+              const table = details.querySelector("table");
+              table?.replaceWith(detailRows(live[0], saved[0], !!vm.active, fields));
+              if (kind === "disk") return;
+              const key = "nic:" + id;
+              const label = [summary(observed), scope].filter(Boolean).join(" · ");
+              const item = deviceMenu?.querySelector<HTMLElement>('[data-section-key="' + CSS.escape(key) + '"] small');
+              if (item) item.textContent = label;
+              const option = deviceMenu?.querySelector<HTMLOptionElement>('option[value="' + CSS.escape(key) + '"]');
+              if (option) option.textContent = [title, label].filter(Boolean).join(" · ");
+            };
+          }
           header.append(details);
           panel.append(header);
           if (!id || live.length > 1 || config.length > 1) {
@@ -132,8 +186,14 @@ export function deviceWorkspace(
             );
             return panel;
           }
-          const controls = el("div", "", "avm-hardware");
-          controls.append(...actions(id));
+          if (kind === "disk") {
+            if (diskFromPool("disk:" + id) && diskSources(vm, id).length > 1) {
+              details.open = true;
+              panel.append(el("p", t("The active and saved disk paths differ. Review both configurations before editing this disk."), "avm-guidance avm-blocked"));
+            } else panel.append(...actions(id));
+            return panel;
+          }
+          const controls = componentSettings(actions(identify(current)));
           panel.append(controls);
           return panel;
         },
@@ -144,8 +204,8 @@ export function deviceWorkspace(
   if (area === "Storage") {
     devices(
       "disk",
-      vm.active?.disks || [],
-      vm.saved.disks,
+      () => vm.active?.disks || [],
+      () => vm.saved.disks,
       (d) => d.target,
       (d) =>
         [(d.format || "").toUpperCase(), d.bus].filter(Boolean).join(" · "),
@@ -172,19 +232,26 @@ export function deviceWorkspace(
         ["Total IOPS", (d) => d.ioLimits?.total_iops_sec?.toString()],
         ["Throttle group", (d) => d.ioGroup],
       ],
-      (id) => [
-        hardwareEditors(vm,k=>k==="disk:"+id,enabled,submitted),
-        operation("disk.grow", id),
-        operation("disk.throttle", id),
-        relocationView(vm, id, enabled, submitted),
-        ["sata","scsi"].includes((vm.saved.disks.find(d=>d.target===id) || vm.active?.disks.find(d=>d.target===id))?.bus || "")
-          ? storageEdit(vm,settings,id,"disk.disconnect",submitted) : diskEditor(vm, id, enabled, run, submitted),
-      ],
+      id => [diskEditors(vm.uuid, [
+        done => hardwareEditors(vm, key => key === "disk:" + id, enabled, done),
+        done => operationEditor(vm, ["disk.grow"], enabled, run, done, showSnapshots, id),
+        done => operationEditor(vm, ["disk.throttle"], enabled, run, done, showSnapshots, id),
+        done => relocationView(vm, id, enabled, done),
+        done => ["sata", "scsi"].includes((vm.saved.disks.find(d => d.target === id) ||
+          vm.active?.disks.find(d => d.target === id))?.bus || "")
+          ? storageEdit(vm, settings, id, "disk.disconnect", done) : diskEditor(vm, id, enabled, run, done),
+      ], showMediaTask, (fresh, job) => {
+        vm = fresh;
+        rememberVM(fresh);
+        const matches = acceptDisk(fresh, "disk:" + id, job);
+        if (matches) updateHeading?.();
+        return matches;
+      })],
     );
     devices(
       "other",
-      vm.active?.otherStorage || [],
-      vm.saved.otherStorage || [],
+      () => vm.active?.otherStorage || [],
+      () => vm.saved.otherStorage || [],
       (d) => d.target,
       (d) => d.kind + " · " + d.bus,
       (d) => d.source,
@@ -196,8 +263,8 @@ export function deviceWorkspace(
     );
     devices(
       "optical",
-      vm.active?.optical || [],
-      vm.saved.optical || [],
+      () => vm.active?.optical || [],
+      () => vm.saved.optical || [],
       (d) => d.target,
       (d) => [t("Optical drive"), d.bus].join(" · "),
       (d) => d.source || t("Empty drive"),
@@ -218,8 +285,8 @@ export function deviceWorkspace(
   } else {
     devices(
       "nic",
-      vm.active?.nics || [],
-      vm.saved.nics || [],
+      () => vm.active?.nics || [],
+      () => vm.saved.nics || [],
       (n) => n.mac,
       (n) =>
         [n.model, n.bridge || n.hostDevice || n.network || n.type]
@@ -256,7 +323,7 @@ export function deviceWorkspace(
         ],
       ],
       (id) => [
-        networkSourceEditor(vm, id, settings, submitted),
+        networkSourceEditor(vm, id, settings, showMediaTask, adapterUpdated),
         hardwareEditors(vm,k=>k==="nic:"+vm.saved.nics.find(n=>n.mac.toLowerCase()===id.toLowerCase())?.address,enabled,submitted),
         operation("nic.link", id),
         operation("nic.bandwidth", id),
@@ -468,12 +535,17 @@ export function deviceWorkspace(
       });
     }
   }
+  if (selected && !sections.some(section => section.key === selected)) {
+    sections.unshift({key:selected, title:selected, icon:"exclamation-triangle",
+      open:() => el("p", t("This device is no longer available. Select another device."), "avm-guidance")});
+  }
   const workspace = sectionMenu(
     area === "Storage" ? "Storage devices" : "Network adapters",
     sections,
     selected || firstDevice || "",
     remember,
   );
-  workspace.classList.add("avm-devices");
+  deviceMenu = workspace.querySelector(".avm-section-menu");
+  workspace.classList.add("avm-devices", "avm-component-page");
   return workspace;
 }

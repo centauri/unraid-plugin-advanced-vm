@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 interface Boot {
+  locale?: string;
   consoles?: { browser: boolean; remote: boolean; rdp: boolean };
   csrf: string;
   host?: string;
@@ -43,7 +44,7 @@ export type HardwareGroup = {
 };
 export type Definition = {
   firmware?: string;
-  numaCells?: {cpus:string;memoryMiB:number}[];
+  numaCells?: { cpus: string; memoryMiB: number }[];
   numaReason?: string;
   hardwareEditors?: HardwareGroup[];
   bootReason?: string;
@@ -105,6 +106,8 @@ export type Definition = {
   nvram: string;
   tpm: boolean;
   balloon: boolean;
+  balloonModel?: string;
+  memoryStatsPeriod?: number;
   hostDevices: number;
   disks: Disk[];
   nics: NIC[];
@@ -196,6 +199,7 @@ export type Capability = {
   reason: string;
 };
 export type VM = {
+  backupProfile?: { full: boolean; live: boolean; incremental: boolean; liveVM: boolean };
   hostMemoryMiB?: number;
   hostAvailableMiB?: number;
   hasWebUI?: boolean;
@@ -214,8 +218,12 @@ export type VM = {
   capabilities: Record<string, Capability>;
 };
 export type BackupSchedule = {
+  windowMinutes?: number;
+  maxAgeDays?: number;
+  check?: string;
   destination?: string;
   group?: string;
+  groupId?: string;
   keep?: number;
   capture?: string;
   vmId: string;
@@ -225,6 +233,7 @@ export type BackupSchedule = {
   weekdays: number[];
 };
 export type Settings = {
+  restoreTestSchedules?: BackupSchedule[];
   copySchedules?: BackupSchedule[];
   backupTargets?: import("./backup-targets").BackupTarget[];
   receiveBackupCopies?: boolean;
@@ -239,6 +248,7 @@ export type Settings = {
       onArrayStart?: boolean;
     }
   >;
+  bitLockerVMs?: Record<string, boolean>;
   backupShutdownSeconds?: Record<string, number>;
   retainBackups?: Record<string, number>;
   incrementalRetention?: Record<
@@ -269,7 +279,16 @@ export type Settings = {
     { group: string; tags: string[]; notes?: string }
   >;
 };
+export type Transfer = {
+  phase: string; totalBytes: number; phaseBytes: number; sentBytes: number;
+  receivedBytes: number; verifiedBytes: number; elapsedSeconds: number;
+  bytesPerSecond?: number; remainingSeconds?: number;
+};
 export type Job = {
+  maintenanceTimes?: Record<string, Record<string, number>>;
+  maintenanceNext?: string;
+  notStarted?: string[];
+  transfer?: Transfer;
   created?: string;
   id: string;
   updated?: string;
@@ -279,6 +298,7 @@ export type Job = {
   code: string;
   plan: {
     id?: string;
+    resources?: string[];
     before?: Record<string, string>;
     change: {
       extra?: string;
@@ -317,6 +337,7 @@ export type HostHardware = {
 };
 
 export interface SnapshotInventory {
+  vmMissing?: boolean;
   writable?: boolean;
   ownedName?: string;
   managedNames?: string[];
@@ -328,6 +349,7 @@ export interface SnapshotInventory {
   warnings: string[];
   entries: {
     id: string;
+    managedId?: string;
     name: string;
     description: string;
     parent?: string;

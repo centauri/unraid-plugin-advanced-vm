@@ -127,7 +127,7 @@ func (c *Client) RunControl(ctx context.Context, p model.Plan, mark func(string)
 			return "", "", err
 		}
 		if ch.Kind == "vm.restart" {
-			if err = c.waitPower(ctx, ch.VMID, "shut off"); err != nil {
+			if err = c.WaitPower(ctx, ch.VMID, "shut off"); err != nil {
 				return "", "", err
 			}
 			if err = mark("starting_after_verified_shutdown"); err != nil {
@@ -142,7 +142,7 @@ func (c *Client) RunControl(ctx context.Context, p model.Plan, mark func(string)
 				return "", "", err
 			}
 		}
-		if err = c.waitPower(ctx, ch.VMID, op.to); err != nil {
+		if err = c.WaitPower(ctx, ch.VMID, op.to); err != nil {
 			return "", "", err
 		}
 		if ch.Kind == "vm.pause" || ch.Kind == "vm.resume" || ch.Kind == "vm.restart" {
@@ -195,7 +195,7 @@ func (c *Client) RunControl(ctx context.Context, p model.Plan, mark func(string)
 	return "VM_INFO_SAVED", "Saved VM information was verified.", nil
 }
 
-func (c *Client) waitPower(ctx context.Context, id, want string) error {
+func (c *Client) WaitPower(ctx context.Context, id, want string) error {
 	wait, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	tick := time.NewTicker(time.Second)

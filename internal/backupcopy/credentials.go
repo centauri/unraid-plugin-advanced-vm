@@ -14,6 +14,7 @@ import (
 )
 
 type Credentials struct {
+	RecoveryKey    string `json:"recoveryKey,omitempty"`
 	AccessKey      string `json:"accessKey"`
 	SecretKey      string `json:"secretKey"`
 	SessionToken   string `json:"sessionToken,omitempty"`
@@ -62,6 +63,13 @@ func ReadCredentials(path string, t Target) (Credentials, error) {
 func validateCredentials(t Target, c Credentials) error {
 	if t.Kind != "s3" || t.Validate() != nil || c.TargetRevision != Revision(t) || len(c.AccessKey) < 3 || len(c.AccessKey) > 256 || len(c.SecretKey) < 8 || len(c.SecretKey) > 1024 || len(c.SessionToken) > 16384 || strings.ContainsAny(c.AccessKey+c.SecretKey+c.SessionToken, "\x00\r\n") {
 		return errors.New("Enter valid S3 credentials for the saved destination.")
+	}
+	if t.ClientKeyID != "" {
+		_, err := objectCipher(t.ClientKeyID, c.RecoveryKey)
+		return err
+	}
+	if c.RecoveryKey != "" {
+		return errors.New("Enable client-side encryption before saving a recovery key.")
 	}
 	return nil
 }

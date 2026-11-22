@@ -182,6 +182,9 @@ type XMLDomain struct {
 		} `xml:"interface"`
 		Balloon *struct {
 			Model string `xml:"model,attr"`
+			Stats struct {
+				Period uint32 `xml:"period,attr"`
+			} `xml:"stats"`
 		} `xml:"memballoon"`
 		TPM         *struct{} `xml:"tpm"`
 		HostDevices []struct {
@@ -303,6 +306,9 @@ func parseDefinition(data string, live bool) (XMLDomain, model.Definition, error
 	}
 
 	d.Balloon = x.Devices.Balloon != nil && x.Devices.Balloon.Model != "none"
+	if balloon := x.Devices.Balloon; balloon != nil {
+		d.BalloonModel, d.MemoryStatsPeriod = balloon.Model, balloon.Stats.Period
+	}
 	d.Disks = []model.Disk{}
 	d.NICs = []model.NIC{}
 	if len(x.Devices.Graphics) == 1 {
@@ -464,6 +470,26 @@ func (c *Client) VM(ctx context.Context, id string) (model.VM, error) {
 	vm.Capabilities = Capabilities(vm)
 	return vm, nil
 }
+
+// RegisteredIDs observes domain membership without reading each domain's XML and disks.
+func (c *Client) RegisteredIDs(ctx context.Context) ([]string, error) {
+	raw, err := c.Call(ctx, "--readonly", "list", "--all", "--uuid")
+	if err != nil {
+		return nil, err
+	}
+	ids := strings.Fields(strings.ToLower(string(raw)))
+	if len(ids) > 1000 {
+		return nil, errors.New("inventory exceeds supported size")
+	}
+	for _, id := range ids {
+		if !ValidUUID(id) {
+			return nil, errors.New("invalid inventory identity")
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), nil
+}
+
 func (c *Client) List(ctx context.Context) ([]model.VM, error) {
 	b, e := c.Call(ctx, "list", "--all", "--uuid")
 	if e != nil {
@@ -490,6 +516,9 @@ func (c *Client) List(ctx context.Context) ([]model.VM, error) {
 	totalBytes := 0
 	for _, id := range ids {
 		v, e := c.VM(ctx, id)
+		if e == nil {
+			v.BackupProfile = scheduleBackupProfile(v.SavedXML)
+		}
 		if e != nil {
 			v = model.VM{UUID: id, Name: id, State: "unavailable", Error: "VM details are unavailable; no changes are permitted", Capabilities: map[string]model.Capability{}}
 			if !ValidUUID(id) {
@@ -633,6 +662,7 @@ func Capabilities(v model.VM) map[string]model.Capability {
 		}
 		m["disk.grow"] = grow
 	}
+	m["memory.reporting"] = model.Capability{Available: running && v.Active != nil && supportsMemoryReporting(*v.Active), Modes: []string{"live"}, Reason: "Live reporting requires a running VM with a virtio memory balloon."}
 	m["memory.balloon"] = model.Capability{Available: running && v.Active != nil && v.Active.Balloon, Modes: []string{"live", "both", "config"}, Reason: "A working guest balloon driver is required; guest acceptance must be verified"}
 	for _, k := range []string{"memory.assign", "cpu.assign", "nic.source", "boot.first"} {
 		cap := model.Capability{Available: running || v.State == "shut off", Modes: []string{"config"}}

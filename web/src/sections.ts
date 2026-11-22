@@ -8,24 +8,38 @@ export type Section = {
   key?: string;
   detail?: string;
   describeDetail?: boolean;
+  resolveKey?: () => string;
   icon: string;
   open: () => HTMLElement;
 };
 let sequence = 0;
 
+// Section names in URLs use the English source labels independently of the UI locale.
+export const sectionSlug = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
 export function sectionMenu(
   label: string,
   sections: Section[],
   selected: string,
-  remember: (title: string) => void,
+  remember: (title: string, initial: boolean) => void,
+  matchSlug = false,
+  navigationSlot?: HTMLElement,
 ) {
   const root = el("div", "", "avm-section-layout");
   const nav = el("nav", "", "avm-section-menu");
   nav.setAttribute("aria-label", t(label));
   const panel = el("div", "", "avm-section-body");
   panel.id = "avm-section-" + ++sequence;
+  const picker = el("select", "", "avm-device-picker");
+  picker.setAttribute("aria-label", t(label));
+  picker.setAttribute("aria-controls", panel.id);
+  picker.dataset.navFocus = label + "/picker";
+  picker.onchange = () => display(picker.selectedIndex);
+  nav.append(picker);
   const entries = sections.map((section, index) => {
-    const b = button("", () => display(index), "avm-section-choice");
+    const b = button("", () => {
+      if (!b.hasAttribute("aria-current")) display(index);
+    }, "avm-section-choice");
     if(section.child)b.classList.add("avm-controller-child");
     const icon = el("i", "", "fa fa-" + section.icon);
     icon.setAttribute("aria-hidden", "true");
@@ -43,12 +57,22 @@ export function sectionMenu(
       }
     }
     b.append(icon, text);
+    const option = el("option", [title.textContent, section.detail].filter(Boolean).join(" · "));
+    option.value = section.key ?? section.title;
+    picker.append(option);
     b.dataset.sectionKey = section.key ?? section.title;
+    b.dataset.navFocus = label + "/" + b.dataset.sectionKey;
     b.setAttribute("aria-controls", panel.id);
     nav.append(b);
     return b;
   });
-  function display(index: number) {
+  function display(index: number, initial = false) {
+    const alias = sections[index].resolveKey?.();
+    if (alias) {
+      const target = sections.findIndex(section => section.key === alias);
+      if (target >= 0) index = target;
+    }
+    picker.selectedIndex = index;
     entries.forEach((entry, n) => {
       if (index === n) entry.setAttribute("aria-current", "true");
       else entry.removeAttribute("aria-current");
@@ -70,14 +94,29 @@ export function sectionMenu(
         button("Retry", () => display(index)),
       );
     }
-    remember(sections[index].key ?? sections[index].title);
+    remember(sections[index].key ?? sections[index].title, initial);
   }
   display(
     Math.max(
       0,
-      sections.findIndex((s) => (s.key ?? s.title) === selected),
+      sections.findIndex(s => (s.key ?? s.title) === selected || (matchSlug && sectionSlug(s.title) === selected)),
     ),
+    true,
   );
-  root.append(nav, panel);
+  if (navigationSlot) {
+    // When a newer job arrives above a scrolled list, keep the first visible
+    // record at the same height, even if its row is only partly visible.
+    const top = navigationSlot.getBoundingClientRect().top;
+    const anchor = navigationSlot.scrollTop > 0
+      ? Array.from(navigationSlot.querySelectorAll<HTMLElement>("[data-section-key]")).find(row => row.getBoundingClientRect().bottom > top)
+      : undefined;
+    const offset = anchor?.getBoundingClientRect().top;
+    navigationSlot.replaceChildren(nav);
+    if (anchor && offset !== undefined) {
+      const row = entries.find(item => item.dataset.sectionKey === anchor.dataset.sectionKey);
+      if (row) navigationSlot.scrollTop += row.getBoundingClientRect().top - offset;
+    }
+  } else root.append(nav);
+  root.append(panel);
   return root;
 }

@@ -184,7 +184,16 @@ export function startupEditor(
     automatic.disabled = kind.disabled = timeout.disabled = !active.checked;
     addressState();
   };
+  const help = el("small", "", "avm-field-help");
+  kind.parentElement?.append(help);
+  const meanings: Record<string,string> = {
+    running: "The hypervisor reports that the VM is running.",
+    agent: "The guest agent responds inside the operating system.",
+    tcp: "The guest accepts a connection on the selected port.",
+    http: "The guest URL returns HTTP 2xx. Use a health endpoint that checks the application and its dependencies."
+  };
   const addressState = () => {
+    help.textContent = t(meanings[kind.value]);
     address.disabled = !active.checked || !["tcp", "http"].includes(kind.value);
     address.placeholder =
       kind.value === "tcp" ? "192.0.2.10:443" : "https://192.0.2.10/health";

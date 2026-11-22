@@ -19,12 +19,15 @@ import (
 	"unraid-advanced-vm/internal/model"
 	"unraid-advanced-vm/internal/startup"
 	"unraid-advanced-vm/internal/storage"
+	"unraid-advanced-vm/internal/transfer"
 	"unraid-advanced-vm/internal/virt"
 )
 
 // Coordinator routes existing VM operations unchanged and adds only read-only
 // backup verification and a separate checkpointed stopped-backup workflow.
 type Coordinator struct {
+	MaintenanceJob                                          func(string) (model.Job, error)
+	Transfers                                               *transfer.Manager
 	ChainPolicy                                             func(string) incremental.Retention
 	fileRun                                                 func(context.Context, *os.File, string, filerecovery.Request, io.Writer) (filerecovery.Reply, error)
 	CopyTargets                                             func() []backupcopy.Target
@@ -37,12 +40,14 @@ type Coordinator struct {
 	MoveHost                                                string
 	MovePeers                                               func() []fleet.Peer
 	moveTransport                                           func(context.Context, fleet.Peer, io.Reader) ([]byte, error)
+	MaintenanceEnabled                                      func() bool
 	StartupRules                                            func() startup.Rules
 	TemplateDirectory, InstanceDirectory, TransferDirectory func() string
 	SnapshotKeep                                            func(string) int
 	StateDirectory                                          func() string
 	SnapshotWritable                                        bool
 	Retention                                               func(string) RetentionPolicy
+	CloudRetentionEnabled                                   func() bool
 	CheckIdle                                               func(context.Context, string) error
 	Unused                                                  func(context.Context, []string) error
 	Virt                                                    *virt.Client
@@ -116,6 +121,9 @@ func (c *Coordinator) Preview(ctx context.Context, ch model.Change) (model.Plan,
 		}
 		if ch.Kind == "vm.export" {
 			return c.reviewBackup(ctx, ch)
+		}
+		if ch.Kind == maintenanceKind {
+			return c.reviewMaintenance(ctx, ch, model.ID())
 		}
 		if ch.Kind == "startup.start" {
 			return c.reviewStartup(ctx, ch, model.ID())

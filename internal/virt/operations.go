@@ -174,6 +174,18 @@ func (c *Client) Preview(ctx context.Context, ch model.Change) (model.Plan, erro
 				return p, errors.New("Removal requires the same adapter and network in both configurations.")
 			}
 		}
+	case "memory.reporting":
+		if (d.MemoryStatsPeriod > 0) == (ch.Value != "0") {
+			return p, errors.New("Memory reporting is already in the requested state.")
+		}
+		p.Before["hostBoot"], e = c.hostBootID()
+		if e != nil {
+			return p, e
+		}
+		p.Before["liveInstance"], e = c.liveID(ctx, ch.VMID)
+		if e != nil {
+			return p, e
+		}
 	case "disk.grow":
 		disk, e := findDisk(d, ch.Target)
 		if e != nil {
@@ -299,6 +311,7 @@ func (c *Client) Preview(ctx context.Context, ch model.Change) (model.Plan, erro
 		if e != nil {
 			return p, e
 		}
+		p.Before["source"] = disk.Source
 		if disk.ReadOnly {
 			return p, errors.New("read-only or shared disk")
 		}

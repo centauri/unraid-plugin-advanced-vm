@@ -1,0 +1,134 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Isolated nested Unraid kernel and private libvirt registry. The UI bridge accepts
+# maintenance plans for these two guests only. Run once per disposable simulator.
+set -Eeuo pipefail
+trap 'echo "MAINTENANCE_FAILED line=$LINENO"; exit 1' ERR
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+[[ $(hostname) == avm-disk-lab && -z $(ip route show default) && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* ]]
+[[ $(findmnt -n -T /mnt/ssd-pool -o SOURCE) == /dev/vdb && -z $(virsh list --all --uuid | xargs) ]]
+db=00000000-0000-4000-a000-000000000001
+app=00000000-0000-4000-a000-000000000002
+off=00000000-0000-4000-a000-000000000003
+get(){ curl -fsS --max-time 30 --unix-socket /run/unraid-advanced-vm/api.sock "http://localhost/v1?resource=$1"; }
+post(){ curl -sS --max-time 50 --unix-socket /run/unraid-advanced-vm/api.sock -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+g=/run/maintenance-guest
+mkdir -p "$g"/{bin,sbin,dev,proc,sys,run,etc,modules}
+for tool in /bin/bash /sbin/mount /sbin/insmod /sbin/poweroff /bin/cat /bin/sleep /usr/bin/qemu-ga; do
+ cp --parents -L "$tool" "$g"
+ while read -r lib; do cp --parents -L "$lib" "$g"; done < <(ldd "$tool" | awk '{for(i=1;i<=NF;i++)if($i~/^\//)print $i}')
+done
+cp /lab/gamodules/*.ko "$g/modules/"
+cat >"$g/init" <<'GUEST'
+#!/bin/bash
+set -eu
+export PATH=/usr/bin:/bin:/sbin
+mount -t devtmpfs devtmpfs /dev; mount -t proc proc /proc; mount -t sysfs sysfs /sys
+for m in /modules/*.ko; do insmod "$m"; done
+if [[ $(cat /proc/cmdline) == *avm_no_agent=1* ]];then echo TIMEOUT_FIXTURE >/dev/console;exec sleep 3600;fi
+if [[ $(cat /proc/cmdline) == *avm_delayed_agent=1* ]];then sleep 8;else sleep 3;fi
+for i in {1..100};do for p in /sys/class/virtio-ports/*;do
+ [[ -f $p/name && $(cat "$p/name") == org.qemu.guest_agent.0 ]] || continue
+ exec /usr/bin/qemu-ga -p "/dev/${p##*/}" -t /run -f /run/agent.pid
+done;sleep .1;done
+exit 1
+GUEST
+cat >"$g/sbin/shutdown" <<'GUEST'
+#!/bin/bash
+exec /sbin/poweroff -f
+GUEST
+chmod 755 "$g/init" "$g/sbin/shutdown"
+(cd "$g" && find . -print0|cpio --null -o -H newc --quiet|gzip -1)>/run/maintenance.gz
+define(){ cat <<XML | virsh define --validate /dev/stdin
+<domain type='kvm'><name>$2</name><uuid>$1</uuid><memory unit='MiB'>384</memory><vcpu>1</vcpu><features><acpi/><apic/></features><os><type arch='x86_64' machine='pc'>hvm</type><kernel>/lab/grow-kernel</kernel><initrd>/run/maintenance.gz</initrd><cmdline>rdinit=/init console=ttyS0 panic=1</cmdline></os><devices><channel type='unix'><target type='virtio' name='org.qemu.guest_agent.0'/></channel><serial type='file'><source path='/tmp/console-$1'/><target port='0'/></serial><memballoon model='none'/></devices></domain>
+XML
+}
+define "$db" Database; define "$app" Application; define "$off" Archive
+pingvm(){ virsh qemu-agent-command "$1" '{"execute":"guest-ping"}' --timeout 2 >/dev/null 2>&1; }
+for vm in "$db" "$app";do virsh start "$vm";done
+for vm in "$db" "$app";do for n in {1..90};do pingvm "$vm" && break; sleep .4;done; pingvm "$vm";done
+configure(){ get settings | jq --arg db "$db" --arg app "$app" --argjson timeout "$1" '{action:"settings.apply",revision,settings:(del(.revision)|.startupRules={($db):{after:[],ready:"agent",timeout:$timeout},($app):{after:[$db],ready:"agent",timeout:30}})}' | post |jq -e '.changed'; }
+configure 30
+virsh setvcpus "$db" 2 --maximum --config
+old_db=$(virsh domid "$db");old_app=$(virsh domid "$app")
+stdbuf -oL virsh event --event lifecycle --loop >/run/maintenance.events &
+eventpid=$!
+req(){ get vms | jq -c --arg db "$db" --arg app "$app" '[.[]|{key:.uuid,value:(.diskDeviceRevision//.revision)}]|from_entries as $r|{action:"plan",change:{kind:"maintenance.run",mode:"graceful",vmId:$db,value:([$db,$app]|join(",")),target:([$r[$db],$r[$app]]|join(","))}}'; }
+task(){ get tasks|jq -c --arg id "$1" '.[]|select(.id==$id)'; }
+waitjob(){ local row;for _ in {1..650};do row=$(task "$1");case $(jq -r .state <<<"$row") in queued|running|verifying) sleep .3;; *) echo "$row";return;;esac;done;return 1; }
+# Share the same real guests and API client with the continuation/lifecycle scenario.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
+# Validate closure and order independently of the preview rendered by the browser.
+req|jq '.change.value=.change.vmId | .change.target|=split(",")[0]'|post|jq -e '.error|contains("dependent")'
+req|jq '.change.value|=split(",")| .change.value|=reverse| .change.vmId=.change.value[0]| .change.value|=join(",")'|post|jq -e '.error|contains("order")'
+stale=$(req|post|jq -er .id);virsh setvcpus "$db" 3 --maximum --config
+jq -nc --arg p "$stale" '{action:"submit",planId:$p,key:$p}'|post|jq -e '.error'
+[[ $(get tasks|jq length) == 0 ]]
+exec 3<>/dev/ttyS1;stty -F /dev/ttyS1 raw -echo 115200
+echo MAINTENANCE_EXEC_READY
+while IFS= read -r -t 300 msg <&3;do
+ op=$(jq -er .op <<<"$msg")
+ case "$op" in
+ get) res=$(jq -r .resource <<<"$msg");case "$res" in settings|vm-ids|vms|tasks|maintenance|overview-metrics) reply=$(get "$res");; task-history) reply=$(get 'task-history');; *) echo "Unmapped browser resource: $res"; reply='{"error":"Unsupported simulator read"}';; esac;;
+ post) action=$(jq -er .payload.action <<<"$msg")
+ if [[ $action == plan ]];then jq -e --arg a "$app" --arg d "$db" '.payload.change.kind=="maintenance.run" and .payload.change.vmId==$d and .payload.change.value==($d+","+$a)' <<<"$msg" >/dev/null
+ elif [[ $action != submit ]];then exit 1;fi
+ reply=$(jq -c .payload <<<"$msg"|post);;
+ finish-ui) echo '{}' >&3;break;;
+ *) exit 1;;
+ esac
+ jq -Mc . <<<"$reply" >&3
+done
+[[ ${op:-} == finish-ui ]]
+jid=$(get tasks|jq -er 'if length==1 then .[0].id else empty end')
+waitjob "$jid"|jq -e '.state=="succeeded" and .code=="MAINTENANCE_COMPLETED"'
+[[ $(virsh domid "$db") != "$old_db" && $(virsh domid "$app") != "$old_app" && $(virsh domstate "$off") == 'shut off' ]]
+pingvm "$db";pingvm "$app"
+sequence(){ sed -nE "s/^.*domain '?([A-Za-z]+)'?: (Started|Stopped) .*/\1: \2/p" /run/maintenance.events; }
+cat /run/maintenance.events
+[[ $(sequence) == $'Application: Stopped\nDatabase: Stopped\nDatabase: Started\nApplication: Started' ]]
+echo 'PASS graceful reverse shutdown, ordered startup, responsive guest agents and untouched offline guest'
+# Keep the current guest agent available for shutdown, omit it after the next boot.
+configure 6
+virsh dumpxml "$db" --inactive |sed 's|</cmdline>| avm_no_agent=1</cmdline>|' >/run/next.xml
+virsh define --validate /run/next.xml >/dev/null
+plan=$(req|post|jq -er .id)
+jid=$(jq -nc --arg p "$plan" '{action:"submit",planId:$p,key:$p}'|post|jq -er .id)
+row=$(waitjob "$jid")
+jq -c '{state,stage,code,message}' <<<"$row"
+jq -e --arg db "$db" '.state=="failed" and .stage==("waiting_"+$db) and (.message|contains("Database"))' <<<"$row" >/dev/null
+jq -e '.code=="STARTUP_BLOCKED" and (.message|contains("6 seconds") and contains("Application"))' <<<"$row"
+[[ $(virsh domstate "$db") == running && $(virsh domstate "$app") == 'shut off' && $(virsh domstate "$off") == 'shut off' ]]
+[[ $(sequence|tail -3) == $'Application: Stopped\nDatabase: Stopped\nDatabase: Started' ]]
+! pingvm "$db"
+# The database is running without a guest agent or ACPI handler. A refused
+# shutdown must leave that instance running and expose both actual states.
+virsh start "$app";for n in {1..100};do pingvm "$app" && break;sleep .3;done;pingvm "$app"
+instance=$(virsh domid "$db")
+plan=$(req|post|jq -er .id)
+jid=$(jq -nc --arg p "$plan" '{action:"submit",planId:$p,key:$p}'|post|jq -er .id)
+row=$(waitjob "$jid")
+jq -e '.state=="recovery_required" and .code=="MAINTENANCE_INTERRUPTED" and (.message|contains("Graceful shutdown"))' <<<"$row"
+[[ $(virsh domid "$db") == "$instance" && $(virsh domstate "$app") == 'shut off' ]]
+inspect(){ jq -nc --arg id "$1" '{action:"inspect",jobId:$id}'|post; }
+inspection=$(inspect "$jid")
+jq -e --arg db "$db" --arg app "$app" '.outcomes[$db]=="running" and .outcomes[$app]=="shut off" and .canResolve' <<<"$inspection"
+jq -nc --arg id "$jid" --arg rev "$(jq -er .revision <<<"$inspection")" '{action:"resolve",jobId:$id,revision:$rev}'|post|jq -e '.resolved'
+echo 'PASS unacknowledged ACPI shutdown timed out, original database instance survived, inspection did not replay commands'
+# Reset the disposable guest and make its next kernel unavailable after review.
+virsh destroy "$db";virsh dumpxml "$db" --inactive|sed 's/ avm_no_agent=1//g' >/run/normal.xml
+virsh define --validate /run/normal.xml;virsh start "$db";virsh start "$app"
+for vm in "$db" "$app";do for n in {1..100};do pingvm "$vm" && break;sleep .3;done;pingvm "$vm";done
+cp /lab/grow-kernel /run/next-maintenance-kernel
+sed 's|/lab/grow-kernel|/run/next-maintenance-kernel|' /run/normal.xml >/run/next.xml
+virsh define --validate /run/next.xml
+plan=$(req|post|jq -er .id)
+mv /run/next-maintenance-kernel /run/withheld-test-kernel
+jid=$(jq -nc --arg p "$plan" '{action:"submit",planId:$p,key:$p}'|post|jq -er .id)
+row=$(waitjob "$jid")
+jq -e --arg db "$db" '.stage==("starting_"+$db) and .state=="recovery_required" and .code=="MAINTENANCE_INTERRUPTED"' <<<"$row"
+inspect "$jid"|jq -e --arg db "$db" --arg app "$app" '.outcomes[$db]=="shut off" and .outcomes[$app]=="shut off" and .canResolve'
+[[ $(virsh domstate "$off") == 'shut off' ]]
+echo 'PASS rejected database start left application off with an inspectable task'
+kill "$eventpid"
+echo MAINTENANCE_EXECUTION_PASS

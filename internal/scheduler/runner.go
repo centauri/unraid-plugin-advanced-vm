@@ -26,15 +26,20 @@ type Runner struct {
 	waiting []member
 	OnSkip  func(Spec, Run)
 
-	Store    *Store
-	Dispatch func(context.Context, Spec, Run) (string, error)
-	Lookup   func(string) (string, error)
-	started  bool
+	NotifyEnabled  func() bool
+	RestoreOutcome func(Spec, string) (time.Time, error)
+	Store          *Store
+	Dispatch       func(context.Context, Spec, Run) (string, error)
+	Lookup         func(string) (string, error)
+	started        bool
 }
 
 func (r *Runner) Tick(ctx context.Context, specs []Spec, now time.Time, paused string) error {
 	if e := Validate(specs); e != nil {
 		return e
+	}
+	if err := r.checkRestoreWatches(specs, now); err != nil {
+		return err
 	}
 	{
 		runs, e := r.Store.Runs(true)
@@ -99,11 +104,11 @@ func (r *Runner) Tick(ctx context.Context, specs []Spec, now time.Time, paused s
 			return e
 		}
 		onTime := r.started && now.Sub(current.Next) < time.Minute
-		grouped := spec.Group != "" && paused == "" && onTime
+		grouped := (spec.Group != "" || spec.IsRestoreTest()) && paused == "" && onTime
 		if grouped {
 			run.Reason = waitingReason
 		}
-		claimed, e := r.Store.Claim(current, next, run)
+		claimed, e := r.Store.Claim(current, next, run, spec)
 		if e != nil {
 			return e
 		}
@@ -111,7 +116,11 @@ func (r *Runner) Tick(ctx context.Context, specs []Spec, now time.Time, paused s
 			continue
 		}
 		if grouped {
-			r.waiting = append(r.waiting, member{spec: spec, run: run, expires: next.Next})
+			expires := next.Next
+			if spec.IsRestoreTest() {
+				expires = run.Due.Add(time.Duration(spec.WindowMinutes) * time.Minute)
+			}
+			r.waiting = append(r.waiting, member{spec: spec, run: run, expires: expires})
 			continue
 		}
 		reason := paused
@@ -140,7 +149,7 @@ func (r *Runner) Tick(ctx context.Context, specs []Spec, now time.Time, paused s
 		if e = r.Store.Finish(run.Key, state, reason, job); e != nil {
 			return e
 		}
-		if state == "skipped" && r.OnSkip != nil {
+		if state == "skipped" && !spec.IsRestoreTest() && r.OnSkip != nil {
 			r.OnSkip(spec, run)
 		}
 	}
@@ -164,9 +173,9 @@ func (r *Runner) dispatchWaiting(ctx context.Context, specs []Spec, now time.Tim
 		spec, exists := current[item.spec.Slot()]
 		reason := paused
 		if !exists || spec.revision() != item.spec.revision() {
-			reason = "The shared backup schedule was changed or removed."
+			reason = "The schedule was changed or removed."
 		} else if !now.Before(item.expires) || now.Before(item.run.Due) {
-			reason = "The shared backup occurrence expired."
+			reason = "The scheduled start window expired."
 		}
 		job, state := "", "skipped"
 		if reason == "" {
@@ -200,7 +209,7 @@ func (r *Runner) dispatchWaiting(ctx context.Context, specs []Spec, now time.Tim
 		if err := r.Store.Finish(item.run.Key, state, reason, job); err != nil {
 			return err
 		}
-		if state == "skipped" && r.OnSkip != nil {
+		if state == "skipped" && !item.spec.IsRestoreTest() && r.OnSkip != nil {
 			r.OnSkip(item.spec, item.run)
 		}
 		if state == "submitted" {

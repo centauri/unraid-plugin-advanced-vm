@@ -130,7 +130,7 @@ func (c *Coordinator) inspectLegacyCheckpoint(ctx context.Context, j model.Job) 
 
 // Display only records whose native entry still matches the plugin ownership record.
 // The mutation preview separately proves both actual disk maps and exclusivity.
-func ManagedCheckpoints(path, id string, c *virt.Client) ([]string, error) {
+func ManagedCheckpoints(path, id string, c *virt.Client) (virt.CheckpointChain, error) {
 	if !vmID.MatchString(id) || path == "" {
 		return nil, nil
 	}
@@ -149,11 +149,7 @@ func ManagedCheckpoints(path, id string, c *virt.Client) ([]string, error) {
 	if _, e = c.ChainCatalogue(chain[0].VM, chain, ""); e != nil {
 		return nil, e
 	}
-	names := make([]string, len(chain))
-	for i, s := range chain {
-		names[i] = s.Name
-	}
-	return names, nil
+	return chain, nil
 }
 
 // Moving the state directory would strand the ownership record needed to retire a layer.

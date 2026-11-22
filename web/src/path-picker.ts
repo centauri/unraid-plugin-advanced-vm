@@ -23,7 +23,9 @@ function closeMenu(menu: HTMLElement) {
 
 // The native attachment reuses an existing .fileTree beside the input. Keep
 // one outside-click handler for the page as VM and settings fields are redrawn.
-document.addEventListener("mousedown", (event) => {
+// Collapse after the browser resolves the clicked control. Hiding an inline
+// tree on mousedown can move Apply out from under the pointer before mouseup.
+document.addEventListener("click", (event) => {
   const target = event.target;
   if (!(target instanceof Element)) return;
   const current = target.closest(".avm-path-control");

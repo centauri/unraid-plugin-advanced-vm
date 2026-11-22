@@ -1,0 +1,14 @@
+{
+  "version": "2026.11.19b",
+  "packageSHA256": "2e6844665075e0cc435aefa3b24f646f0be3294c4ad5822615684d1fdebd9f1d",
+  "simulator": "Separate nested Unraid 7.3.4 kernel, libvirt registry and Btrfs pool",
+  "source": "Existing Linux full backup in UpCloud Object Storage, retrieved over TLS",
+  "scheduledRestoreUTC": "2026-11-19T21:11:28.576824187Z",
+  "sourceGuestCheck": "Guest agent OS identity after isolated boot",
+  "cleanup": "Transient domain and test files removed. Source definition, power state and unrelated sentinel verified.",
+  "overdue": "Missed occurrence using the simulator clock. One warning remained open across a daemon restart.",
+  "recovery": "One native recovery invocation after successful scheduled verification and cleanup. Exact task timestamp matched the schedule and VM protection history.",
+  "notificationDelivery": "Captured at the native notification command inside the simulator. No external delivery channel configured.",
+  "interface": "138 Playwright tests passed, including central create, per-VM edit, status and removal.",
+  "productionGuard": "Production VM definitions, power states, domain IDs and native snapshot catalogue fingerprint matched before and after."
+}

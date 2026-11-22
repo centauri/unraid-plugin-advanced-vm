@@ -1,24 +1,32 @@
 // SPDX-License-Identifier: GPL-2.0-only
+import {hostRecords, recordsReady} from "./host-records";
+import { vmScheduleKinds, vmSchedulerItem, vmSchedules, selectedSchedulerItem, scheduleKey, unavailableSchedule, type SchedulerSelection } from "./schedule-selection";
+import { scheduleRecovery } from "./schedule-recovery";
+import { vmScheduleEditors } from "./vm-schedule-editors";
 import { button, el, field, input } from "./dom";
 import { t } from "./i18n";
 import { sectionMenu, type Section } from "./sections";
 import {
   backupModes,
   scheduleTime,
+  scheduleEditor,
   timingFields,
-  copyScheduleEditor,
 } from "./schedules";
 import type { BackupSchedule, Settings, VM } from "./types";
 
 export function backupScheduler(
   vms: VM[],
   settings: Settings,
-  selection: { key: string; copyVM?: string },
-  save: (next: Settings) => Promise<void>,
+  selection: SchedulerSelection,
+  save: (next: Settings, onSaved?: () => void) => Promise<void>,
   action: (fn: () => Promise<void>) => Promise<void>,
-  openVM: (vm: VM) => void,
+  openVM: (vm: VM, key: string, area?: "Backups" | "Automation") => void,
+  changed: (initial: boolean) => void,
   back: () => void,
 ) {
+  const workspace = hostRecords("Backup scheduler");
+  workspace.root.classList.add("avm-scheduler");
+  workspace.heading.append(button("Back to backup management", back, "avm-link"));
   const schedules = settings.backupSchedules || [];
   const groups = new Map<string, BackupSchedule[]>();
   for (const s of schedules) {
@@ -38,14 +46,7 @@ export function backupScheduler(
       : name + " · " + id;
   }
   async function persist(next: Settings, key: string) {
-    const previous = selection.key;
-    selection.key = key;
-    try {
-      await save(next);
-    } catch (err) {
-      selection.key = previous;
-      throw err;
-    }
+    await save(next, () => { selection.key = key; });
   }
   function editor(group?: string) {
     const members = group ? groups.get(group)! : [];
@@ -59,7 +60,10 @@ export function backupScheduler(
         weekdays: [0, 1, 2, 3, 4, 5, 6],
       },
     );
-    const pane = el("div", "", "avm-hardware");
+    const pane = el("div", "", "avm-schedule-editor");
+    const heading = el("header", "", "avm-device-heading");
+    const memberSummary = el("p");
+    heading.append(el("h3", group || t("New shared schedule")), memberSummary);
     const form = el("section", "", "avm-card");
     const name = input(group || "");
     name.maxLength = 64;
@@ -71,14 +75,14 @@ export function backupScheduler(
     }
     mode.value = draft.capture || "";
     form.append(
-      el("h3", t(group ? "Shared backup schedule" : "New shared schedule")),
+      el("h4", t(group ? "Shared backup schedule" : "Settings")),
       field("Schedule name", name),
       timingFields(draft),
       field("Scheduled capture mode", mode),
     );
-    const targets = el("section", "", "avm-card");
+    const targets = el("section", "", "avm-card avm-schedule-targets");
     targets.append(
-      el("h3", t("Selected VMs")),
+      el("h4", t("Selected VMs")),
       el(
         "p",
         t(
@@ -93,8 +97,7 @@ export function backupScheduler(
       "Replace the individual schedules for the selected VMs",
       replace,
     );
-    const count = el("p");
-    count.setAttribute("aria-live", "polite");
+    memberSummary.setAttribute("aria-live", "polite");
     const submit = button("Save shared schedule", () =>
       action(async () => {
         const title = name.value.trim();
@@ -118,8 +121,13 @@ export function backupScheduler(
           throw Error(
             t("Confirm replacement of the selected individual schedules."),
           );
+        // Keep links made before stable IDs were stored, including across a rename.
+        const id = group ? scheduleKey(members[0]) : "shared:" + Array.from(
+          crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0"),
+        ).join("");
         function updated(vmId: string): BackupSchedule {
           const schedule = { ...draft, vmId, group: title };
+          if (!group || group !== title || draft.groupId) schedule.groupId = id;
           if (mode.value) schedule.capture = mode.value;
           else delete schedule.capture;
           return schedule;
@@ -131,9 +139,22 @@ export function backupScheduler(
         for (const vmId of selected) {
           if (!assigned.has(vmId)) rows.push(updated(vmId));
         }
-        await persist({ ...settings, backupSchedules: rows }, "group:" + title);
+        await persist({ ...settings, backupSchedules: rows }, id);
       }),
     );
+    submit.dataset.navFocus = "save-shared-schedule";
+    const recovery = el("div");
+    function drawRecovery() {
+      recovery.replaceChildren(scheduleRecovery(
+        [...selected].map((id) => ({ label: label(id), vm: vmById.get(id) })),
+        mode.value, settings, () => {
+          mode.value = "";
+          mode.dispatchEvent(new Event("change", { bubbles: true }));
+          mode.focus();
+        },
+      ));
+    }
+    mode.addEventListener("change", drawRecovery);
     function conditions() {
       const ids = [...selected];
       const singles = ids.filter(
@@ -179,7 +200,8 @@ export function backupScheduler(
         );
       reason.textContent = reasons.join("\n");
       consent.hidden = !singles.length;
-      count.textContent = t("Selected VMs") + " · " + ids.length;
+      const sample = ids.slice(0, 3).map(label).join(", ");
+      memberSummary.textContent = [t("Selected VMs") + " · " + ids.length, sample, ids.length > 3 ? "+" + (ids.length - 3) : ""].filter(Boolean).join(" · ");
       submit.disabled =
         !ids.length ||
         !name.value.trim() ||
@@ -217,12 +239,16 @@ export function backupScheduler(
             t("Individual schedule") + " · " + scheduleTime(schedule),
           ),
         );
-      if (vm && !vm.error && members.some((m) => m.vmId === id))
-        row.append(button("Open VM schedule", () => openVM(vm), "avm-link"));
+      if (vm && !vm.error && schedule && members.some(m => m.vmId === id)) {
+        const link = button("Open VM schedule", () => openVM(vm, "schedule:" + scheduleKey(schedule)), "avm-link");
+        link.dataset.navFocus = "schedule-member/" + vm.uuid;
+        row.append(link);
+      }
       check.onchange = () => {
         if (check.checked) selected.add(id);
         else selected.delete(id);
         replace.checked = false;
+        drawRecovery();
         conditions();
       };
       list.append(row);
@@ -230,7 +256,10 @@ export function backupScheduler(
     form.addEventListener("input", conditions);
     form.addEventListener("change", conditions);
     replace.onchange = conditions;
-    targets.append(list, count, reason, consent, submit);
+    targets.append(list);
+    const footer = el("div", "", "avm-schedule-footer");
+    footer.append(reason, consent, submit);
+    drawRecovery();
     if (group) {
       const confirm = el("div");
       const remove = button("Remove shared schedule", () => {
@@ -255,10 +284,10 @@ export function backupScheduler(
           button("Cancel", () => confirm.replaceChildren()),
         );
       });
-      targets.append(remove, confirm);
+      footer.append(remove, confirm);
     }
     conditions();
-    pane.append(form, targets);
+    pane.append(heading, form, targets, footer, recovery);
     return pane;
   }
 
@@ -272,7 +301,7 @@ export function backupScheduler(
   ];
   for (const [name, members] of groups) {
     items.push({
-      key: "group:" + name,
+      key: scheduleKey(members[0]),
       title: name,
       icon: "calendar",
       detail: [
@@ -290,69 +319,94 @@ export function backupScheduler(
       icon: "desktop",
       detail: t("Individual schedule"),
       open: () => {
-        const pane = el("section", "", "avm-card");
-        pane.append(
-          el("h3", label(s.vmId)),
-          el("p", scheduleTime(s)),
-          el("p", t(s.enabled ? "Schedule enabled" : "Schedule disabled")),
-        );
-        if (vm && !vm.error)
-          pane.append(button("Open VM schedule", () => openVM(vm)));
-        else pane.append(el("p", t("VM unavailable")));
+        const pane = el("section");
+        if (vm && !vm.error) {
+          pane.append(el("h3", label(s.vmId)), scheduleEditor(vm, settings, save, action),
+            button("Open VM schedule", () => openVM(vm, "schedule:" + scheduleKey(s))));
+        } else {
+          pane.append(el("h3", label(s.vmId)), el("p", scheduleTime(s)),
+            scheduleRecovery([{ label: label(s.vmId) }], s.capture, settings));
+        }
         return pane;
       },
     });
   }
-  items.push({
-    key: "copies",
-    title: t("Scheduled external copies"),
-    icon: "cloud-upload",
-    open: () => {
+  for (const kind of vmScheduleKinds) {
+    const { section, centralTitle, icon, settings: records } = vmSchedules[kind];
+    function ownerEditor(owner?: string) {
       const pane = el("section"),
         choose = el("select"),
         host = el("div");
       for (const vm of vms.filter((v) => !v.error)) {
-        const spec = settings.copySchedules?.find((s) => s.vmId === vm.uuid);
+        const spec = settings[records]?.find(s => s.vmId === vm.uuid.toLowerCase());
         const option = el(
           "option",
-          vm.name +
+          label(vm.uuid.toLowerCase()) +
             (spec
               ? " · " +
                 (spec.enabled ? scheduleTime(spec) : t("Schedule disabled"))
               : ""),
         );
-        option.value = vm.uuid;
+        option.value = vm.uuid.toLowerCase();
         choose.append(option);
       }
+      const current = owner || selection.owners[section];
+      if (current && !Array.from(choose.options).some(option => option.value === current)) {
+        const missing = el("option", t("VM unavailable") + " · " + current);
+        missing.value = current;
+        missing.disabled = true;
+        choose.append(missing);
+      }
+      if (current) choose.value = current;
+      choose.dataset.navFocus = "scheduler-owner/" + section;
       const draw = () => {
+        selection.owners[section] = choose.value;
         const vm = vmById.get(choose.value);
-        host.replaceChildren(
-          vm
-            ? copyScheduleEditor(vm, settings, save, action)
-            : el("p", t("VM unavailable")),
-        );
+        if (!vm || vm.error) {
+          host.replaceChildren(el("p", t("VM unavailable")));
+          return;
+        }
+        const link = button("Open VM schedule", () => openVM(vm, kind, "Automation"), "avm-link");
+        link.dataset.navFocus = section + "/" + choose.value;
+        host.replaceChildren(link, vmScheduleEditors[kind](vm, settings, save, action));
       };
-      if (selection.copyVM && vmById.has(selection.copyVM))
-        choose.value = selection.copyVM;
       choose.onchange = () => {
-        selection.copyVM = choose.value;
-        draw();
+        selection.owners[section] = choose.value;
+        changed(false);
+        renderMenu();
+        workspace.detail.querySelector<HTMLElement>("[data-nav-focus=" + CSS.escape(choose.dataset.navFocus!) + "]")?.focus({preventScroll:true});
       };
       draw();
       pane.append(field("Virtual machine", choose), host);
       return pane;
-    },
-  });
-  const root = el("section");
-  root.append(
-    button("Back to backup management", back),
-    el("h2", t("Backup scheduler")),
-    sectionMenu(
-      "Backup schedules",
-      items,
-      selection.key,
-      (key) => (selection.key = key),
-    ),
-  );
-  return root;
+    }
+    const stored = settings[records] || [];
+    const ownerKey = (id: string) => section + ":" + id.toLowerCase();
+    items.push({
+      key: section, title: t(centralTitle), icon,
+      // The category opens the same editor as its first or last selected VM.
+      resolveKey: () => ownerKey(selection.owners[section] || vms.find(vm => !vm.error)?.uuid || ""),
+      open: () => ownerEditor(),
+    });
+    for (const policy of stored) {
+      items.push({
+        key: ownerKey(policy.vmId), title: label(policy.vmId), icon, child:true,
+        detail: t(vmSchedules[kind].title) + " · " + (policy.enabled ? scheduleTime(policy) : t("Schedule disabled")),
+        open: () => ownerEditor(policy.vmId),
+      });
+    }
+  }
+  if (!items.some(item => item.key === selection.key))
+    items.unshift(unavailableSchedule(selection.key));
+  function renderMenu() {
+    const key = selectedSchedulerItem(selection);
+    const pane = sectionMenu("Backup schedules", items, items.some(item => item.key === key) ? key : selection.key, (key, initial) => {
+      selection.key = vmSchedulerItem(key)?.section || key;
+      changed(initial);
+    }, false, workspace.rail);
+    workspace.detail.replaceChildren(pane);
+  }
+  renderMenu();
+  recordsReady(workspace.root);
+  return workspace.root;
 }

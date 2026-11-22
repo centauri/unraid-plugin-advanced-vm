@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unraid-advanced-vm/internal/transfer"
 
 	"unraid-advanced-vm/internal/backupcopy"
 	"unraid-advanced-vm/internal/model"
@@ -73,6 +74,38 @@ func (c *Coordinator) cloudSource(ctx context.Context, ch model.Change) (*cloudS
 	}
 	success = true
 	return &cloudSource{t, s, d, a, fw, required}, nil
+}
+
+// Discover from the selected external repository even if the local backup has expired.
+func (c *Coordinator) LatestRestoreSet(ctx context.Context, destination, vm string, now time.Time, maxDays int) (string, error) {
+	t, s, err := c.externalTarget(destination)
+	if err != nil {
+		return "", err
+	}
+	defer s.Close()
+	if t.Kind != "s3" || !vmID.MatchString(vm) || maxDays < 1 || maxDays > 365 {
+		return "", errors.New("Invalid scheduled restore source.")
+	}
+	ids, err := s.ListSets(ctx)
+	if err != nil {
+		return "", err
+	}
+	var best Intent
+	cutoff := now.Add(-time.Duration(maxDays) * 24 * time.Hour)
+	for _, id := range ids {
+		desc, state, err := externalDescribe(ctx, s, id)
+		if err != nil {
+			return "", err
+		}
+		m := desc.Manifest.Intent
+		if state == "completed" && m.Mode == "stopped-full" && strings.EqualFold(m.VMID, vm) && !m.Created.After(now) && !m.Created.Before(cutoff) && (m.Created.After(best.Created) || m.Created.Equal(best.Created) && m.ID > best.ID) {
+			best = m
+		}
+	}
+	if best.ID == "" {
+		return "", errors.New("No completed full backup for this VM falls within the selected age limit at this destination.")
+	}
+	return best.ID, nil
 }
 
 func cloudDirectory(id string) string { return "cloud-test-" + id }
@@ -179,6 +212,9 @@ func (c *Coordinator) runCloudTest(ctx context.Context, p model.Plan, cp func(st
 	if e = r.space(src.required); e != nil {
 		return "", "", cloudTestFailure{e}
 	}
+	meter := transfer.From(ctx)
+	total := artifactOffset(src.transport.Manifest, len(src.transport.Manifest.Artifacts))
+	meter.Phase("download", total)
 	if e = cp("cloud_test_download"); e != nil {
 		return "", "", e
 	}
@@ -269,11 +305,14 @@ func (c *Coordinator) runCloudTest(ctx context.Context, p model.Plan, cp func(st
 		if e != nil || got != src.transport.Manifest.Checksums[src.transport.Manifest.Artifacts[i].Name] {
 			return "", "", errors.New("Downloaded restore artifact failed checksum verification.")
 		}
+		meter.Verified(a.Bytes)
 	}
 	fresh, state, e := externalDescribe(ctx, src.store, p.Change.Target)
 	if e != nil || state != "completed" || digestBytes(string(transportBytes(fresh))) != p.Before["transport"] {
 		return "", "", errors.New("Cloud backup changed during verification.")
 	}
+	meter.Phase("guest-check", total)
+	meter.Mark(total)
 	if e = cp("cloud_test_boot"); e != nil {
 		return "", "", e
 	}

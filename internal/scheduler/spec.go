@@ -14,41 +14,70 @@ import (
 )
 
 type Spec struct {
-	Destination string `json:"destination,omitempty"`
-	Group       string `json:"group,omitempty"`
-	Keep        int    `json:"keep,omitempty"`
-	Capture     string `json:"capture,omitempty"`
-	VMID        string `json:"vmId"`
-	Enabled     bool   `json:"enabled"`
-	Time        string `json:"time"`
-	Timezone    string `json:"timezone"`
-	Weekdays    []int  `json:"weekdays"`
+	WindowMinutes int    `json:"windowMinutes,omitempty"`
+	MaxAgeDays    int    `json:"maxAgeDays,omitempty"`
+	Check         string `json:"check,omitempty"`
+	Destination   string `json:"destination,omitempty"`
+	GroupID       string `json:"groupId,omitempty"`
+	Group         string `json:"group,omitempty"`
+	Keep          int    `json:"keep,omitempty"`
+	Capture       string `json:"capture,omitempty"`
+	VMID          string `json:"vmId"`
+	Enabled       bool   `json:"enabled"`
+	Time          string `json:"time"`
+	Timezone      string `json:"timezone"`
+	Weekdays      []int  `json:"weekdays"`
+}
+
+var sharedScheduleID = regexp.MustCompile(`^shared:[0-9a-f]{32}$`)
+
+func validGroupName(name string) bool {
+	return name != "" && strings.TrimSpace(name) == name && utf8.RuneCountInString(name) <= 64 && strings.IndexFunc(name, unicode.IsControl) < 0
 }
 
 func Validate(specs []Spec) error {
-	if len(specs) > 300 {
-		return errors.New("at most 300 schedules are supported")
+	if len(specs) > 400 {
+		return errors.New("at most 400 schedules are supported")
 	}
 	seen := map[string]bool{}
 	groups := map[string]Spec{}
+	identities := map[string]string{}
 	for _, s := range specs {
 		if !regexp.MustCompile(`^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$`).MatchString(s.VMID) || seen[s.Slot()] {
 			return errors.New("each schedule type requires a unique VM UUID")
 		}
 		seen[s.Slot()] = true
-		if s.IsCopy() {
+		if s.IsRestoreTest() {
+			if s.WindowMinutes < 1 || s.WindowMinutes > 720 || s.MaxAgeDays < 1 || s.MaxAgeDays > 365 || (s.Check != "" && s.Check != "windows-secure") {
+				return errors.New("Select a restore window of 1 to 720 minutes, a backup age of 1 to 365 days and a supported guest check.")
+			}
+		} else if s.WindowMinutes != 0 || s.MaxAgeDays != 0 || s.Check != "" {
+			return errors.New("Unexpected restore test settings.")
+		}
+		if s.IsCopy() || s.IsRestoreTest() {
 			if s.Destination == "" || len(s.Destination) > 100 || strings.IndexFunc(s.Destination, unicode.IsControl) >= 0 || s.Group != "" {
 				return errors.New("Select a destination for the individual copy schedule.")
 			}
 		} else if s.Destination != "" {
 			return errors.New("Unexpected destination on a capture schedule.")
 		}
+		if s.GroupID != "" && (s.Group == "" || !(sharedScheduleID.MatchString(s.GroupID) || (strings.HasPrefix(s.GroupID, "group:") && validGroupName(strings.TrimPrefix(s.GroupID, "group:"))))) {
+			return errors.New("invalid shared backup schedule ID")
+		}
 		if s.Group != "" {
-			if s.IsSnapshot() || strings.TrimSpace(s.Group) != s.Group || utf8.RuneCountInString(s.Group) > 64 || strings.IndexFunc(s.Group, unicode.IsControl) >= 0 {
+			if s.IsSnapshot() || !validGroupName(s.Group) {
 				return errors.New("invalid shared backup schedule name")
 			}
+			id := s.GroupID
+			if id == "" {
+				id = "group:" + s.Group
+			}
+			if name, ok := identities[id]; ok && name != s.Group {
+				return errors.New("each shared backup schedule requires a unique ID")
+			}
+			identities[id] = s.Group
 			key := strings.ToLower(s.Group)
-			if first, ok := groups[key]; ok && (first.Group != s.Group || first.Time != s.Time || first.Timezone != s.Timezone || first.Enabled != s.Enabled || first.Capture != s.Capture || !slices.Equal(first.Weekdays, s.Weekdays)) {
+			if first, ok := groups[key]; ok && (first.Group != s.Group || first.GroupID != s.GroupID || first.Time != s.Time || first.Timezone != s.Timezone || first.Enabled != s.Enabled || first.Capture != s.Capture || !slices.Equal(first.Weekdays, s.Weekdays)) {
 				return errors.New("members of a shared backup schedule must use the same settings")
 			}
 			groups[key] = s
@@ -89,6 +118,9 @@ func (s Spec) revision() string {
 	rev := model.Revision(s.VMID, s.Time, s.Timezone, strconv.FormatBool(s.Enabled), fmtDays(s.Weekdays))
 	if s.Group != "" {
 		rev = model.Revision(rev, "group", s.Group)
+	}
+	if s.IsRestoreTest() {
+		rev = model.Revision(rev, s.Check, s.Destination, strconv.Itoa(s.WindowMinutes), strconv.Itoa(s.MaxAgeDays))
 	}
 	if s.IsCopy() {
 		rev = model.Revision(rev, s.Destination)
@@ -177,6 +209,8 @@ func (s Spec) Change() (model.Change, error) {
 	switch s.Capture {
 	case "":
 		return ch, nil
+	case "restore-external":
+		return model.Change{VMID: s.VMID, Kind: "restore.external-test", Mode: "external", Value: s.Destination, Extra: s.Check}, nil
 	case "copy-external", "copy-remote":
 		return model.Change{VMID: s.VMID, Kind: "backup.copy", Mode: strings.TrimPrefix(s.Capture, "copy-"), Value: s.Destination}, nil
 	case "snapshot":
@@ -198,9 +232,13 @@ func (s Spec) Change() (model.Change, error) {
 	return ch, nil
 }
 
-func (s Spec) IsSnapshot() bool { return s.Capture == "snapshot" }
-func (s Spec) IsCopy() bool     { return s.Capture == "copy-external" || s.Capture == "copy-remote" }
+func (s Spec) IsSnapshot() bool    { return s.Capture == "snapshot" }
+func (s Spec) IsCopy() bool        { return s.Capture == "copy-external" || s.Capture == "copy-remote" }
+func (s Spec) IsRestoreTest() bool { return s.Capture == "restore-external" }
 func (s Spec) Slot() string {
+	if s.IsRestoreTest() {
+		return "restore:" + s.VMID
+	}
 	if s.IsCopy() {
 		return "copy:" + s.VMID
 	}

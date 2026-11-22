@@ -1,0 +1,29 @@
+{
+  "version": "2026.11.19d",
+  "packageSHA256": "c7f9f6a0f68fa9e62268eab1034b0eba630d2b57d45208cde3b28073bada3f3b",
+  "simulator": "Nested Unraid kernel, isolated Btrfs test pool, loopback HTTPS S3 fixture, no virtual network adapter or default route. The test installed the checksummed package and used its daemon settings, preview and task APIs.",
+  "preview": {
+    "persistedLimit": 1,
+    "candidatesBeforeCopy": 1,
+    "candidatePayloadBytes": 17,
+    "unsavedLimit": 3,
+    "candidatesWithDraft": 0
+  },
+  "automaticCleanup": {
+    "trigger": "A verified outgoing copy with automatic cleanup enabled",
+    "olderSetsRetired": 2,
+    "remainingSets": 3,
+    "retained": [
+      "Verified replacement",
+      "Independent copy of another VM",
+      "Incomplete set"
+    ],
+    "validation": "The paginated inventory contained no objects under either retired set. An ignored If-Match, denied DeleteObject permission and enabled bucket versioning each deferred cleanup and preserved the old copy."
+  },
+  "regressionTests": {
+    "go": "make test passed, including race detection, vet, journal verification timestamp after acknowledgement, and 19 retention workflow scenarios.",
+    "web": "139 Chromium tests passed. The central and per-VM catalogues open the appropriate preview. Settings accept a proposed retention count without saving or deleting data.",
+    "package": "The installed simulator package verified against its SHA-256 manifest. Packaged JavaScript and both locale catalogues matched the tested files."
+  },
+  "isolation": "The simulator powered down and its scratch storage was removed. A read-only comparison matched all registered VM identities, saved configurations, power states, running domain IDs and the protected VM's native snapshot catalogue. No request was sent to the production S3 bucket and no beta was installed on the production host."
+}

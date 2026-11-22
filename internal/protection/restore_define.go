@@ -30,7 +30,7 @@ func (c *Coordinator) available(ctx context.Context, id, name string) error {
 }
 func (c *Coordinator) prepared(ctx context.Context, ch model.Change) (preparedRestore, error) {
 	out := preparedRestore{}
-	if ch.Kind != "restore.define" || (ch.Mode != "isolated-validation" && ch.Mode != originalIdentity) || !setID.MatchString(ch.Target) || !vmID.MatchString(ch.VMID) || ch.Value != "" || ch.Extra != "" || ch.Format != "" || c.RestoreDirectory == nil || c.RestoreDirectory() == "" {
+	if ch.Kind != "restore.define" || (ch.Mode != "isolated-validation" && ch.Mode != originalIdentity) || !setID.MatchString(ch.Target) || !vmID.MatchString(ch.VMID) || ch.Value != "" || (ch.Extra != "" && (ch.Mode != originalIdentity || ch.Extra != retiredSource)) || ch.Format != "" || c.RestoreDirectory == nil || c.RestoreDirectory() == "" {
 		return out, errors.New("invalid recovery definition request")
 	}
 	dst, identity, _, e := c.destination(c.RestoreDirectory())

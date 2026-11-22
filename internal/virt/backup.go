@@ -41,6 +41,10 @@ func BackupDefinition(raw string) (XMLDomain, string, string, error) {
 	if e != nil {
 		return x, "", "", e
 	}
+	return backupDefinition(raw, x)
+}
+
+func backupDefinition(raw string, x XMLDomain) (XMLDomain, string, string, error) {
 	fail := func(reason string) (XMLDomain, string, string, error) {
 		return x, "", "", errors.New("unsupported backup dependency: " + reason)
 	}

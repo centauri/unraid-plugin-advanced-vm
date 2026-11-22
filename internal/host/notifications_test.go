@@ -103,3 +103,14 @@ func TestNativeNoticeStorageReadOnly(t *testing.T) {
 		t.Fatal("native archive is unavailable", e)
 	}
 }
+
+func TestScheduledRestoreUsesIncidentNotifications(t *testing.T) {
+	j := model.Job{ID: strings.Repeat("b", 32), Key: "schedule:restore:vm:2026-11-19", State: "succeeded", Plan: model.Plan{Change: model.Change{Kind: "restore.external-test"}}}
+	if _, ok := TaskNotice(j); ok {
+		t.Fatal("duplicate generic restore success notification")
+	}
+	j.State = "recovery_required"
+	if n, ok := TaskNotice(j); !ok || n.Severity != "alert" {
+		t.Fatal("cleanup recovery must remain visible")
+	}
+}

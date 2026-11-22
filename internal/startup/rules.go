@@ -132,7 +132,9 @@ type Blocked struct{ Message string }
 
 func (b *Blocked) Error() string                      { return b.Message }
 func (b *Blocked) ConfirmedFailure() (string, string) { return "STARTUP_BLOCKED", b.Message }
-func probe(ctx context.Context, d Domain, id string, r Rule) bool {
+
+// Probe checks the currently observed readiness once, within the caller's deadline.
+func Probe(ctx context.Context, d Domain, id string, r Rule) bool {
 	state, e := d.State(ctx, id)
 	if e != nil || state != "running" {
 		return false
@@ -179,7 +181,7 @@ func (r Rules) Run(ctx context.Context, order []string, d Domain, cp func(string
 			why := failed[dep]
 			if why == "" {
 				p, stop := context.WithTimeout(ctx, 3*time.Second)
-				ok := probe(p, d, dep, r[dep])
+				ok := Probe(p, d, dep, r[dep])
 				stop()
 				if !ok {
 					why = "dependency lost readiness: " + dep
@@ -216,21 +218,7 @@ func (r Rules) Run(ctx context.Context, order []string, d Domain, cp func(string
 		if e = cp("waiting_" + id); e != nil {
 			return e
 		}
-		wait, stop := context.WithTimeout(ctx, time.Duration(rule.Timeout)*time.Second)
-		ok := false
-		for wait.Err() == nil {
-			attempt, cancel := context.WithTimeout(wait, 3*time.Second)
-			ok = probe(attempt, d, id, rule)
-			cancel()
-			if ok {
-				break
-			}
-			select {
-			case <-wait.Done():
-			case <-time.After(time.Second):
-			}
-		}
-		stop()
+		ok := WaitReady(ctx, d, id, rule)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -243,4 +231,25 @@ func (r Rules) Run(ctx context.Context, order []string, d Domain, cp func(string
 		return &Blocked{"Startup blocked: " + strings.Join(reasons, "; ")}
 	}
 	return nil
+}
+
+// WaitReady requires a running domain and its configured guest-level check
+// within one shared deadline for all attempts.
+func WaitReady(ctx context.Context, d Domain, id string, rule Rule) bool {
+	wait, stop := context.WithTimeout(ctx, time.Duration(rule.Timeout)*time.Second)
+	defer stop()
+	ok := false
+	for wait.Err() == nil {
+		attempt, cancel := context.WithTimeout(wait, 3*time.Second)
+		ok = Probe(attempt, d, id, rule)
+		cancel()
+		if ok {
+			break
+		}
+		select {
+		case <-wait.Done():
+		case <-time.After(time.Second):
+		}
+	}
+	return ok
 }

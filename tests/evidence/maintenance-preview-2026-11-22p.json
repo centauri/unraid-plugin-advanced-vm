@@ -1,0 +1,34 @@
+{
+  "version": "2026.11.22p",
+  "sha256": "16ebf03f92a402512a88f286b7f1e0287054667878a98c10eb5495d3c676f2f3",
+  "environment": "Isolated Unraid 7.3.4 kernel, private libvirt registry and Btrfs test pool. Chromium used the packaged WebGUI assets and the simulator daemon through a serial read bridge.",
+  "selected": [
+    "Database",
+    "API",
+    "Worker",
+    "Archive"
+  ],
+  "savedChange": "Only Database had its maximum vCPU count changed in the saved definition. Effective live-only CPU feature expansion was excluded.",
+  "confirmed": {
+    "shutdown": [
+      "Worker",
+      "API",
+      "Database"
+    ],
+    "restart": [
+      "Database",
+      "API",
+      "Worker"
+    ],
+    "mobile": 390,
+    "desktop": 1366,
+    "unchangedSelection": true,
+    "missingAgentChannelDetected": true,
+    "pausedDetected": true,
+    "posts": 0
+  },
+  "outsideSelection": "Both unselected running consumers were named as blockers.",
+  "initiallyOff": "Archive stayed off.",
+  "isolation": "VM power states and instance IDs, settings digest and empty task journal matched after the checks. Temporary simulator guests and storage were removed.",
+  "additionalCoverage": "Browser fixture checked a three-level chain, unavailable journal, removed VM and unrelated running guest. Journal test checked multi-VM locks behind 510 newer terminal tasks, recovery locks and their release."
+}

@@ -41,7 +41,11 @@ func TestNativeStoppedBackupInspection(t *testing.T) {
 		t.Skip("explicit native read-only test not requested")
 	}
 	c := &Client{Runner: ExecRunner{}}
-	source, e := c.CaptureStopped(context.Background(), "439e0ed4-969b-b788-c4fc-dbab8fe425cf")
+	vm := os.Getenv("AVM_TEST_BACKUP_VM")
+	if !ValidUUID(vm) {
+		t.Fatal("Set AVM_TEST_BACKUP_VM to the designated stopped fixture UUID")
+	}
+	source, e := c.CaptureStopped(context.Background(), vm)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -87,5 +91,33 @@ func TestRestoredPoolFirmwareCanBeBackedUpAgain(t *testing.T) {
 	raw := strings.Replace(backupXML, "</os>", firmware+"</os>", 1)
 	if _, loader, nvram, e := BackupDefinition(raw); e != nil || loader == "" || nvram == "" {
 		t.Fatal(loader, nvram, e)
+	}
+}
+
+func TestScheduleBackupProfile(t *testing.T) {
+	withDevice := func(element string) string {
+		return strings.Replace(backupXML, "</disk>", element+"</disk>", 1)
+	}
+	for _, tc := range []struct {
+		name                            string
+		xml                             string
+		full, live, incremental, liveVM bool
+	}{
+		{"standalone QCOW2", backupXML, true, true, true, true},
+		{"empty backing terminator", withDevice("<backingStore/>"), true, true, true, true},
+		{"RAW", strings.Replace(backupXML, "qcow2", "raw", 1), true, true, false, true},
+		{"layered QCOW2", withDevice(`<backingStore type="file"><format type="raw"/><source file="/mnt/pool/base.raw"/></backingStore>`), false, true, false, false},
+		{"passthrough", strings.Replace(backupXML, "</devices>", "<hostdev/></devices>", 1), false, false, false, false},
+		{"UEFI state", strings.Replace(backupXML, "</os>", `<loader readonly="yes" type="pflash">/usr/share/qemu/OVMF_CODE.fd</loader><nvram>/mnt/pool/vars.fd</nvram></os>`, 1), true, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := scheduleBackupProfile(tc.xml)
+			if p == nil || p.Full != tc.full || p.Live != tc.live || p.Incremental != tc.incremental || p.LiveVM != tc.liveVM {
+				t.Fatalf("unexpected projection: %+v", p)
+			}
+		})
+	}
+	if scheduleBackupProfile("<domain") != nil {
+		t.Fatal("malformed XML received a recovery projection")
 	}
 }

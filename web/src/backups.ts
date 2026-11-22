@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
+import {hostRecords, recordsReady} from "./host-records";
+import {componentFacts, componentSettings} from "./component-settings";
+import { watchTransfers } from './transfer-progress';
 import { backupFiles } from "./backup-files";
 import { incrementalCreator, incrementalDetail } from "./incremental-backups";
 import { externalBackups } from "./external-backups";
+import { vmScheduleItem, unavailableSchedule } from "./schedule-selection";
 import { backupCenter, type BackupFilter } from "./backup-center";
 import { reviewed } from "./provisioning";
 import { protectionForm } from "./protection";
@@ -378,17 +382,9 @@ function backupPanel(
   );
   heading.append(
     el("h3", set.vmName || set.id),
-    el(
-      "p",
-      [
-        statusLabel(set),
-        mode,
-        set.created && new Date(set.created).toLocaleString(),
-      ]
-        .filter(Boolean)
-        .join(" · "),
-    ),
-    el("p", t("Set ID") + " · " + set.id),
+    componentFacts([["Status", statusLabel(set)], ["Type", mode],
+      ["Created", set.created ? new Date(set.created).toLocaleString() : undefined]]),
+    el("p", t("Set ID") + " · " + set.id, "avm-record-id"),
   );
   const details = el("details");
   details.append(el("summary", t("Backup contents and verification")));
@@ -439,7 +435,7 @@ function backupPanel(
   details.append(rows);
   heading.append(details);
   panel.append(heading);
-  const actions = el("div", "", "avm-hardware");
+  const actions: HTMLElement[] = [];
   const complete = set.status === "completed" && !!set.vmId;
   const baseReason = !complete
     ? "Restore requires a completed set with a known VM UUID."
@@ -468,7 +464,7 @@ function backupPanel(
         : baseReason
       : isolatedReason;
     if (reason) {
-      actions.append(blockedAction(label, reason));
+      actions.push(blockedAction(label, reason));
       continue;
     }
     const card = el("section", "", "avm-card");
@@ -485,6 +481,9 @@ function backupPanel(
         ),
       ),
     );
+    if (original && !sourceVM) {
+      card.append(el("p", t("On a replacement host, test an isolated copy first. Confirm the original host cannot start this VM before registering its UUID in Tasks."), "avm-guidance"));
+    }
     if (original && sourceVM) {
       if (sourceVM.state !== "shut off")
         card.append(
@@ -594,9 +593,9 @@ function backupPanel(
       }
       card.append(validation);
     }
-    actions.append(card);
+    actions.push(card);
   }
-  actions.append(
+  actions.push(
     externalCopyPanel(set, settings, directory, jobs, submitted),
     backupFiles(set, settings, jobs, directory),
     cleanupPanel(set),
@@ -609,7 +608,8 @@ function backupPanel(
             : "Integrity checking requires a completed set with a known VM UUID.",
         ),
   );
-  panel.append(actions);
+  panel.classList.add("avm-component-page");
+  panel.append(componentSettings(actions, actions[0], "actions"));
   return panel;
 }
 
@@ -621,13 +621,16 @@ export function backupView(
   actions: {
     policy: (vm: VM) => HTMLElement;
     schedule: (vm: VM) => HTMLElement;
+    selectionChanged: (replace: boolean) => void;
     switchView: (vm: VM, key: string) => void;
     openScheduler: () => void;
+    openSettings: (section: string) => void;
     openTask:(vm:VM,id:string)=>void;
   },
   jobs: Job[],
   filter: BackupFilter,
   vm?: VM,
+  navigationSlot?: HTMLElement,
 ) {
   let sets: BackupSet[] = [];
   let directory = "";
@@ -709,7 +712,7 @@ export function backupView(
         open: () => actions.policy(vm),
       },
       {
-        key: "schedule",
+        key: vmScheduleItem(settings, vm.uuid),
         title: t("Backup schedule"),
         icon: "calendar",
         open: () => actions.schedule(vm),
@@ -722,6 +725,7 @@ export function backupView(
       const link = button("Open VM backups", () =>
         actions.switchView(owner, key),
       );
+      link.dataset.navFocus = "vm-backup/" + owner.uuid + "/" + key;
       const header = panel.querySelector("header") || panel;
       if (header === panel) panel.prepend(link);
       else header.append(link);
@@ -736,11 +740,11 @@ export function backupView(
     }
     return panel;
   }
-  function sections(): Section[] {
+  function filteredSets() {
     const id = vm?.uuid.toLowerCase() || filter.vmId;
     const text = vm ? "" : filter.query.trim().toLowerCase();
     const owners = new Map(vms.map((v) => [v.uuid.toLowerCase(), v]));
-    const visible = sets.filter((set) => {
+    return sets.filter((set) => {
       const owner = set.vmId?.toLowerCase();
       return (
         (!id || owner === id) &&
@@ -754,6 +758,12 @@ export function backupView(
           ].some((value) => value?.toLowerCase().includes(text)))
       );
     });
+  }
+  function sections(): Section[] {
+    const id = vm?.uuid.toLowerCase() || filter.vmId;
+    const text = vm ? "" : filter.query.trim();
+    const owners = new Map(vms.map(v => [v.uuid.toLowerCase(), v]));
+    const visible = filteredSets();
     const entries: Section[] = visible.map((set) => {
       const key = "set:" + set.id;
       const date = set.created ? new Date(set.created).toLocaleString() : "";
@@ -800,6 +810,8 @@ export function backupView(
     }
     center?.showEmpty(configured && !visible.length && !!(text || id));
     const target = vm || owners.get(id);
+    // Resolve unqualified links from earlier versions and the coverage table.
+    if (target && selection.key === "schedule") selection.key = vmScheduleItem(settings, target.uuid);
     if (target && !target.error) {
       for (const item of vmTools(target)) {
         entries.push({
@@ -808,20 +820,41 @@ export function backupView(
         });
       }
     }
+    if (selection.key.startsWith("schedule:") && !entries.some(s => s.key === selection.key))
+      entries.unshift(unavailableSchedule(selection.key, target ? {settings, vmId:target.uuid} : undefined));
+    const pinned = /^external:(set|chain):([a-f0-9]{32}):([a-f0-9]{32})$/.exec(selection.key);
+    if (pinned) {
+      entries.push({key:selection.key,title:t("Selected external backup"),detail:pinned[3],icon:"cloud",
+        open:() => id ? externalBackups(settings,id,submitted,{targetId:pinned[2],setId:pinned[3],chain:pinned[1]==="chain"})
+          : blockedAction("Selected backup unavailable", "Select the source VM to view this external copy.")});
+    }
     entries.push({
       key: "external",
       title: t("External backup copies"),
       icon: "cloud",
-      open: () =>
-        externalBackups(
-          settings,
-          vm?.uuid || filter.vmId || undefined,
-          submitted,
-        ),
+      open: () => {
+        const panel = externalBackups(settings, vm?.uuid || filter.vmId || undefined, submitted);
+        if (!vm && vms.length === 0) {
+          const guide = el("section", "", "avm-guidance");
+          const steps = el("ol");
+          steps.append(
+            el("li", t("Select local operation, backup and restore directories on mounted pools.")),
+            el("li", t("Add the original external destination and its credentials. Encrypted copies require the original recovery key.")),
+            el("li", t("Retrieve a stopped full backup below. Open the local set and select Restore with original UUID.")),
+            el("li", t("Prevent the source host from starting the VM. Open the staging task to review registration, then check hardware and networks before starting the recovered VM.")),
+          );
+          guide.append(el("h3", t("Recover on a replacement host")), steps,
+            button("Open storage settings", () => actions.openSettings("Storage")),
+            button("Open destination settings", () => actions.openSettings("External backup destinations")));
+          panel.prepend(guide);
+        }
+        return panel;
+      },
     });
     return entries;
   }
-  return recoveryMenu(
+  const workspace = vm ? undefined : hostRecords("Backup management");
+  const menu = recoveryMenu(
     "Backup sets",
     "Refresh backup sets",
     "Reading backup manifests",
@@ -874,16 +907,32 @@ export function backupView(
         vms,
         settings,
         filter,
-        (key) => {
-          selection.key = key;
-          redraw();
+        (key, replace) => {
+          // Typing a broader search or clearing a VM filter keeps the open set
+          // if it is still one of the visible results.
+          if (key || !filteredSets().some(set => "set:" + set.id === selection.key)) selection.key = key;
+          redraw(replace, true);
         },
         actions.openScheduler, actions.openTask, vm,
       );
-      if(vm) center.root.prepend(button("Open in backup management",()=>actions.switchView(vm,selection.key)));
+      if (vm) {
+        const link = button("Open in backup management", () => actions.switchView(vm, selection.key));
+        link.dataset.navFocus = "backup-center/" + vm.uuid;
+        center.root.prepend(link);
+      }
+      if (workspace) {
+        workspace.heading.append(center.root);
+        workspace.root.append(center.coverage);
+        return el("div");
+      }
       return center.root;
     },
+    actions.selectionChanged, 0, workspace?.rail || navigationSlot,
+    () => recordsReady(workspace?.root || navigationSlot?.closest<HTMLElement>(".avm-vm-backups") || undefined),
   );
+  if (!workspace) return menu;
+  workspace.detail.append(menu);
+  return workspace.root;
 }
 
 function externalCopyPanel(
@@ -903,6 +952,7 @@ function externalCopyPanel(
       ),
     ),
   );
+  if (set.vmId && settings.backupTargets?.some(d => d.kind === 's3')) root.append(watchTransfers(set.vmId,set.id));
   const copies = jobs
     .filter(
       (j) =>
@@ -983,7 +1033,7 @@ function externalCopyPanel(
     el(
       "p",
       t(
-        "For another Unraid host, enable receiving copies and authorize the restricted SSH key. NAS and S3 destinations are configured in External backup destinations. Remote copies are not automatically deleted.",
+        "For another Unraid host, enable receiving copies and authorize the restricted SSH key. NAS and S3 destinations are configured in External backup destinations. S3 retention can be configured per destination.",
       ),
     ),
   );
@@ -1003,6 +1053,7 @@ function externalCopyPanel(
       [
         host.value,
         p.before.destination,
+        ...(p.before.autoPruneKeep ? [t("Automatic cleanup after verification") + " · " + t("Copies to keep per VM") + " · " + p.before.autoPruneKeep] : []),
         t("No VM is changed. No existing backup is overwritten."),
       ].join(" · "),
     !reason,

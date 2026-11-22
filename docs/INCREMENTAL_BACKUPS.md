@@ -12,7 +12,7 @@ Installed beta **2026.11.17o** adds reviewed capture, schedules, a shared centra
 
 Only a running persistent VM with supported exclusive file-backed **QCOW2 writable disks**, matching active/saved disk mappings and a verified empty snapshot inventory is admitted. Existing native and plugin snapshots are preserved and block incremental capture. RAW, shared/external backing arrangements and unknown checkpoints are rejected. Filesystem consistency requires a responding, thawed guest agent and the existing independent thaw watchdog. There is no silent downgrade to crash consistency.
 
-These are **disk-only points**: guest memory, UEFI variables and TPM state are not synchronized. Reconstructed sets inherit existing live-disk restore restrictions (currently isolated supported BIOS guests); they are not complete UEFI/TPM replacement recovery sets. Windows/BitLocker incremental boot qualification has not been performed. Use complete stopped backups for that recovery requirement.
+These are **disk-only points**: guest memory, UEFI variables and TPM state are not synchronized. Reconstructed sets inherit existing live-disk restore restrictions (currently isolated supported BIOS guests); they are not complete UEFI/TPM replacement recovery sets. Guest boot and file-state checks passed for the disposable Linux BIOS fixture and a Windows 10 build 19044 BIOS/Q35 fixture. See the [guest boot qualification](BACKUP_QUALIFICATION.md). A TPM-bound Windows system requires a complete stopped backup for synchronized recovery.
 
 ## Chain durability and retention
 
@@ -24,7 +24,7 @@ A checkpoint is not itself a completed backup. Missing/unusable tracking state r
 
 A failed or interrupted capture is retained as incomplete, requires task inspection and is never replayed automatically. Its owned export is ended only after verifying ownership. Inspection observes the point, checkpoint, active domain job and thaw status. A fresh manual review may continue from the last completed point. Automatic continuation stays blocked while incomplete points remain; acknowledgement of a task is not deletion of that point or automatic resumption. Local p provides a separate whole-chain retirement workflow; incomplete capture cleanup remains manual inspection work.
 
-Reconstruction and verification currently require full-image scratch space and full pool reads/writes. Incrementals reduce capture transfer and retained artifact bytes, **not** all pool I/O. External copies use the reconstructed standalone set; direct remote dependent chains are not supported.
+Reconstruction and verification currently require full-image scratch space and full pool reads/writes. Incrementals reduce capture transfer and retained artifact bytes, **not** all pool I/O. Standalone copies use the reconstructed set. Local beta 2026.11.21a also offers direct dependent transport to NAS and S3.
 
 ## Data format and implementation
 
@@ -40,7 +40,7 @@ Version 2 points validate the entire base-to-target chain, exact dependency hash
 - Native isolated Unraid 7.3.4 kernel, QEMU 10.2.3 and libvirt 12.2.0: two 16 MiB QCOW2 disks, full plus two incremental boundaries, 128 KiB dirty per disk including 64 KiB zeros. Each delta is 65,953 bytes. Reconstructed SHA-256 matches a separate full read of the same boundary.
 - A nested QEMU stop/start between points preserves tracking. An interrupted stream cannot publish. The complete coordinator and job engine create a full base, incremental child and independently verified full set. Injected failure after boundary creation leaves an incomplete point, ends the owned export and blocks scheduling. A reviewed manual continuation succeeds. Removing its tracking checkpoint blocks another capture but still allows reconstruction from stored artifacts.
 - Browser tests exercise both backup views, exact-point navigation, parent selection, live snapshot explanations, review invalidation and explicit reconstruction submission. Shared schedule modes use the existing scheduler and per-VM visibility.
-- The owner's PLSNL 01 MPOS VM, disk chain, native snapshot and settings match the baseline after lab cleanup. The production host was not rebooted.
+- The owner's production Windows VM, disk chain, native snapshot and settings match the baseline after lab cleanup. The production host was not rebooted.
 
 See `tests/evidence/incremental-workflow-2026-11-17.json` and the native test for precise scope. This is an initial beta, not evidence of guest boot recovery, sudden host power-loss survival, 7.2/7.4 checkpoint compatibility or snapshot coexistence. Those remain qualification gates.
 
@@ -49,3 +49,11 @@ References: [libvirt backup XML](https://libvirt.org/formatbackup.html), [libvir
 ## Verify a restore point
 
 Select a base or dependent point in either Backups view and choose **Review chain verification → Verify incremental chain**. The worker follows the parent manifests, verifies the configuration and stored disk artifact checksums for every ancestor, then rechecks chain identity. The task records the result in the operation journal. A mismatch fails the task. An interruption leaves the result unverified and the check can be started again. Verification reads the backup pool and needs no disk-image reconstruction space. Guest bootability requires a separate restore test.
+
+## Transfer and recover a dependent point
+
+From a selected incremental point in either Backups view, review its copy to an S3 or mounted NAS destination. The transfer includes every required ancestor and verifies existing immutable chunks before reuse. A point is published only after independent payload readback and its completion marker. Missing ancestors, mismatched descriptors and damaged chunks block a successful recovery. The transfer never deletes a remote ancestor.
+
+Open the destination's incremental points, select the required point, and review retrieval. The worker reconstructs an independent local backup, checks each disk and publishes the new set after all checks pass. Local source points can be absent. Use the resulting set for the supported file recovery or isolated VM restore. Existing automatic external-copy schedules select standalone full sets. Direct dependent transfer is currently reviewed manually. Remote chain pruning and synthetic-full consolidation require separate policies.
+
+Each remote point has its own `chains/<point-id>/` directory or S3 key prefix. `transport.json` records the original source, point manifest and parent descriptor digest. Numbered `part-*` objects carry configuration or disk bytes. `complete.json` binds the final descriptor digest. The reader follows and validates the entire base-to-tip chain before accepting the selected point. When inspecting the bucket manually, retain the whole chain including its completion records.

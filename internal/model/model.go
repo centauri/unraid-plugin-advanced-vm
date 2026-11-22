@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"time"
+	"unraid-advanced-vm/internal/transfer"
 )
 
 func ID() string {
@@ -193,20 +194,33 @@ type Definition struct {
 	IOThreadPins []CPUPin        `json:"ioThreadPins"`
 	PCIDevices   []PCIAssignment `json:"pciDevices"`
 
-	IOThreads    []int  `json:"ioThreads"`
-	VCPUs        int    `json:"vcpus"`
-	MaxVCPUs     int    `json:"maxVcpus"`
-	MemoryKiB    int64  `json:"memoryKiB"`
-	MaxMemoryKiB int64  `json:"maxMemoryKiB"`
-	Balloon      bool   `json:"balloon"`
-	Disks        []Disk `json:"disks"`
-	NICs         []NIC  `json:"nics"`
-	Machine      string `json:"machine"`
-	NVRAM        string `json:"nvram"`
-	TPM          bool   `json:"tpm"`
-	HostDevices  int    `json:"hostDevices"`
+	IOThreads         []int  `json:"ioThreads"`
+	VCPUs             int    `json:"vcpus"`
+	MaxVCPUs          int    `json:"maxVcpus"`
+	MemoryKiB         int64  `json:"memoryKiB"`
+	MaxMemoryKiB      int64  `json:"maxMemoryKiB"`
+	Balloon           bool   `json:"balloon"`
+	BalloonModel      string `json:"balloonModel,omitempty"`
+	MemoryStatsPeriod uint32 `json:"memoryStatsPeriod,omitempty"`
+	Disks             []Disk `json:"disks"`
+	NICs              []NIC  `json:"nics"`
+	Machine           string `json:"machine"`
+	NVRAM             string `json:"nvram"`
+	TPM               bool   `json:"tpm"`
+	HostDevices       int    `json:"hostDevices"`
 }
+
+// BackupProfile covers the saved XML. Storage ownership, available space and
+// guest readiness are checked again when a scheduled capture actually runs.
+type BackupProfile struct {
+	Full        bool `json:"full"`
+	Live        bool `json:"live"`
+	Incremental bool `json:"incremental"`
+	LiveVM      bool `json:"liveVM"`
+}
+
 type VM struct {
+	BackupProfile      *BackupProfile        `json:"backupProfile,omitempty"`
 	HostMemoryMiB      int64                 `json:"hostMemoryMiB,omitempty"`
 	HostAvailableMiB   int64                 `json:"hostAvailableMiB,omitempty"`
 	Title              string                `json:"title,omitempty"`
@@ -267,17 +281,34 @@ type Plan struct {
 	Before    map[string]string `json:"before"`
 }
 type Job struct {
-	ID            string    `json:"id"`
-	Key           string    `json:"-"`
-	Plan          Plan      `json:"plan"`
-	State         string    `json:"state"`
-	Stage         string    `json:"stage"`
-	Code          string    `json:"code,omitempty"`
-	Message       string    `json:"message,omitempty"`
-	Created       time.Time `json:"created"`
-	Updated       time.Time `json:"updated"`
-	LiveVerified  bool      `json:"liveVerified"`
-	SavedVerified bool      `json:"savedVerified"`
+	// MaintenanceTimes holds the last observed time of each milestone per guest.
+	// Unix milliseconds keep the maximum-size journal record bounded.
+	MaintenanceTimes map[string]map[string]int64 `json:"maintenanceTimes,omitempty"`
+	MaintenanceNext  string                      `json:"maintenanceNext,omitempty"`
+	NotStarted       []string                    `json:"notStarted,omitempty"`
+	CopyVerifiedAt   *time.Time                  `json:"copyVerifiedAt,omitempty"`
+	Transfer         *transfer.Snapshot          `json:"transfer,omitempty"`
+	ID               string                      `json:"id"`
+	Key              string                      `json:"-"`
+	Plan             Plan                        `json:"plan"`
+	State            string                      `json:"state"`
+	Stage            string                      `json:"stage"`
+	Code             string                      `json:"code,omitempty"`
+	Message          string                      `json:"message,omitempty"`
+	Created          time.Time                   `json:"created"`
+	Updated          time.Time                   `json:"updated"`
+	LiveVerified     bool                        `json:"liveVerified"`
+	SavedVerified    bool                        `json:"savedVerified"`
+}
+
+func (j *Job) NoteMaintenance(vm, event string, at time.Time) {
+	if j.MaintenanceTimes == nil {
+		j.MaintenanceTimes = map[string]map[string]int64{}
+	}
+	if j.MaintenanceTimes[vm] == nil {
+		j.MaintenanceTimes[vm] = map[string]int64{}
+	}
+	j.MaintenanceTimes[vm][event] = at.UnixMilli()
 }
 
 func (j Job) Terminal() bool {

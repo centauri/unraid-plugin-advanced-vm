@@ -143,3 +143,26 @@ func TestManagedMacvtapNetworkDoesNotGuessSavedPoolMember(t *testing.T) {
 		}
 	}
 }
+
+func TestBackingRowsKeepTheirOwningDiskSource(t *testing.T) {
+	idx := resourceIndex{items: map[resourceID]*HostResource{}, locations: map[string]string{}, locate: func(string) string { return "/mnt/test" }}
+	var dom XMLDomain
+	raw := `<domain><devices><disk device="disk" type="file"><source file="/mnt/test/overlay"/><target dev="vda"/><backingStore type="file"><source file="base"/></backingStore></disk><disk device="disk" type="file"><source file="/mnt/test/other"/><target dev="vdb"/></disk></devices></domain>`
+	if err := xml.Unmarshal([]byte(raw), &dom); err != nil {
+		t.Fatal(err)
+	}
+	idx.domain(dom, false, nil)
+	rows := idx.items[resourceID{"pool", "/mnt/test", 0}].Uses
+	if len(rows) != 3 {
+		t.Fatal(rows)
+	}
+	for _, row := range rows {
+		if row.Kind == "backing" {
+			if row.Device != "vda" || row.Source != "/mnt/test/base" || row.DiskSource != "/mnt/test/overlay" {
+				t.Fatal(row)
+			}
+		} else if row.DiskSource != "" {
+			t.Fatal(row)
+		}
+	}
+}

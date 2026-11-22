@@ -20,7 +20,7 @@ type HistoryPage struct {
 // Membership includes guests in a dependency startup job's recorded execution order.
 // Cast the stored JSON bytes to text for compatibility with existing version 1 journals.
 const vmMembership = `(json_extract(CAST(body AS TEXT),'$.plan.change.vmId') = ? COLLATE NOCASE
-	OR (json_extract(CAST(body AS TEXT),'$.plan.change.kind') = 'startup.start'
+	OR (json_extract(CAST(body AS TEXT),'$.plan.change.kind') IN ('startup.start','maintenance.run')
 	AND instr(',' || lower(json_extract(CAST(body AS TEXT),'$.plan.before.order')) || ',', ',' || ? || ',') > 0))`
 
 func (s *Store) Recent(ctx context.Context, vmID string) ([]model.Job, error) {

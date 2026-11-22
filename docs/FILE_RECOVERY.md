@@ -1,6 +1,6 @@
 # File recovery
 
-Status: local 2026.11.17n beta candidate. This feature is not installed with 2026.11.17m.
+The original file browser shipped in beta 2026.11.17n. Beta 2026.11.21a adds the Windows recovery disk workflow below.
 
 ## Using the shared browser
 
@@ -49,3 +49,12 @@ References: [ext4 read-only and journal behavior](https://docs.kernel.org/admin-
 [Recorded validation](../tests/evidence/file-recovery-2026-11-17n.json) · [Installed n WebGUI checks](../tests/evidence/install-2026-11-17n-webgui.json)
 
 The installed n beta was also exercised against an existing Windows backup on the owner's Unraid 7.3.4 server. Central browsing discovered the NTFS volumes and exported `Windows/win.ini` (92 bytes) to a new private folder on the SSD restore pool. Independent host readback matched the helper checksum. The same completed result appeared in the VM backup view and again on return to central management. The original VM remained stopped; its XML, disk identity/size/timestamps, native snapshot catalogue and plugin settings matched the pre-installation baseline.
+
+## Recover NTFS metadata or a BitLocker file in Windows
+
+1. Open a completed local set in either Backups view and select its disk. Retrieve an external backup first when needed.
+2. Choose **Review Windows recovery disk** and inspect the space requirement. **Export verified VHDX** creates a new private disk on the restore pool. The worker compares its virtual sectors with the source backup, then verifies the VHDX checksum by reading the output again.
+3. Copy the completed VHDX to a Windows recovery workstation. In Disk Management choose **Attach VHD** and **Read-only**. Unlock BitLocker using your recovery material in Windows. The plugin never receives the BitLocker recovery password.
+4. Copy selected files to an NTFS destination. If preserving permissions and named streams matters, use an account with backup and restore privileges and a metadata-aware copy such as `robocopy /COPYALL /B`. Compare the file data, alternate streams and permissions before removing your working copy. Detach the VHDX after recovery.
+
+The disposable Windows acceptance test attached the exported VHDX read-only, confirmed the BitLocker volume was locked, unlocked it, then verified the default stream, a named alternate stream and the original owner, group and DACL reported by Get-Acl both before and after copying. The pass applies to this NTFS layout and copy procedure. The browser's portable TAR export has different metadata semantics.

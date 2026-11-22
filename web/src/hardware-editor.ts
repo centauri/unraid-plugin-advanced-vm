@@ -9,9 +9,9 @@ export function hardwareEditors(
   vm: VM,
   match: (key: string) => boolean,
   allowed: boolean,
-  done: () => Promise<void>,
+  done: (job: {id:string}) => Promise<void>,
 ) {
-  const root = el("div", "", "avm-hardware");
+  const root = el("div", "", "avm-hardware avm-hardware-fields");
   for (const g of vm.saved.hardwareEditors || [])
     if (match(g.key)) root.append(hardwareEditor(vm, g, allowed, done));
   return root;
@@ -20,7 +20,7 @@ function hardwareEditor(
   vm: VM,
   g: HardwareGroup,
   allowed: boolean,
-  done: () => Promise<void>,
+  done: (job: {id:string}) => Promise<void>,
 ) {
   const card = el("section", "", "avm-card");
   card.dataset.hardwareGroup = g.key;

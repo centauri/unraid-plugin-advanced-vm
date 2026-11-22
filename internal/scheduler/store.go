@@ -110,6 +110,11 @@ func openDB(path string, check func() error) (*Store, error) {
 			return fail(e)
 		}
 	}
+	// Additive tables leave the version-one schedule and run formats readable by older builds.
+	if _, e = db.Exec(`CREATE TABLE IF NOT EXISTS restore_watch(slot TEXT PRIMARY KEY, scope TEXT NOT NULL, occurrence TEXT NOT NULL, deadline INTEGER NOT NULL, incident INTEGER NOT NULL, success INTEGER NOT NULL);
+	CREATE TABLE IF NOT EXISTS restore_notice(id TEXT PRIMARY KEY, slot TEXT NOT NULL, recovered INTEGER NOT NULL)`); e != nil {
+		return fail(e)
+	}
 	if e = os.Chmod(path, 0600); e != nil {
 		return fail(e)
 	}
@@ -180,7 +185,7 @@ func (s *Store) Save(state State) error {
 }
 
 // Claim and advance atomically BEFORE enqueueing. A crash never replays a claim.
-func (s *Store) Claim(old, next State, run Run) (bool, error) {
+func (s *Store) Claim(old, next State, run Run, spec Spec) (bool, error) {
 	if e := s.beforeWrite(); e != nil {
 		return false, e
 	}
@@ -204,6 +209,15 @@ func (s *Store) Claim(old, next State, run Run) (bool, error) {
 	n, e = result.RowsAffected()
 	if e != nil {
 		return false, e
+	}
+	if n == 1 && spec.IsRestoreTest() {
+		_, e = tx.Exec(`INSERT INTO restore_watch VALUES(?,?,?,?,0,0) ON CONFLICT(slot) DO UPDATE SET
+		incident=CASE WHEN scope=excluded.scope THEN incident ELSE 0 END,
+		success=CASE WHEN scope=excluded.scope THEN success ELSE 0 END,
+		scope=excluded.scope,occurrence=excluded.occurrence,deadline=excluded.deadline`, spec.Slot(), spec.restoreScope(), run.Key, run.Due.Add(time.Duration(spec.WindowMinutes)*time.Minute).Unix())
+		if e != nil {
+			return false, e
+		}
 	}
 	// Never prune claimed records. Completed task details remain in operations.sqlite.
 	if _, e = tx.Exec("DELETE FROM runs WHERE state!='claimed' AND key NOT IN (SELECT key FROM runs WHERE state!='claimed' ORDER BY recorded DESC LIMIT 1000)"); e != nil {

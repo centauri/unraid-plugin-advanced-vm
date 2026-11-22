@@ -11,7 +11,7 @@ export function diskEditor(
   device: string | undefined,
   enabled: boolean,
   run: (f: () => Promise<void>) => Promise<void>,
-  submitted: () => Promise<void>,
+  submitted: (job: {id:string}) => Promise<void>,
 ) {
   const card = el("section", "", "avm-card");
   const attach = device === undefined;
@@ -159,12 +159,13 @@ export function diskEditor(
             }
             apply.disabled = true;
             try {
-              await api("", {
+              const job = await api("", {
                 action: "submit",
                 planId: plan.id,
                 key: plan.id,
               });
-              await submitted();
+              await submitted(job);
+              invalidate();
             } finally {
               apply.disabled = false;
             }

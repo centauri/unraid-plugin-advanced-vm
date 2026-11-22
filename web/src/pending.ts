@@ -5,7 +5,7 @@ import { t } from "./i18n";
 import { comparison } from "./operations";
 import { portName } from "./storage-add";
 
-function configured(d: Definition, balloon: boolean) {
+function configured(d: Definition, balloon: boolean, savedFeatures: Set<string>) {
   const fields = new Map<string, string>();
   function add(label: string, ...values: (string | number | undefined)[]) {
     const value = values.filter((v) => v !== undefined && v !== "").join(" · ");
@@ -86,10 +86,35 @@ function configured(d: Definition, balloon: boolean) {
       rate(n.outbound),
     );
   }
-  for (const g of d.hardwareEditors || [])
+  for (const g of d.hardwareEditors || []) {
+    // Libvirt expands CPU features in live XML. Only explicit saved policies
+    // have a configured value to compare with those effective CPU flags.
+    if (g.key.startsWith("feature:") && !savedFeatures.has(g.key)) continue;
     for (const f of g.fields)
       add(t(g.title) + " · " + g.key + " · " + t(f.label), f.value);
+  }
   return fields;
+}
+export type MemoryAssignment = { updated: string; value: string };
+export function pendingFields(vm: VM, assignment?: MemoryAssignment) {
+  const rows: [string, string, string][] = [];
+  if (!vm.active) return rows;
+  const started = vm.uptimeSeconds === undefined ? Infinity : Date.now() - (vm.uptimeSeconds + 1) * 1000;
+  const memorySaved = assignment && Date.parse(assignment.updated) >= started &&
+    Number(assignment.value) * 1024 === vm.saved.memoryKiB;
+  const ignoreBalloon = vm.active.balloon && !memorySaved;
+  const savedFeatures = new Set(vm.saved.hardwareEditors?.map(group => group.key));
+  const live = configured(vm.active, ignoreBalloon, savedFeatures),
+    saved = configured(vm.saved, ignoreBalloon, savedFeatures);
+  for (const key of new Set([...live.keys(), ...saved.keys()])) {
+    if (live.get(key) !== saved.get(key))
+      rows.push([
+        key,
+        live.get(key) || t("Absent"),
+        saved.get(key) || t("Absent"),
+      ]);
+  }
+  return rows;
 }
 export function pendingChanges(vm: VM, jobs: Job[] = []) {
   const card = el("section", "", "avm-card");
@@ -103,30 +128,9 @@ export function pendingChanges(vm: VM, jobs: Job[] = []) {
     );
     return card;
   }
-  const started =
-    vm.uptimeSeconds === undefined
-      ? Infinity
-      : Date.now() - (vm.uptimeSeconds + 1) * 1000;
-  const memorySaved = jobs.some(
-    (j) =>
-      j.plan.change.vmId === vm.uuid &&
-      j.plan.change.kind === "memory.assign" &&
-      j.savedVerified &&
-      Date.parse(j.updated || "") >= started &&
-      Number(j.plan.change.value) * 1024 === vm.saved.memoryKiB,
-  );
-  const ignoreBalloon = vm.active.balloon && !memorySaved;
-  const live = configured(vm.active, ignoreBalloon),
-    saved = configured(vm.saved, ignoreBalloon);
-  const rows: [string, string, string][] = [];
-  for (const key of new Set([...live.keys(), ...saved.keys()])) {
-    if (live.get(key) !== saved.get(key))
-      rows.push([
-        key,
-        live.get(key) || t("Absent"),
-        saved.get(key) || t("Absent"),
-      ]);
-  }
+  const recent = jobs.filter(j => j.plan.change.vmId === vm.uuid && j.plan.change.kind === "memory.assign" && j.savedVerified)
+    .sort((a, b) => Date.parse(b.updated || "") - Date.parse(a.updated || ""))[0];
+  const rows = pendingFields(vm, recent?.updated ? {updated: recent.updated, value: recent.plan.change.value || ""} : undefined);
   if (rows.length)
     card.append(
       el("p", t("A full stop and start loads the saved values.")),

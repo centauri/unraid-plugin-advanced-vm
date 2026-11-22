@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import { readWhileOpen } from "./live-read";
+import { componentFacts } from "./component-settings";
 import { api } from "./api";
 import { button, el, field, input } from "./dom";
 import { t } from "./i18n";
@@ -41,7 +42,7 @@ const states: Record<string, string> = {
   invalid_configuration: "Invalid host connection settings.",
 };
 export function hostsView(cadence: number) {
-  const root = el("section"),
+  const root = el("section", "", "avm-host-overview"),
     result = el("div"),
     status = el("p");
   status.setAttribute("role", "status");
@@ -60,29 +61,11 @@ export function hostsView(cadence: number) {
           result.append(section);
           continue;
         }
-        section.append(
-          el(
-            "p",
-            [
-              s.name,
-              `Unraid ${s.os}`,
-              s.plugin,
-              new Date(s.at).toLocaleString(),
-            ].join(" · "),
-          ),
-        );
-        section.append(
-          el(
-            "p",
-            t("Virtual machines") +
-              " · " +
-              s.vms.length +
-              "   " +
-              t("Running") +
-              " · " +
-              s.vms.filter((v) => v.state === "running").length,
-          ),
-        );
+        section.append(componentFacts([
+          ["Host", s.name], ["Unraid version", s.os], ["Plugin version", s.plugin],
+          ["Virtual machines", String(s.vms.length)], ["Running", String(s.vms.filter(v => v.state === "running").length)],
+          ["Last observed", new Date(s.at).toLocaleString()],
+        ]));
         if (s.vms.length) {
           const table = el("table", "", "avm-table"),
             header = el("tr");

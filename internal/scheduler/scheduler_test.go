@@ -186,7 +186,7 @@ func TestClaimCrashReconciliationNeverDispatchesAgain(t *testing.T) {
 			next.HighDay = "2026-11-14"
 			next.Next = instant("2026-11-15T01:30:00Z")
 			key := "schedule:" + vm + ":2026-11-14"
-			ok, e := r.Store.Claim(old, next, Run{Key: key, VMID: vm, Due: old.Next, Recorded: old.Next})
+			ok, e := r.Store.Claim(old, next, Run{Key: key, VMID: vm, Due: old.Next, Recorded: old.Next}, spec())
 			if e != nil || !ok {
 				t.Fatal(e)
 			}

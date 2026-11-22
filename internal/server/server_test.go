@@ -452,3 +452,121 @@ func TestExternalTargetSettingsPresence(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+func TestOverviewReadsOnlyTwoRAMSamples(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	s, err := config.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &denyRunner{}
+	a := New(context.Background(), s, &virt.Client{Runner: runner})
+	defer a.Close()
+	end := time.Now().UTC()
+	for i := 0; i < 3; i++ {
+		a.Collector.Metrics.Add(end.Add(time.Duration(i-2)*time.Minute), map[string]int{"sequence": i})
+	}
+	read := func() (bool, []struct{ Data map[string]int }) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, httptest.NewRequest("GET", "/v1?resource=overview-metrics", nil))
+		var reply struct {
+			Enabled bool
+			Samples []struct{ Data map[string]int }
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &reply) != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return reply.Enabled, reply.Samples
+	}
+	enabled, samples := read()
+	if !enabled || len(samples) != 2 || samples[0].Data["sequence"] != 1 || samples[1].Data["sequence"] != 2 {
+		t.Fatal("expected the newest pair", samples)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("reading telemetry wrote a settings file", err)
+	}
+	cfg := s.Get()
+	cfg.Monitoring = false
+	if _, err := s.Apply(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if enabled, samples = read(); enabled || len(samples) != 0 || runner.calls != 0 {
+		t.Fatal("reading the overview triggered collection or returned disabled measurements")
+	}
+}
+
+type unreadableSnapshotDomain struct {
+	list      string
+	listError error
+}
+
+func (r unreadableSnapshotDomain) Run(_ context.Context, _ string, args ...string) ([]byte, error) {
+	if strings.HasSuffix(strings.Join(args, " "), "--readonly list --all --uuid") {
+		return []byte(r.list), r.listError
+	}
+	return nil, errors.New("cannot read domain")
+}
+
+func TestSnapshotRemovalRequiresConfirmedAbsentUUID(t *testing.T) {
+	const uuid = "dc2915b8-d453-43c7-a27c-6565bb0d2282"
+	for _, tc := range []struct {
+		name    string
+		runner  unreadableSnapshotDomain
+		missing bool
+	}{
+		{"empty inventory", unreadableSnapshotDomain{}, true},
+		{"other VM", unreadableSnapshotDomain{list: "9993b316-ec4f-4f4e-a723-66b0263f83f0\n"}, true},
+		{"VM still registered", unreadableSnapshotDomain{list: strings.ToUpper(uuid)}, false},
+		{"invalid inventory", unreadableSnapshotDomain{list: "incomplete"}, false},
+		{"service offline", unreadableSnapshotDomain{listError: errors.New("offline")}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings, err := config.Open(filepath.Join(t.TempDir(), "settings.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := New(context.Background(), settings, &virt.Client{Runner: tc.runner})
+			defer a.Close()
+			resp := httptest.NewRecorder()
+			a.ServeHTTP(resp, httptest.NewRequest("GET", "/v1?resource=snapshots&vmId="+uuid, nil))
+			if !tc.missing {
+				if resp.Code != 409 {
+					t.Fatalf("unexpected response: %d %s", resp.Code, resp.Body.String())
+				}
+				return
+			}
+			var result model.SnapshotInventory
+			if resp.Code != 200 || json.Unmarshal(resp.Body.Bytes(), &result) != nil ||
+				!result.VMMissing || result.VMID != uuid || result.Writable || result.Complete || len(result.Entries) != 0 {
+				t.Fatalf("unexpected absence response: %d %s", resp.Code, resp.Body.String())
+			}
+		})
+	}
+}
+
+func TestRegisteredVMIDsResponse(t *testing.T) {
+	const id = "dc2915b8-d453-43c7-a27c-6565bb0d2282"
+	for _, tc := range []struct {
+		name   string
+		output string
+		want   string
+	}{
+		{"empty host", "", "[]"},
+		{"same UUID in different cases", id + "\n" + strings.ToUpper(id), `["` + id + `"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings, err := config.Open(filepath.Join(t.TempDir(), "settings.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := New(context.Background(), settings, &virt.Client{Runner: unreadableSnapshotDomain{list: tc.output}})
+			defer a.Close()
+			resp := httptest.NewRecorder()
+			a.ServeHTTP(resp, httptest.NewRequest("GET", "/v1?resource=vm-ids", nil))
+			if resp.Code != 200 || strings.TrimSpace(resp.Body.String()) != tc.want {
+				t.Fatalf("unexpected VM inventory %d %s", resp.Code, resp.Body.String())
+			}
+		})
+	}
+}

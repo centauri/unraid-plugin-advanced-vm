@@ -11,7 +11,7 @@ export function storageEdit(
   settings: Settings,
   target: string,
   initial: string,
-  done: () => Promise<void>,
+  done: (job: {id:string}) => Promise<void>,
 ) {
   const panel = el("section", "", "avm-card");
   const disk = vm.saved.disks.find((d) => d.target === target);

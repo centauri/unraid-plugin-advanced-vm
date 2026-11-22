@@ -1,0 +1,30 @@
+{
+  "version": "2026.11.21f-beta",
+  "packageSHA256": "8b601c85f75360d0055cdd859da294d3c89770ea8c0418691873f80c5738cc2d",
+  "platform": "Isolated Unraid 7.3.4 KVM simulator, private libvirt registry and Btrfs pool; packaged WebGUI in Chromium",
+  "guestPowerState": "shut off",
+  "selection": "Resources > /mnt/ssd-pool > Navigation disk test > vdb",
+  "operations": [
+    {
+      "target": "vdb",
+      "format": "qcow2",
+      "change": "offline disk growth",
+      "beforeMiB": 16,
+      "afterMiB": 64
+    },
+    {
+      "target": "disk:vdb",
+      "change": "save disk serial",
+      "after": "NAV-DISK-02"
+    }
+  ],
+  "checks": {
+    "navigation": "Save kept the VM UUID and second disk. Back restored the pool, Forward reopened vdb, and reload and a 380 px pane kept vdb. The VM activity link opened the completed task.",
+    "isolation": "First RAW disk stayed at 8 MiB and matched its original full-file SHA-256. Only vdb received a serial in inactive domain XML.",
+    "payload": "qemu-io verified the 4096-byte test pattern on the original QCOW2 file after growth.",
+    "slotReuse": "With the browser at the pool, a separate offline libvirt edit pointed vdb at a new 4 MiB image. Forward and reload showed an unavailable disk without editing controls. Returning to the pool showed the new image.",
+    "jobs": "Exactly two successful plugin jobs; browser navigation submitted no job.",
+    "disposal": "Simulator powered down and temporary lab storage removed."
+  },
+  "browserTestsPassed": 144
+}

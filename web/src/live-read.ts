@@ -8,9 +8,11 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 // Register after building a panel. It is attached by the caller in the same turn.
 // Read callbacks update their own output, without rebuilding surrounding forms.
 export function readWhileOpen(node: HTMLElement, read: () => Promise<void>, interval = 0) {
-  if (watches.get(node)?.pending) return;
-  watches.set(node, {node, read, interval, next: 0, pending: false});
+  const existing = watches.get(node);
+  const watch = existing?.pending ? existing : {node, read, interval, next: 0, pending: false};
+  watches.set(node, watch);
   queueMicrotask(tick);
+  return () => { if (watches.get(node) === watch) watches.delete(node); };
 }
 function tick() {
   clearTimeout(timer);

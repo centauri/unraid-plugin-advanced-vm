@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+import {retentionFields} from "./cloud-retention";
+import { bandwidthFields, type BandwidthPolicy } from "./bandwidth";
+import { downloadRecoveryFile, readRecoveryFile, fingerprint } from "./s3-recovery-file";
 import { api } from "./api";
 import { button, el, field, input } from "./dom";
 import { browseField } from "./path-picker";
@@ -15,6 +18,10 @@ export type BackupTarget = {
   bucket?: string;
   prefix?: string;
   serverEncryption?: boolean;
+  clientKeyId?: string;
+  bandwidth?: BandwidthPolicy;
+  keepCopies?: number;
+  autoPrune?: boolean;
 };
 type TargetStatus = {
   id: string;
@@ -119,6 +126,7 @@ export function destinationSettings(
           "bucket",
           "prefix",
           "serverEncryption",
+          "clientKeyId",
         ].every((k) => (applied as any)[k] === (target as any)[k]);
       if (target.kind === "nas") {
         edit("path", "NAS backup directory");
@@ -154,10 +162,73 @@ export function destinationSettings(
           el(
             "p",
             t(
-              "HTTPS protects transport. Server-side encryption depends on the provider. This is not client-side encryption.",
+              "HTTPS protects transport. Server-side encryption uses the storage provider’s keys.",
             ),
           ),
         );
+        const keyInput = input("", "password"), keyStatus = el("p"), keySection=el("details");
+        keyInput.autocomplete="new-password";
+        const checkKey = (keyId: string) => {
+          if (applied?.clientKeyId && applied.clientKeyId !== keyId)
+            throw new Error("Use a new destination for a different encryption key.");
+          if (targets.some(other => other.id !== target.id && other.clientKeyId === keyId))
+            throw new Error("Each encrypted destination needs its own recovery key.");
+        };
+        const selectKey = (keyId: string) => {
+          target.clientKeyId = keyId;
+          keyStatus.textContent = t("Key fingerprint") + " " + keyId;
+          edited();
+        };
+        const importField = (feedback: HTMLElement) => {
+          const picker = input("", "file");
+          picker.accept = ".json,.key,.txt";
+          picker.onchange = async () => {
+            const file = picker.files?.[0];
+            if (!file) return;
+            keyInput.value = "";
+            try {
+              const {keyHex, keyId} = await readRecoveryFile(file, target);
+              checkKey(keyId);
+              keyInput.value = keyHex;
+              if (!applied?.clientKeyId) selectKey(keyId);
+              feedback.textContent = t("Recovery file loaded for this destination.");
+            } catch (error) {
+              feedback.textContent = t((error as Error).message);
+            } finally { picker.value = ""; }
+          };
+          return field("Load recovery file", picker);
+        };
+        keyStatus.setAttribute("role", "status");
+        keyStatus.textContent=target.clientKeyId?t("Key fingerprint")+" "+target.clientKeyId:t("Disabled");
+        keySection.append(el("summary",t("Client-side encryption")),keyStatus,
+          el("p",t("Keep the recovery file in a secure place outside this server. After applying the destination, load it again under S3 credentials.")),
+        );
+        if (!applied?.clientKeyId) keySection.append(
+          field("Recovery key (hex)", keyInput),
+          button("Use recovery key", async () => {
+            try {
+              const keyId = await fingerprint(keyInput.value.trim().toLowerCase());
+              checkKey(keyId);
+              selectKey(keyId);
+            } catch (error) { keyStatus.textContent = t((error as Error).message); }
+          }),
+          importField(keyStatus),
+          button("Generate and download recovery key", async () => {
+            try {
+              const bytes = crypto.getRandomValues(new Uint8Array(32));
+              const keyHex = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+              bytes.fill(0);
+              const keyId = await fingerprint(keyHex);
+              checkKey(keyId);
+              downloadRecoveryFile(target, keyHex, keyId);
+              keyInput.value = keyHex;
+              selectKey(keyId);
+            } catch (error) { keyStatus.textContent = t((error as Error).message); }
+          }));
+        box.append(keySection);
+        const retention = retentionFields(target,edited,same);
+        readers.push(retention.reset);
+        box.append(bandwidthFields(target, edited),retention.node);
         const credentials = el("details");
         credentials.append(el("summary", t("S3 credentials")));
         const access = input("", "password"),
@@ -174,6 +245,7 @@ export function destinationSettings(
           field("Secret access key", secret),
           field("Session token (optional)", token),
         );
+        if (applied?.clientKeyId) credentials.append(field("Recovery key (hex)", keyInput), importField(feedback));
         const save = button("Save S3 credentials", async () => {
           feedback.textContent = "";
           if (!same() || !info?.revision) {
@@ -188,13 +260,14 @@ export function destinationSettings(
               action: "backup-target.credentials",
               targetId: target.id,
               credentials: {
+                ...(target.clientKeyId ? {recoveryKey:keyInput.value.trim().toLowerCase()} : {}),
                 accessKey: access.value,
                 secretKey: secret.value,
                 sessionToken: token.value,
                 targetRevision: info.revision,
               },
             });
-            access.value = secret.value = token.value = "";
+            access.value = secret.value = token.value = keyInput.value = "";
             info.credentialsConfigured = true;
             feedback.textContent = t("Credentials saved on the state pool.");
           } catch (e) {

@@ -55,7 +55,7 @@ func sameRemoval(a, b model.NIC) bool {
 		a.Address == b.Address && a.Model == b.Model && removalSource(a) == removalSource(b) && removalVLAN(a) == removalVLAN(b)
 }
 
-func (c *Client) checkRemovalInstance(ctx context.Context, p model.Plan) error {
+func (c *Client) checkReviewedInstance(ctx context.Context, p model.Plan) error {
 	boot, err := c.hostBootID()
 	if err != nil {
 		return err

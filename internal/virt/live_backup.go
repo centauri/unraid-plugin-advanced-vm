@@ -39,6 +39,56 @@ func liveDiskIdentity(path string, mounts []storage.Mount) (string, error) {
 	return fmt.Sprintf("%d:%d/%s", stat.Dev, stat.Ino, m.ID), nil
 }
 
+// Check the structural disk requirements shared by capture and the scheduler.
+func liveDiskLayout(x XMLDomain) error {
+	if len(x.Devices.HostDevices) != 0 {
+		return errors.New("passthrough storage cannot be ruled out on this VM")
+	}
+	count := 0
+	seen := map[string]bool{}
+	for _, d := range x.Devices.Disks {
+		if seen[d.Target.Dev] || d.Target.Dev == "" {
+			return errors.New("duplicate disk target")
+		}
+		seen[d.Target.Dev] = true
+		if d.Device == "cdrom" && d.ReadOnly != nil {
+			continue
+		}
+		if d.Device != "disk" || d.Type != "file" || d.Source.File == "" || d.ReadOnly != nil || d.Shareable != nil || !backupTarget.MatchString(d.Target.Dev) || (d.Driver.Type != "raw" && d.Driver.Type != "qcow2") {
+			return errors.New("all writable disks must be exclusive file-backed RAW or QCOW2 devices")
+		}
+		count++
+	}
+	if count == 0 || count > 32 {
+		return errors.New("one to 32 writable disks are supported")
+	}
+	return nil
+}
+
+func scheduleBackupProfile(raw string) *model.BackupProfile {
+	var x XMLDomain
+	if xml.Unmarshal([]byte(raw), &x) != nil {
+		return nil
+	}
+	_, loader, nvram, fullErr := backupDefinition(raw, x)
+	profile := &model.BackupProfile{Full: fullErr == nil && (x.OS.Firmware != "efi" || (loader != "" && nvram != ""))}
+	if liveDiskLayout(x) != nil {
+		return profile
+	}
+	if _, err := retirementDependencies(raw); err != nil {
+		return profile
+	}
+	profile.Live = true
+	profile.Incremental = true
+	for _, d := range x.Devices.Disks {
+		if d.Device == "disk" && (d.Driver.Type != "qcow2" || (d.Backing != nil && d.Backing.Source.File != "")) {
+			profile.Incremental = false
+		}
+	}
+	profile.LiveVM = profile.Full && CheckLiveRecoveryDefinition(raw) == nil
+	return profile
+}
+
 // CaptureLive identifies the running writer without treating normal guest writes
 // as drift. It never opens an active image with qemu-img.
 func (c *Client) CaptureLive(ctx context.Context, id string) (BackupCapture, error) {
@@ -71,8 +121,10 @@ func (c *Client) CaptureLive(ctx context.Context, id string) (BackupCapture, err
 		}
 	}
 	seenImages := map[string]bool{}
-	if len(active.Devices.HostDevices) != 0 || len(saved.Devices.HostDevices) != 0 {
-		return out, errors.New("passthrough storage cannot be ruled out on this VM")
+	for _, view := range []XMLDomain{active, saved} {
+		if err = liveDiskLayout(view); err != nil {
+			return out, err
+		}
 	}
 	refs, err := domainReferences(v.ActiveXML, id, true)
 	if err != nil {
@@ -85,14 +137,9 @@ func (c *Client) CaptureLive(ctx context.Context, id string) (BackupCapture, err
 	if len(active.Devices.Disks) != len(saved.Devices.Disks) {
 		return out, errors.New("active and saved disk inventories differ")
 	}
-	seen := map[string]bool{}
 	identities := []string{id, instance, v.SavedXML}
 	for _, d := range active.Devices.Disks {
 		target := d.Target.Dev
-		if seen[target] || target == "" {
-			return out, errors.New("duplicate disk target")
-		}
-		seen[target] = true
 		matched := false
 		for _, s := range saved.Devices.Disks {
 			if s.Target.Dev == target && s.Device == d.Device && s.Type == d.Type && s.Source.File == d.Source.File && s.Driver.Type == d.Driver.Type && (s.ReadOnly == nil) == (d.ReadOnly == nil) && (s.Shareable == nil) == (d.Shareable == nil) {
@@ -104,9 +151,6 @@ func (c *Client) CaptureLive(ctx context.Context, id string) (BackupCapture, err
 		}
 		if d.Device == "cdrom" && d.ReadOnly != nil {
 			continue
-		}
-		if d.Device != "disk" || d.Type != "file" || d.ReadOnly != nil || d.Shareable != nil || !backupTarget.MatchString(target) || (d.Driver.Type != "raw" && d.Driver.Type != "qcow2") {
-			return out, errors.New("all writable disks must be exclusive file-backed RAW or QCOW2 devices")
 		}
 		disk, err := findDisk(*v.Active, target)
 		if err != nil || disk.Capacity <= 0 || disk.Capacity > 1<<50 {
@@ -133,9 +177,6 @@ func (c *Client) CaptureLive(ctx context.Context, id string) (BackupCapture, err
 				out.Files = append(out.Files, BackupFile{Path: layer.Path, Role: "disk", Identity: key})
 			}
 		}
-	}
-	if len(out.Disks) == 0 || len(out.Disks) > 32 {
-		return out, errors.New("one to 32 writable disks are supported")
 	}
 	end, err := c.liveID(ctx, id)
 	if err != nil || end != instance {

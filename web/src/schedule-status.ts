@@ -6,6 +6,12 @@ import { t } from "./i18n";
 import type { BackupSchedule } from "./types";
 
 export type ScheduleStatus = {
+  restoreHealth?: {
+    vmId: string;
+    deadline?: string;
+    overdueSince?: string;
+    lastSuccess?: string;
+  }[];
   states: { vmId: string; kind?: string; next?: string }[];
   runs: {
     vmId: string;
@@ -35,7 +41,7 @@ export function scheduleOutcome(state: string) {
 
 export function scheduleActivity(
   vmID?: string,
-  kind?: "backup" | "snapshot" | "copy",
+  kind?: "backup" | "snapshot" | "copy" | "restore",
   saved?: BackupSchedule,
   openTask?: (id: string) => void,
 ) {
@@ -88,6 +94,39 @@ export function scheduleActivity(
             ),
           ),
         );
+      if (kind === "restore" && saved?.enabled) {
+        const health = data.restoreHealth?.find((row) => row.vmId === vmID);
+        const date = (iso: string) =>
+          new Date(iso).toLocaleString(undefined, {
+            timeZone: saved.timezone,
+          }) +
+          " · " +
+          saved.timezone;
+        if (health?.overdueSince)
+          output.append(
+            el(
+              "p",
+              t("Restore test overdue since") +
+                " · " +
+                date(health.overdueSince),
+              "avm-guidance avm-blocked",
+            ),
+          );
+        if (health?.deadline)
+          output.append(
+            el("p", t("Verification deadline") + " · " + date(health.deadline)),
+          );
+        output.append(
+          el(
+            "p",
+            health?.lastSuccess
+              ? t("Last successful scheduled restore") +
+                  " · " +
+                  date(health.lastSuccess)
+              : t("Awaiting the first successful scheduled restore"),
+          ),
+        );
+      }
       for (const s of data.states || []) {
         const type = s.kind || "backup";
         if ((vmID && s.vmId !== vmID) || (kind && type !== kind)) continue;
@@ -100,11 +139,13 @@ export function scheduleActivity(
             el(
               "p",
               t(
-                type === "snapshot"
-                  ? "Next scheduled snapshot"
-                  : type === "copy"
-                    ? "Next external copy"
-                    : "Next scheduled backup",
+                type === "restore"
+                  ? "Next scheduled restore test"
+                  : type === "snapshot"
+                    ? "Next scheduled snapshot"
+                    : type === "copy"
+                      ? "Next external copy"
+                      : "Next scheduled backup",
               ) +
                 ": " +
                 s.next +
@@ -120,11 +161,13 @@ export function scheduleActivity(
             (!vmID || r.vmId === vmID) &&
             (!kind ||
               kind ===
-                (r.key?.startsWith("schedule:snapshot:")
-                  ? "snapshot"
-                  : r.key?.startsWith("schedule:copy:")
-                    ? "copy"
-                    : "backup")),
+                (r.key?.startsWith("schedule:restore:")
+                  ? "restore"
+                  : r.key?.startsWith("schedule:snapshot:")
+                    ? "snapshot"
+                    : r.key?.startsWith("schedule:copy:")
+                      ? "copy"
+                      : "backup")),
         )
         .slice(0, 100);
       if (!runs.length)
@@ -138,11 +181,13 @@ export function scheduleActivity(
             [
               !selected &&
                 t(
-                  isSnapshot
-                    ? "Snapshot"
-                    : run.key?.startsWith("schedule:copy:")
-                      ? "External copy"
-                      : "Backup",
+                  run.key?.startsWith("schedule:restore:")
+                    ? "Restore test"
+                    : isSnapshot
+                      ? "Snapshot"
+                      : run.key?.startsWith("schedule:copy:")
+                        ? "External copy"
+                        : "Backup",
                 ),
               scheduleOutcome(run.state),
               run.due,

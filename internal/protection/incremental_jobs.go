@@ -19,7 +19,7 @@ import (
 )
 
 func incrementalAction(kind string) bool {
-	return kind == "backup.incremental" || kind == "backup.verify-chain" || kind == "backup.materialize" || kind == "backup.prune-chains"
+	return kind == copyChain || kind == retrieveChain || kind == "backup.incremental" || kind == "backup.verify-chain" || kind == "backup.materialize" || kind == "backup.prune-chains"
 }
 func incrementalSourceKey(s virt.BackupCapture) string {
 	type sourceFile struct{ Path, Role, Identity string }
@@ -34,6 +34,9 @@ func (c *Coordinator) reviewIncremental(ctx context.Context, ch model.Change, id
 	var p model.Plan
 	if !incrementalAction(ch.Kind) || !vmID.MatchString(ch.VMID) || ch.Extra != "" || ch.Format != "" || ch.NetworkType != "" || ch.AccessVLAN != 0 || ch.CapacityMiB != 0 {
 		return p, errors.New("Invalid incremental backup request.")
+	}
+	if ch.Kind == copyChain || ch.Kind == retrieveChain {
+		return c.reviewChainTransfer(ctx, ch, id)
 	}
 	if ch.Kind == "backup.prune-chains" {
 		return c.reviewChainCleanup(ctx, ch, id)
@@ -159,6 +162,9 @@ func (c *Coordinator) reviewIncremental(ctx context.Context, ch model.Change, id
 }
 
 func (c *Coordinator) runIncremental(ctx context.Context, j model.Job, cp func(string) error) (string, string, error) {
+	if j.Plan.Change.Kind == copyChain || j.Plan.Change.Kind == retrieveChain {
+		return c.runChainTransfer(ctx, j, cp)
+	}
 	if j.Plan.Change.Kind == "backup.prune-chains" {
 		return c.runChainCleanup(ctx, j, cp)
 	}

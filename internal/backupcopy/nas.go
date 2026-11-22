@@ -248,14 +248,18 @@ func (n *NAS) Put(ctx context.Context, key string, data []byte) error {
 	}
 	return n.Check()
 }
-func (n *NAS) ListSets(ctx context.Context) ([]string, error) {
+func (n *NAS) ListSets(ctx context.Context) ([]string, error) { return n.listNamespace(ctx, "sets") }
+func (n *NAS) ListChainPoints(ctx context.Context) ([]string, error) {
+	return n.listNamespace(ctx, "chains")
+}
+func (n *NAS) listNamespace(ctx context.Context, namespace string) ([]string, error) {
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}
 	if e := n.Check(); e != nil {
 		return nil, e
 	}
-	st, e := n.root.Lstat("sets")
+	st, e := n.root.Lstat(namespace)
 	if os.IsNotExist(e) {
 		return []string{}, nil
 	}
@@ -265,7 +269,7 @@ func (n *NAS) ListSets(ctx context.Context) ([]string, error) {
 	if !st.IsDir() {
 		return nil, errors.New("Unsafe NAS set index.")
 	}
-	d, e := n.root.Open("sets")
+	d, e := n.root.Open(namespace)
 	if e != nil {
 		return nil, e
 	}

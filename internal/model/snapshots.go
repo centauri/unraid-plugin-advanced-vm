@@ -16,6 +16,7 @@ type SnapshotFile struct {
 }
 type Snapshot struct {
 	ID          string         `json:"id"`
+	ManagedID   string         `json:"managedId,omitempty"`
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	Parent      string         `json:"parent,omitempty"`
@@ -29,6 +30,7 @@ type Snapshot struct {
 	Files       []SnapshotFile `json:"files"`
 }
 type SnapshotInventory struct {
+	VMMissing    bool       `json:"vmMissing,omitempty"`
 	Writable     bool       `json:"writable"`
 	ManagedNames []string   `json:"managedNames,omitempty"`
 	OwnedName    string     `json:"ownedName,omitempty"`

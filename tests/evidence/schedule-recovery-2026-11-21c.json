@@ -1,0 +1,52 @@
+{
+  "date": "2026-11-21",
+  "version": "2026.11.21c",
+  "packageSHA256": "f2fdcd87180fe370991b3612c2e0ad6a789ce19d3649c401cea9c40e6302f81f",
+  "platform": "Isolated Unraid 7.3.4 kernel and libvirt registry, copy-on-write test pool, no network uplink.",
+  "scope": "Scheduling UI guidance. Both schedules remained disabled. No backup or restore job was submitted.",
+  "serialSHA256": "485b3c6ca5096413e28ad8197fc66c6ecef65b5d4fccdca4e320090a2647e45a",
+  "windowsGuest": {
+    "secureBoot": true,
+    "tpmReady": true,
+    "percent": 100,
+    "protection": 1,
+    "lock": 0
+  },
+  "inventory": [
+    {
+      "name": "Windows Secure Boot UpCloud",
+      "state": "running",
+      "backupProfile": {
+        "full": true,
+        "live": true,
+        "incremental": true,
+        "liveVM": false
+      }
+    },
+    {
+      "name": "Planner Linux",
+      "state": "shut off",
+      "backupProfile": {
+        "full": true,
+        "live": true,
+        "incremental": false,
+        "liveVM": true
+      }
+    }
+  ],
+  "packagedWebGUI": {
+    "centralAndIndividualAgree": true,
+    "bitLockerFiles": "read-only VHDX in Windows",
+    "deniedShortcutAbsent": true,
+    "consentedDraftChangedWithoutWrite": true,
+    "mixedGroupNoDowntimeOverride": true,
+    "rawIncrementalUnavailable": true,
+    "confirmedFullScheduleVisibleInBoth": true,
+    "automaticCleanup": false
+  },
+  "shutdown": {
+    "pendingOrSubmittedJobs": 0,
+    "windowsGracefulShutdown": true,
+    "simulatorPoweredOff": true
+  }
+}

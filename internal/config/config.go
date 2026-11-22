@@ -38,8 +38,10 @@ type Settings struct {
 	TransferDirectory     string                           `json:"transferDirectory,omitempty"`
 	TemplateDirectory     string                           `json:"templateDirectory,omitempty"`
 	InstanceDirectory     string                           `json:"instanceDirectory,omitempty"`
+	RestoreTestSchedules  []scheduler.Spec                 `json:"restoreTestSchedules,omitempty"`
 	CopySchedules         []scheduler.Spec                 `json:"copySchedules,omitempty"`
 	SnapshotSchedules     []scheduler.Spec                 `json:"snapshotSchedules,omitempty"`
+	BitLockerVMs          map[string]bool                  `json:"bitLockerVMs,omitempty"`
 	BackupShutdownSeconds map[string]int                   `json:"backupShutdownSeconds,omitempty"`
 	RetainBackups         map[string]int                   `json:"retainBackups,omitempty"`
 	BackupSchedules       []scheduler.Spec                 `json:"backupSchedules,omitempty"`
@@ -97,6 +99,14 @@ func (s Settings) Validate() error {
 	if len(s.StartupRules) > 0 && s.StateDirectory == "" {
 		return errors.New("startup policies require a state pool")
 	}
+	if len(s.BitLockerVMs) > 1000 {
+		return errors.New("Too many BitLocker planning declarations.")
+	}
+	for id, marked := range s.BitLockerVMs {
+		if !marked || !retentionID.MatchString(id) {
+			return errors.New("A BitLocker planning declaration requires a valid VM UUID.")
+		}
+	}
 	if len(s.BackupShutdownSeconds) > 1000 {
 		return errors.New("too many backup downtime policies")
 	}
@@ -124,11 +134,11 @@ func (s Settings) Validate() error {
 			return errors.New("retention requires a VM UUID, selected state and backup directories, and 1 to 100 successful sets")
 		}
 	}
-	if len(s.BackupSchedules) > 100 || len(s.SnapshotSchedules) > 100 || len(s.CopySchedules) > 100 {
+	if len(s.BackupSchedules) > 100 || len(s.SnapshotSchedules) > 100 || len(s.CopySchedules) > 100 || len(s.RestoreTestSchedules) > 100 {
 		return errors.New("at most 100 schedules of each type are supported")
 	}
 	for _, spec := range s.BackupSchedules {
-		if spec.IsSnapshot() || spec.IsCopy() {
+		if spec.IsSnapshot() || spec.IsCopy() || spec.IsRestoreTest() {
 			return errors.New("snapshot policy in backup schedules")
 		}
 	}
@@ -154,6 +164,21 @@ func (s Settings) Validate() error {
 		if !found {
 			return errors.New("Remove or update the copy schedule before removing its destination.")
 		}
+	}
+	for _, spec := range s.RestoreTestSchedules {
+		found := false
+		for _, target := range s.BackupTargets {
+			if target.Kind == "s3" && target.ID == spec.Destination {
+				found = true
+				break
+			}
+		}
+		if !spec.IsRestoreTest() || !found || s.StateDirectory == "" || s.RestoreDirectory == "" {
+			return errors.New("Restore test schedules require an S3 destination and configured operation and restore directories.")
+		}
+	}
+	if err := scheduler.Validate(s.RestoreTestSchedules); err != nil {
+		return err
 	}
 	if err := scheduler.Validate(s.CopySchedules); err != nil {
 		return err
@@ -271,6 +296,25 @@ func (s *Store) Apply(v Settings) (bool, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	previousKeys := make(map[string]string)
+	for _, previous := range s.value.BackupTargets {
+		previousKeys[previous.ID] = previous.ClientKeyID
+	}
+	owners := make(map[string]string)
+	for _, next := range v.BackupTargets {
+		if old := previousKeys[next.ID]; old != "" && old != next.ClientKeyID {
+			return false, errors.New("Use a new destination for a different encryption key.")
+		}
+		if next.ClientKeyID == "" {
+			continue
+		}
+		// Preserve pre-existing assignments on upgrade, including shared keys.
+		if owner, exists := owners[next.ClientKeyID]; exists &&
+			(previousKeys[owner] != next.ClientKeyID || previousKeys[next.ID] != next.ClientKeyID) {
+			return false, errors.New("Each encrypted destination needs its own recovery key.")
+		}
+		owners[next.ClientKeyID] = next.ID
+	}
 	old, _ := json.Marshal(s.value)
 	b, _ := json.Marshal(v)
 	if bytes.Equal(old, b) {
@@ -331,6 +375,7 @@ func AtomicWrite(path string, b []byte, mode os.FileMode) error {
 func (s Settings) Schedules() []scheduler.Spec {
 	specs := make([]scheduler.Spec, 0, len(s.BackupSchedules)+len(s.SnapshotSchedules)+len(s.CopySchedules))
 	specs = append(specs, s.CopySchedules...)
+	specs = append(specs, s.RestoreTestSchedules...)
 	specs = append(specs, s.BackupSchedules...)
 	return append(specs, s.SnapshotSchedules...)
 }

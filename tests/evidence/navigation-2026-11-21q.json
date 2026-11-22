@@ -1,0 +1,43 @@
+{
+  "version": "2026.11.21q-beta",
+  "packageSHA256": "4eda577077d8d2fa760657ff43cf11639a06106f777ec20a166be66a0f004364",
+  "environment": "Packaged frontend in Chromium and the packaged daemon on an isolated Unraid 7.3.4 guest with private libvirt and Btrfs storage.",
+  "browser": {
+    "states": [
+      {
+        "scope": "Tasks",
+        "language": "en",
+        "msFromPruneRequest": 9922,
+        "notice": "This snapshot is no longer listed for this VM."
+      },
+      {
+        "scope": "VM Activity",
+        "language": "nl",
+        "msFromPruneRequest": 10432,
+        "notice": "Deze snapshot staat niet meer in de tijdlijn van deze VM."
+      }
+    ],
+    "originalTask": "d0a322f9b4c2d579bce4849efa05de81",
+    "oldPoint": "b4d99c3c114c3eaa5e81b6ba74ac6cf1",
+    "otherPoint": "b710952f463860c4e56c9817568df195",
+    "sameNameReplacement": "2f22abd2370ecbacf94600324e09afd0",
+    "monitoring": false,
+    "bothKeptSelectionAndOpenJournal": true,
+    "unchangedDocuments": true,
+    "remainingPointOpenedByExactID": true,
+    "browserErrors": 0,
+    "browserWrites": 0
+  },
+  "snapshotRemoval": "Pruned the older of two managed external disk snapshots while leaving the VM running. The journal retained its original creation task.",
+  "stableVMInstance": true,
+  "controlDefinitionDiskAndBackupInventoryUnchanged": true,
+  "simulatorStorageRemoved": true,
+  "browserSuitePassed": 152,
+  "catalogueFailureTests": [
+    "read error",
+    "incomplete catalogue",
+    "response for a different VM",
+    "retry after recovery",
+    "replacement using the same name"
+  ]
+}

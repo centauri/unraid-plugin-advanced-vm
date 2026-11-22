@@ -14,6 +14,11 @@ function csrfToken(): string {
     $vars = @parse_ini_file('/var/local/emhttp/var.ini');
     return is_array($vars) ? (string)($vars['csrf_token'] ?? '') : '';
 }
+function displayLocale(): string {
+    $locale = $_SESSION['locale'] ?? '';
+    return is_string($locale) && preg_match('/^[a-z]{2}_[A-Z]{2}$/D', $locale)
+        ? str_replace('_', '-', $locale) : 'en-US';
+}
 function catalog(): array {
     global $docroot, $language, $locale;
     $docroot = '/usr/local/emhttp';

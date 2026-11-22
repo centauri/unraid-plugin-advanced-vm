@@ -1,0 +1,18 @@
+{
+  "version": "2026.11.21e-beta",
+  "packageSHA256": "ee00e0a44b94de01531ee3dee3e815b059561a1889ac0ae47f46950bfa031846",
+  "platform": "Unraid 7.3.4 in an isolated KVM kernel, with a private libvirt registry and Btrfs test pool",
+  "guestPowerState": "shut off",
+  "submission": "nic.bridge / config",
+  "checks": {
+    "firstAdapter": "br0 before and after",
+    "secondAdapter": "br0 to br1, verified by virsh domiflist --inactive",
+    "task": "one succeeded",
+    "adapterSelection": "same UUID and MAC after submission, viewing the task, Back, Forward and reload",
+    "origin": "matching br1 resource selected on Back",
+    "inventory": "filter and VM row focus restored",
+    "narrowPane": "360 CSS pixels, matching section and device selectors, no page overflow",
+    "disposal": "test kernel powered down"
+  },
+  "automaticBackupCleanup": false
+}

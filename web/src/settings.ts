@@ -231,7 +231,7 @@ function applyProblems(s: Settings): string[] {
 export function settingsView(
   saved: Settings,
   selected: string,
-  remember: (name: string) => void,
+  remember: (name: string, initial: boolean) => void,
   action: (fn: () => Promise<void>) => Promise<void>,
   save: (s: Settings) => Promise<void>,
   reload: () => Promise<void>,
@@ -249,6 +249,8 @@ export function settingsView(
   const footer = el("div", "", "avm-settings-actions"),
     pending = el("span"),
     errors = el("div", "", "avm-guidance avm-blocked");
+  pending.className = "avm-settings-pending";
+  pending.tabIndex = -1;
   errors.setAttribute("aria-live", "polite");
   const apply = button(
     "Apply changes",
@@ -921,6 +923,7 @@ export function settingsView(
       })),
       selected,
       remember,
+      true,
     ),
   );
   void readStatus();

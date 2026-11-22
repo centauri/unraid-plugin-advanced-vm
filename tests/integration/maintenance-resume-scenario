@@ -1,0 +1,129 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Disposable kernel only. /lab/maintenance-base is maintenance-execution-scenario.
+set -Eeuo pipefail
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* && -z $(ip route show default) ]]
+source /lab/maintenance-base
+mdcmd(){ bash /lab/mdcmd "$@"; }
+trap 'echo "RESUME_FAILURE line=$LINENO"; exit 1' ERR
+plugin=/usr/local/emhttp/plugins/unraid-advanced-vm
+runtime=/run/unraid-advanced-vm
+submit(){ jq -nc --arg p "$1" '{action:"submit",planId:$p,key:$p}'|post; }
+resume(){ jq -nc --arg id "$failed" --arg db "$db" '{action:"plan",change:{kind:"maintenance.run",mode:"resume",target:$id,vmId:$db}}'|post; }
+status(){ mdstate=$(mdcmd status | sed -n 's/^mdState=//p'); [[ -n $mdstate ]]; }
+# Only the third virtual disk belongs to the array. The operation journal has its own pool.
+[[ $(blockdev --getsize64 /dev/vdc) == 268435456 && ! -e /sys/block/vdd && ! -e /proc/mdcmd ]]
+insmod /lab/md.ko super=/run/test-array-super.dat
+assign(){ mdcmd import 0; mdcmd import 1 vdc 64 262112 0 avm-resume-data; for slot in {2..29}; do mdcmd import "$slot"; done; }
+assign; status
+[[ $mdstate == NEW_ARRAY || $mdstate == STOPPED ]]
+mdcmd start "$mdstate"; status; [[ $mdstate == STARTED ]]
+echo 'PASS isolated Unraid md array started'
+
+# A one-second deadline expires before the guest agent opens its virtio channel.
+virsh dumpxml "$db" --inactive | sed 's|</cmdline>| avm_delayed_agent=1</cmdline>|' >/run/delayed.xml
+virsh define --validate /run/delayed.xml
+configure 1
+failed=$(submit "$(req|post|jq -er .id)"|jq -er .id)
+row=$(waitjob "$failed")
+jq -e --arg app "$app" --arg db "$db" '.state=="failed" and .code=="STARTUP_BLOCKED" and .notStarted==[$app] and .maintenanceTimes[$app].stopped>0 and .maintenanceTimes[$db].timeout>0 and .maintenanceTimes[$app].skipped>0' <<<"$row" >/dev/null
+dbinstance=$(virsh domid "$db"); [[ $dbinstance != "$old_db" && $(virsh domstate "$app") == 'shut off' ]]
+resume|jq -e '.error|contains("Database has not passed the agent readiness check yet")'
+[[ $(get tasks |jq length) == 1 && $(virsh domstate "$app") == 'shut off' ]]
+echo 'PASS recheck refused the unavailable database before confirmation'
+for _ in {1..80}; do pingvm "$db" && break; sleep .3; done; pingvm "$db"
+stale=$(resume|jq -er .id)
+get settings|jq --arg a "$app" '{action:"settings.apply",revision,settings:(del(.revision)|.startupRules[$a].after=[])}'|post|jq -e .changed
+resume|jq -e '.error|contains("dependencies changed for Application")'
+submit "$stale"|jq -e '.error|contains("dependencies changed for Application")'
+configure 1
+virsh start "$app"
+resume|jq -e '.error|contains("already running")'
+submit "$stale"|jq -e '.error|contains("already running")'
+for _ in {1..60};do pingvm "$app" && break;sleep .3;done;pingvm "$app"
+virsh shutdown "$app" --mode agent
+for _ in {1..40};do [[ $(virsh domstate "$app") == 'shut off' ]] && break;sleep .3;done
+[[ $(virsh domstate "$app") == 'shut off' ]]
+# Count starts after the manually started guest has been cleanly shut down.
+baselineApp=$(grep -c 'Application.*Started Booted' /run/maintenance.events)
+exec 3<>/dev/ttyS1;stty -F /dev/ttyS1 raw -echo 115200
+echo "MAINTENANCE_RESUME_UI $failed"
+while IFS= read -r -t 300 msg <&3;do
+ op=$(jq -er .op <<<"$msg")
+ case "$op" in
+ get) res=$(jq -er .resource <<<"$msg")
+ vm=$(jq -r '.vmId // empty' <<<"$msg")
+ case "$vm" in ""|"$app"|"$db"|"$off") :;; *) exit 2;; esac
+ case "$res" in settings|vm-ids|vms|tasks|maintenance|overview-metrics|task-history|console)
+     reply=$(get "$res${vm:+&vmId=$vm}");; *) reply='{"error":"Unsupported simulator read"}';; esac;;
+ post) action=$(jq -er .payload.action <<<"$msg")
+ case "$action" in plan) jq -e --arg id "$failed" '.payload.change.kind=="maintenance.run" and .payload.change.mode=="resume" and .payload.change.target==$id' <<<"$msg" >/dev/null;; submit) :;; *) exit 2;; esac
+ reply=$(jq -c .payload <<<"$msg"|post);;
+ finish-ui) echo '{}' >&3;break;;
+ *) exit 2;;
+ esac
+ jq -Mc . <<<"$reply" >&3
+done
+[[ $op == finish-ui ]]
+child=$(task "$failed"|jq -er .maintenanceNext)
+row=$(waitjob "$child")
+jq -e --arg a "$app" --arg d "$db" '.state=="succeeded" and .maintenanceTimes[$a].started>0 and .maintenanceTimes[$a].ready>0 and .maintenanceTimes[$d].started==null and .maintenanceTimes[$a].shutdown==null' <<<"$row" >/dev/null
+[[ $(virsh domid "$db") == "$dbinstance" && $(grep -c 'Application.*Started Booted' /run/maintenance.events) == $((baselineApp+1)) ]]
+pingvm "$app"
+resume|jq -e '.error|contains("continuation already exists")'
+echo 'PASS confirmed resume, one app start, unchanged database instance, linked journal timelines, stale policy and manual start'
+
+# Kill only this nested guest's confirmed plugin worker during readiness.
+configure 30
+virsh dumpxml "$db" --inactive | sed 's|</cmdline>| avm_no_agent=1</cmdline>|' >/run/withhold.xml
+virsh dumpxml "$db" --inactive >/run/normal-db.xml
+virsh define --validate /run/withhold.xml
+jid=$(submit "$(req|post|jq -er .id)"|jq -er .id)
+for _ in {1..100}; do [[ $(task "$jid"|jq -r .stage) == waiting_"$db" ]] && break;sleep .1;done
+[[ $(task "$jid"|jq -r .stage) == waiting_"$db" ]]
+pid=$(cat "$runtime/daemon.pid"); [[ $(readlink -f /proc/"$pid"/exe) == "$plugin/bin/avmd" ]]
+kill -KILL "$pid"
+for _ in {1..90};do if [[ $(cat "$runtime/daemon.pid") != "$pid" ]] && get status >/dev/null 2>&1;then break;fi;sleep .2;done
+row=$(task "$jid");jq -e --arg stage "waiting_$db" '.state=="recovery_required" and .code=="INTERRUPTED" and .stage==$stage' <<<"$row" >/dev/null
+ins=$(jq -nc --arg id "$jid" '{action:"inspect",jobId:$id}'|post)
+jq -e --arg a "$app" --arg d "$db" '.outcomes[$a]=="shut off" and .outcomes[$d]=="running" and .canResolve' <<<"$ins" >/dev/null
+jq -nc --arg id "$jid" --arg rev "$(jq -er .revision <<<"$ins")" '{action:"resolve",jobId:$id,revision:$rev}'|post|jq -e .resolved
+[[ $(virsh domstate "$app") == 'shut off' && $(grep -c 'Application.*Started Booted' /run/maintenance.events) == $((baselineApp+1)) ]]
+echo 'PASS interrupted daemon recovered exact stage and observed states without replay'
+
+# Shut down only the unresponsive diskless fixture. Then run the native event
+# dispatcher against this plugin with real pool unmount and array driver transitions.
+virsh destroy "$db"; virsh define --validate /run/normal-db.xml
+get settings|jq --arg a "$app" '{action:"settings.apply",revision,settings:(del(.revision)|.startupRules[$a].onArrayStart=true)}'|post|jq -e .changed
+mkdir -p /run/test-hooks/unraid-advanced-vm
+mount --bind "$plugin" /run/test-hooks/unraid-advanced-vm
+mount --rbind /run/test-hooks /usr/local/emhttp/plugins
+event(){ bash /lab/emhttp_event "$1"; }
+event stopping; event stopping_libvirt
+libpid=$(pidof libvirtd); [[ $(readlink -f /proc/"$libpid"/exe) == */libvirtd ]]
+kill -TERM "$libpid"
+for _ in {1..40};do [[ ! -e /proc/$libpid/exe ]] && break;sleep .2;done
+event unmounting_disks
+[[ ! -S "$runtime/api.sock" && ! -e "$runtime/array-epoch" ]]
+umount /etc/libvirt/qemu
+umount /boot/config/plugins/unraid-advanced-vm
+umount /mnt/ssd-pool
+event stopping_array; mdcmd stop; status; [[ $mdstate == STOPPED ]]; event stopped
+event starting; assign; status; mdcmd start "$mdstate";status; [[ $mdstate == STARTED ]];event array_started
+mount -t btrfs -o noatime /dev/vdb /mnt/ssd-pool
+mount --bind /mnt/ssd-pool/registry /etc/libvirt/qemu
+mount --bind /mnt/ssd-pool/bootcfg /boot/config/plugins/unraid-advanced-vm
+event disks_mounted; libvirtd -d; event libvirt_started
+for _ in {1..45};do get status >/dev/null 2>&1 && break; sleep .2;done
+[[ -z $(virsh list --uuid | xargs) ]]
+stdbuf -oL virsh event --event lifecycle --loop >/run/array.events & events2=$!
+sleep .3; event started; event started
+for _ in {1..60};do arr=$(get tasks|jq -r '.[]|select(.plan.change.mode=="array-start")|.id');[[ -n $arr ]] && break;sleep .2;done
+row=$(waitjob "$arr");jq -e '.state=="succeeded" and .code=="STARTUP_COMPLETED"' <<<"$row" >/dev/null
+event started
+[[ $(get tasks|jq '[.[]|select(.plan.change.mode=="array-start")]|length') == 1 ]]
+[[ $(sed -nE "s/^.*domain '?([A-Za-z]+)'?: Started Booted.*/\1/p" /run/array.events) == $'Database\nApplication' ]]
+[[ $(virsh domstate "$off") == 'shut off' ]];pingvm "$db";pingvm "$app"
+kill "$events2"
+echo 'PASS md STOPPED -> STARTED, remounted pool, packaged event dispatch, one array job, database then app, archive off'
+echo MAINTENANCE_RESUME_PASS

@@ -315,7 +315,7 @@ func TestNativeLiveProtection(t *testing.T) {
 	created := perform(snap)
 	timeline, e := client.Snapshots(ctx, id)
 	ownedNames, oe := ManagedCheckpoints(state, id, client)
-	if e != nil || !timeline.Complete || len(timeline.Entries) != 1 || !timeline.Entries[0].Recognized || oe != nil || len(ownedNames) != 1 || ownedNames[0] != snap.Target {
+	if e != nil || !timeline.Complete || len(timeline.Entries) != 1 || !timeline.Entries[0].Recognized || oe != nil || len(ownedNames) != 1 || ownedNames[0].Name != snap.Target {
 		t.Fatal("managed checkpoint missing from normal VM timeline", timeline, e)
 	}
 	if _, e = c.Preview(ctx, snap); e == nil {
@@ -386,7 +386,7 @@ func TestNativeLiveProtection(t *testing.T) {
 	catchup.Target = "KeepNewest"
 	perform(catchup)
 	names, e = ManagedCheckpoints(state, id, client)
-	if e != nil || len(names) != 1 || names[0] != catchup.Target {
+	if e != nil || len(names) != 1 || names[0].Name != catchup.Target {
 		t.Fatal("lowered policy", names, e)
 	}
 	for _, removed := range beforeLower {

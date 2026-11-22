@@ -14,7 +14,7 @@ export function backupCenter(
   vms: VM[],
   settings: Settings,
   filter: BackupFilter,
-  select: (key: string) => void,
+  select: (key: string, replace: boolean) => void,
   openScheduler: () => void,
   openTask: (vm: VM, id: string) => void,
   onlyVM?: VM,
@@ -25,6 +25,7 @@ export function backupCenter(
     search = input(filter.query, "search");
   const coverage = el("details", "", "avm-card");
   coverage.open = true;
+  if (onlyVM) coverage.classList.add("avm-vm-protection");
   const table = el("table", "", "avm-table");
   const row = table.createTHead().insertRow();
   for (const title of [
@@ -67,12 +68,12 @@ export function backupCenter(
   toolbar.append(
     field("Filter by VM", picker),
     field("Search backup sets", search),
-    button("Backup scheduler", openScheduler),
+    button("Backup scheduler", () => openScheduler()),
   );
   const empty = el("p", t("No matching backup sets"));
   empty.hidden = true;
-  if (!onlyVM) root.append(el("h2", t("Backup management")), toolbar);
-  root.append(coverage);
+  if (!onlyVM) root.append(toolbar);
+  if (onlyVM) root.append(coverage);
   if (!onlyVM) root.append(empty);
 
   const schedules = new Map(
@@ -218,19 +219,19 @@ export function backupCenter(
 
   function choose(id: string, key: string) {
     if (onlyVM) {
-      select(key);
+      select(key, !key);
       return;
     }
     picker.value = filter.vmId = id;
     search.value = filter.query = "";
     coverage.hidden = !!id || !vms.length;
     void observeSchedule();
-    select(key);
+    select(key, !key);
   }
   picker.onchange = () => choose(picker.value, "");
   search.oninput = () => {
     filter.query = search.value;
-    select("");
+    select("", true);
   };
 
   // A failed or unconfigured repository is distinct from an observed empty one.
@@ -322,6 +323,7 @@ export function backupCenter(
         copy: tr.insertCell(),
         restore: tr.insertCell(),
       });
+      if (onlyVM) Array.from(tr.cells).forEach((cell, i) => {cell.dataset.label = row.cells[i].textContent || "";});
     }
     picker.value = filter.vmId;
     coverage.hidden = !onlyVM && (!!filter.vmId || !vms.length);
@@ -330,6 +332,7 @@ export function backupCenter(
   }
   return {
     root,
+    coverage,
     update,
     showEmpty(show: boolean) {
       empty.hidden = !show;

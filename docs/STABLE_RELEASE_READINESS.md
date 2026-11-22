@@ -2,6 +2,10 @@
 
 Assessment through 2026.11.17b against the approved phase 0–5 contract, 17 November 2026. **Beta.** The boundary for the first stable release is single-host management, protection, provisioning and startup. Offline relocation has a separate acceptance record. The simulated-host cold boots exercise the operation journal and native autostart. They do not exercise the full Unraid array lifecycle. [Build contract](BUILD_PLAN.md) · [Compatibility by release](COMPATIBILITY.md) · [Cold-boot results](HOST_TESTS.md#simulated-host-power-loss)
 
+The November 21 backup results cover incremental guest recovery, a fresh host, NFS, Windows file recovery and the 7.2.8/7.4.0 pool-failure cases. See the [dated qualification record](BACKUP_QUALIFICATION.md) for the precise scope before using the earlier release checklist.
+
+The 7.4.1 maintenance simulator covered a database readiness timeout, a confirmed startup continuation, a worker crash, and a real array-driver and pool cycle with repeated startup events. Release-wide lifecycle qualification still includes a native WebGUI-driven array cycle and a host reboot on each supported line. [Maintenance recovery results](../tests/evidence/maintenance-resume-2026-11-22r.json)
+
 ## Work in release order
 
 | Priority and area | What exists | What closes the gate |

@@ -1,0 +1,19 @@
+{
+  "version": "2026.11.21l-beta",
+  "packageSHA256": "384796136ec1d3d474ecbc8109eed2453928648de6b802cb2b14b1384ceba452",
+  "environment": "Packaged WebGUI in Chromium, Unraid 7.3.4 simulator with its own kernel, libvirt registry and Btrfs pool. The browser connection allowed reads only.",
+  "fixtures": {
+    "stoppedVMs": 2,
+    "completedBackupTasks": 3,
+    "backupsForFirstVM": 2
+  },
+  "observations": [
+    "The host list and VM Activity opened the same journal ID and showed the owning VM. Back, Forward and reload restored the selected row and task details. Both tasks for the first VM used the same operation title.",
+    "A fresh bookmark at 390 CSS pixels restored the VM and task. Changing the task with the compact selector, traversing history and reloading retained its ID. The English and Dutch cross-links opened the same record.",
+    "A task link for the wrong VM displayed Task unavailable and no task detail or action. The browser made no mutation requests.",
+    "After navigation the complete task list, VM definitions, settings, snapshot listings and checksums of the test disks and backup files matched the baseline. Both guests stayed stopped.",
+    "Separate fixture regression covered archived tasks outside the recent list, reordering, a retired VM, startup tasks shared between VMs and incorrect records returned by a journal lookup."
+  ],
+  "browserSuitePassed": 147,
+  "simulatorPoweredDown": true
+}

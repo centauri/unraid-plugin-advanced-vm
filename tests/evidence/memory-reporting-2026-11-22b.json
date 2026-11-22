@@ -1,0 +1,69 @@
+{
+  "version": "2026.11.22b",
+  "packageSHA256": "eb725aa6acd18ec76999d46a08e398506da983737cb8e8cfa1c5bbf23bf5675c",
+  "platform": "Isolated Unraid 7.3.4 kernel and libvirt registry, 384 MiB nested Linux guest with a virtio balloon. Monitoring sampled every 10 seconds.",
+  "browser": {
+    "transport": "Packaged JS/CSS in Chromium. A serial test adapter carries the WebGUI API payloads to the plugin daemon in the isolated kernel.",
+    "hostBefore": "198.1 MiB",
+    "guestBefore": "Guest memory used \u2014 \u00b7 Reporting off",
+    "guestAfter": "Guest memory used 45.9 MiB",
+    "loads": 1,
+    "sameRow": true,
+    "filterPreserved": true,
+    "observations": [
+      {
+        "at": "2026-11-21T23:45:47.304350311Z",
+        "rss": 202904,
+        "assigned": 393216,
+        "report": 1795304617,
+        "total": 348124,
+        "usable": 305244
+      },
+      {
+        "at": "2026-11-21T23:45:57.339649127Z",
+        "rss": 202904,
+        "assigned": 393216,
+        "report": 1795304750,
+        "total": 353476,
+        "usable": 306524
+      }
+    ]
+  },
+  "browserRunPostconditions": {
+    "guiRoundTrip": true,
+    "liveDisableVerified": true,
+    "savedDefinitionUnchanged": true,
+    "noRestart": true
+  },
+  "twoGuestReports": {
+    "simulatorPackageSHA256": "dbc248f45169bb28d0bb825e5f02bfc4c858ae9af69e2384cb564e697f0d0693",
+    "before": {
+      "at": "2026-11-21T23:41:26.629360776Z",
+      "rss": 204532,
+      "assigned": 393216,
+      "ts": 1795304366,
+      "total": 348124,
+      "usable": 305240
+    },
+    "after": {
+      "at": "2026-11-21T23:41:46.7314727Z",
+      "rss": 204532,
+      "assigned": 393216,
+      "ts": 1795304504,
+      "total": 353476,
+      "usable": 306648
+    },
+    "enabledAt": 1795304492,
+    "firstGuestReport": 1795304494,
+    "guestUsedKiB": 46828,
+    "noRestart": true,
+    "savedDefinitionUnchanged": true,
+    "liveDisableVerified": true
+  },
+  "checks": [
+    "Status, capped host RSS and guest-reported memory displayed separately.",
+    "Guest report initially absent or older than the validity window, followed by an automatically displayed fresh guest observation.",
+    "Both reporting changes verified through the job engine. Saved XML, running domain ID and settings file metadata compared before and after.",
+    "155 Chromium tests passed. Go tests and TypeScript checks passed."
+  ]
+}

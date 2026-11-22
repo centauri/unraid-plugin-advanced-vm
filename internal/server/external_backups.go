@@ -4,13 +4,16 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 	"unraid-advanced-vm/internal/backupcopy"
 	"unraid-advanced-vm/internal/config"
 	"unraid-advanced-vm/internal/fleet"
 	"unraid-advanced-vm/internal/host"
+	"unraid-advanced-vm/internal/journal"
 	"unraid-advanced-vm/internal/protection"
 	"unraid-advanced-vm/internal/virt"
 )
@@ -23,7 +26,12 @@ func (a *API) externalBackups(w http.ResponseWriter, r *http.Request) {
 		respond(w, 429, map[string]string{"error": "Another backup read is in progress."})
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	deadline := 25 * time.Second
+	if r.URL.Query().Get("resource") == "cloud-retention" {
+		deadline = 170 * time.Second
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(deadline + 5*time.Second))
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), deadline)
 	defer cancel()
 	settings := a.Settings.Get()
 	if r.URL.Query().Get("resource") == "backup-targets" {
@@ -53,7 +61,46 @@ func (a *API) externalBackups(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := protection.Coordinator{CopyTargets: func() []backupcopy.Target { return settings.BackupTargets }, StateDirectory: func() string { return settings.StateDirectory }}
-	value, e := c.ExternalInventory(ctx, id, vm, after)
+	if q.Get("resource") == "cloud-retention" {
+		var proposed *int
+		if q.Has("keep") {
+			k, e := strconv.Atoi(q.Get("keep"))
+			if e != nil || k < 0 || k > 100 {
+				respond(w, 400, map[string]string{"error": "Invalid retention limit."})
+				return
+			}
+			proposed = &k
+		}
+		c.MoveHost = host.ID()
+		c.BackupDirectory = func() string { return settings.BackupDirectory }
+		c.CheckIdle = func(ctx context.Context, _ string) error {
+			busy, e := journal.UnresolvedInDirectory(ctx, settings.StateDirectory)
+			if busy {
+				return errors.New("An operation requires attention.")
+			}
+			return e
+		}
+		report, e := c.CloudRetention(ctx, id, vm, proposed)
+		if e != nil {
+			respond(w, 409, map[string]string{"error": e.Error()})
+			return
+		}
+		respond(w, 200, report)
+		return
+	}
+	var value *protection.ExternalInventory
+	var e error
+	if q.Has("setId") {
+		if !backupcopy.ID.MatchString(q.Get("setId")) || after != "" || vm == "" {
+			respond(w, 400, map[string]string{"error": "Invalid external backup selection."})
+			return
+		}
+		value, e = c.ExternalSet(ctx, id, vm, q.Get("setId"), q.Get("resource") == "external-chains")
+	} else if q.Get("resource") == "external-chains" {
+		value, e = c.ExternalChains(ctx, id, vm, after)
+	} else {
+		value, e = c.ExternalInventory(ctx, id, vm, after)
+	}
 	if e != nil {
 		respond(w, 409, map[string]string{"error": e.Error()})
 		return

@@ -1,0 +1,57 @@
+{
+  "date": "2026-11-21",
+  "version": "2026.11.21b",
+  "packageSHA256": "74cd57e268e8496b88d8621a1d0a3177a119714baafab69393a190ffc8386844",
+  "provider": "UpCloud Managed Object Storage",
+  "guest": "Disposable Linux BIOS/Q35 guest with a 34 MiB QCOW2 virtual disk",
+  "scope": "Separate simulator boots with independent Btrfs pools, journals, host identities, S3 destination IDs and libvirt registries. Each simulator received separate S3 credentials input and the test recovery file. The second boot had no source disk or local backup points.",
+  "source": {
+    "serialSHA256": "9ef3cac56491b1a9a57d676e84dbc4a9059aa429e4d386e2aa0d3b6b4101ff64",
+    "checks": [
+      "2026.11.21a-x86_64-1.txz: OK",
+      "CORRECT_KEY_ACCEPTED_WRONG_KEY_REJECTED",
+      "INCREMENTAL_COMPLETED",
+      "EXTERNAL_CHAIN_VERIFIED",
+      "CLOUD_SOURCE_OK"
+    ]
+  },
+  "restore": {
+    "serialSHA256": "0a7bf64028529eddb170be60bb2e861628a9da487a3e96df49a7b6f1b8e5b4cb",
+    "checks": [
+      "2026.11.21b-x86_64-1.txz: OK",
+      "CORRECT_KEY_ACCEPTED_WRONG_KEY_REJECTED",
+      "EMPTY_POOL_AND_REGISTRY_VERIFIED",
+      "INCREMENTAL_MATERIALIZED",
+      "config.xml: OK",
+      "disk-00.raw: OK",
+      "RESTORE_BOOT_TESTED",
+      "CLOUD_COLD_BOOT_AND_FILE_STATE_PASS"
+    ]
+  },
+  "providerChecks": {
+    "listExistingSets": 200,
+    "listDirectChains": 200,
+    "sealedRangeGET": {
+      "status": 206,
+      "descriptors": 2,
+      "diskChunks": 2,
+      "firstEightBytes": "AVMS3E01"
+    }
+  },
+  "guestAssertions": [
+    "unchanged file retained its original content",
+    "modified file contained the selected version",
+    "new file was present with expected content",
+    "deleted file was absent"
+  ],
+  "cleanup": "Retired the owned local simulator storage after checking mounts, open files and VM references. The encrypted base and child remain on S3. Production automatic cleanup was off before and after.",
+  "regression": {
+    "browserCasesPassed": 141,
+    "browserScope": "Local packaged JavaScript and PHP gateway fixtures. Download, destination mismatch, altered fingerprint, legacy import and credential-only submission were checked in Chromium.",
+    "goRaceTests": "passed",
+    "goVet": "passed",
+    "typecheck": "passed",
+    "localizationCheck": "passed",
+    "package": "Two independent builds matched SHA-256; package contents, installation metadata and gateway checks passed."
+  }
+}

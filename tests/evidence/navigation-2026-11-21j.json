@@ -1,0 +1,18 @@
+{
+  "version": "2026.11.21j-beta",
+  "packageSHA256": "bbca6002eb5fdeb5382421b753d6a8774b157119158325f3685bf951e9634917",
+  "environment": "Packaged UI in Chromium connected to the plugin daemon in an isolated Unraid 7.3.4 simulator with private libvirt and Btrfs storage.",
+  "fixtures": {
+    "stoppedVMs": 3,
+    "existingInternalQCOW2Snapshots": 4,
+    "disabledSnapshotSchedules": 3
+  },
+  "observations": [
+    "Back and Forward restored the VM picker and the selected policy in the central scheduler. Time and retention edits saved in VM Automation and centrally survived navigation in both directions and reload.",
+    "The VM snapshot timeline opened the same policy, preserved its own selection across history traversal and opened at the correct policy from a fresh narrow-screen bookmark.",
+    "The daemon confirmed one unchanged save and three settings changes. Only the selected policy time and keep count changed. The VM with two snapshots retained both after saving a keep count of one.",
+    "Libvirt snapshot lists, snapshot XML, inactive domain XML and SHA-256 of all three QCOW2 images matched before and after the test. The task journal remained empty and all lab domains remained stopped."
+  ],
+  "browserSuitePassed": 145,
+  "simulatorPoweredDown": true
+}

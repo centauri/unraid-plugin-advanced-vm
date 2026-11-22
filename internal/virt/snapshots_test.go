@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+	"unraid-advanced-vm/internal/model"
 )
 
 func snapshotFixtureClient(t *testing.T) (*Client, *referenceRunner, string) {
@@ -163,5 +165,20 @@ func TestNativeUnownedParentBlocksSnapshotNameReuse(t *testing.T) {
 	}
 	if _, e = c.ChainCatalogue("vm", nil, "NewPoint"); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestJournalCheckpointNeedsMatchingTimelineOverlays(t *testing.T) {
+	created := time.Unix(12345, 0)
+	point := Checkpoint{Name: "Baseline", Created: created.Unix(), Disks: []CheckpointDisk{{Target: "vda", Overlay: "/pool/a"}, {Target: "vdb", Overlay: "/pool/b"}}}
+	row := model.Snapshot{Source: "native", Recognized: true, Name: "Baseline", Created: &created, Files: []model.SnapshotFile{
+		{Role: "overlay", Target: "vdb", Path: "/pool/b"}, {Role: "backing", Target: "vda", Path: "/pool/base"}, {Role: "overlay", Target: "vda", Path: "/pool/a"},
+	}}
+	if !point.MatchesSnapshot(row) {
+		t.Fatal("complete matching disk map was unavailable")
+	}
+	row.Files[0].Path = "/pool/replacement"
+	if point.MatchesSnapshot(row) {
+		t.Fatal("matched a different snapshot with the same name and timestamp")
 	}
 }

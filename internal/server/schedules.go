@@ -3,9 +3,11 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"time"
+	"unraid-advanced-vm/internal/backupcopy"
 	"unraid-advanced-vm/internal/host"
 	"unraid-advanced-vm/internal/model"
 	"unraid-advanced-vm/internal/protection"
@@ -29,7 +31,33 @@ func (a *API) RunSchedules(ctx context.Context) {
 		if e != nil {
 			a.scheduleError = e.Error()
 		}
+		var notice scheduler.RestoreNotice
+		pool := a.schedulePool
+		s := a.Settings.Get()
+		if a.schedules != nil && s.Enabled && s.Notifications && !time.Now().Before(a.noticeRetry) {
+			n, err := a.schedules.Store.NextRestoreNotice()
+			if err == nil {
+				notice = n
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				a.scheduleError = err.Error()
+			}
+		}
 		a.mu.Unlock()
+		if notice.ID != "" {
+			delivery, cancel := context.WithTimeout(ctx, 10*time.Second)
+			err := a.notices.DeliverRestore(delivery, notice.ID, strings.TrimPrefix(notice.Slot, "restore:"), notice.Recovered)
+			cancel()
+			a.mu.Lock()
+			if a.schedules != nil && a.schedulePool == pool {
+				if err == nil {
+					err = a.schedules.Store.AckRestoreNotice(notice.ID)
+				}
+				if err != nil {
+					a.noticeRetry = time.Now().Add(5 * time.Minute)
+				}
+			}
+			a.mu.Unlock()
+		}
 	}
 }
 func (a *API) tickSchedules(ctx context.Context, now time.Time) error {
@@ -37,7 +65,7 @@ func (a *API) tickSchedules(ctx context.Context, now time.Time) error {
 	if a.draining {
 		return nil
 	}
-	if len(s.BackupSchedules)+len(s.SnapshotSchedules)+len(s.CopySchedules) == 0 {
+	if len(s.BackupSchedules)+len(s.SnapshotSchedules)+len(s.CopySchedules)+len(s.RestoreTestSchedules) == 0 {
 		if a.schedules != nil {
 			if err := a.schedules.Tick(ctx, nil, now, "The shared backup schedule was removed."); err != nil {
 				return err
@@ -59,7 +87,7 @@ func (a *API) tickSchedules(ctx context.Context, now time.Time) error {
 			a.schedules.Store.Close()
 		}
 		a.schedulePool = s.StateDirectory
-		a.schedules = &scheduler.Runner{Store: store, Dispatch: a.dispatchSchedule, OnSkip: func(spec scheduler.Spec, run scheduler.Run) {
+		a.schedules = &scheduler.Runner{Store: store, NotifyEnabled: func() bool { return a.Settings.Get().Notifications }, RestoreOutcome: a.restoreOutcome, Dispatch: a.dispatchSchedule, OnSkip: func(spec scheduler.Spec, run scheduler.Run) {
 			topic := "Backup"
 			if spec.IsCopy() {
 				topic = "External copy"
@@ -85,9 +113,35 @@ func (a *API) tickSchedules(ctx context.Context, now time.Time) error {
 	return a.schedules.Tick(ctx, s.Schedules(), now, paused)
 }
 
+func (a *API) restoreOutcome(spec scheduler.Spec, key string) (time.Time, error) {
+	if err := a.ensure(); err != nil {
+		return time.Time{}, err
+	}
+	j, err := a.engine.Store.ByKey(key)
+	if err != nil {
+		return time.Time{}, err
+	}
+	ch := j.Plan.Change
+	if j.State != "succeeded" || j.Code != "RESTORE_BOOT_TESTED" || ch.VMID != spec.VMID || ch.Kind != "restore.external-test" || ch.Mode != "external" || ch.Value != spec.Destination || ch.Extra != spec.Check {
+		return time.Time{}, nil
+	}
+	for _, target := range a.Settings.Get().BackupTargets {
+		if target.ID == spec.Destination && backupcopy.Revision(target) == j.Plan.Before["targetRevision"] {
+			return j.Updated, nil
+		}
+	}
+	return time.Time{}, nil
+}
+
 // Only complete captures may use the VM's explicit downtime policy.
 func (a *API) scheduledChange(ctx context.Context, spec scheduler.Spec, due time.Time) (model.Change, error) {
 	change, err := spec.Occurrence(due)
+	if err == nil && spec.IsRestoreTest() {
+		s := a.Settings.Get()
+		c := protection.Coordinator{CopyTargets: func() []backupcopy.Target { return s.BackupTargets }, StateDirectory: func() string { return s.StateDirectory }}
+		change.Target, err = c.LatestRestoreSet(ctx, spec.Destination, spec.VMID, time.Now().UTC(), spec.MaxAgeDays)
+		return change, err
+	}
 	if err == nil && spec.IsCopy() {
 		inventory, err := protection.ReadInventory(ctx, a.Settings.Get().BackupDirectory, spec.VMID)
 		if err != nil {
@@ -139,6 +193,9 @@ func (a *API) dispatchSchedule(ctx context.Context, spec scheduler.Spec, run sch
 		return "", scheduler.ErrCopyCurrent
 	}
 	deadline := run.Due.Add(time.Minute)
+	if spec.IsRestoreTest() {
+		deadline = run.Due.Add(time.Duration(spec.WindowMinutes) * time.Minute)
+	}
 	if spec.Group != "" {
 		deadline, e = scheduler.Next(spec, run.Due, scheduler.Day(spec, run.Due))
 		if e != nil {
@@ -157,6 +214,7 @@ func (a *API) dispatchSchedule(ctx context.Context, spec scheduler.Spec, run sch
 }
 func (a *API) scheduleStatus() (any, error) {
 	states := []scheduler.State{}
+	health := []scheduler.RestoreHealth{}
 	runs := []scheduler.Run{}
 	s := a.Settings.Get()
 	paused := ""
@@ -167,6 +225,10 @@ func (a *API) scheduleStatus() (any, error) {
 	}
 	if a.schedules != nil && a.schedulePool == s.StateDirectory {
 		var e error
+		health, e = a.schedules.Store.RestoreHealth()
+		if e != nil {
+			return nil, e
+		}
 		runs, e = a.schedules.Store.Runs(false)
 		if e != nil {
 			return nil, e
@@ -175,6 +237,9 @@ func (a *API) scheduleStatus() (any, error) {
 			state, e := a.schedules.Store.Get(spec.Slot())
 			if e == nil {
 				state.VMID = spec.VMID
+				if spec.IsRestoreTest() {
+					state.Kind = "restore"
+				}
 				if spec.IsCopy() {
 					state.Kind = "copy"
 				}
@@ -185,5 +250,5 @@ func (a *API) scheduleStatus() (any, error) {
 			}
 		}
 	}
-	return map[string]any{"snapshotWritable": a.snapshotWritable(), "states": states, "runs": runs, "error": a.scheduleError, "paused": paused, "initialized": a.schedules != nil && a.schedulePool == s.StateDirectory}, nil
+	return map[string]any{"snapshotWritable": a.snapshotWritable(), "restoreHealth": health, "states": states, "runs": runs, "error": a.scheduleError, "paused": paused, "initialized": a.schedules != nil && a.schedulePool == s.StateDirectory}, nil
 }

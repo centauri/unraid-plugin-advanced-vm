@@ -11,8 +11,10 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unraid-advanced-vm/internal/backupcopy"
 	"unraid-advanced-vm/internal/model"
 	"unraid-advanced-vm/internal/storage"
+	"unraid-advanced-vm/internal/transfer"
 	"unraid-advanced-vm/internal/virt"
 )
 
@@ -20,7 +22,7 @@ func (c *Coordinator) SupportsWorkflow(kind string) bool {
 	if incrementalAction(kind) {
 		return true
 	}
-	return kind == cloudTestKind || fileAction(kind) || kind == "backup.retrieve" || kind == "backup.copy" || kind == "vm.create" || kind == "restore.boot-test" || kind == "vm.clone" || virt.ControlAction(kind) || kind == "vm.relocate" || kind == "disk.relocate" || virt.ResourceAction(kind) || kind == "vm.import" || kind == "vm.export" || kind == "startup.start" || templateAction(kind) || kind == "snapshot.restore" || checkpointAction(kind) || kind == "backup.live" || kind == "backup.complete" || kind == "restore.stage" || kind == "restore.define"
+	return kind == maintenanceKind || kind == cloudTestKind || fileAction(kind) || kind == "backup.retrieve" || kind == "backup.copy" || kind == "vm.create" || kind == "restore.boot-test" || kind == "vm.clone" || virt.ControlAction(kind) || kind == "vm.relocate" || kind == "disk.relocate" || virt.ResourceAction(kind) || kind == "vm.import" || kind == "vm.export" || kind == "startup.start" || templateAction(kind) || kind == "snapshot.restore" || checkpointAction(kind) || kind == "backup.live" || kind == "backup.complete" || kind == "restore.stage" || kind == "restore.define"
 }
 func (c *Coordinator) captureBackup(ctx context.Context, id string) (virt.BackupCapture, error) {
 	if c.capture != nil {
@@ -270,6 +272,16 @@ func (c *Coordinator) CheckWorkflow(ctx context.Context, p model.Plan) error {
 		}
 		return nil
 	}
+	if p.Change.Kind == maintenanceKind {
+		fresh, e := c.reviewMaintenance(ctx, p.Change, p.ID)
+		if e != nil {
+			return e
+		}
+		if fresh.Revision != p.Revision {
+			return errors.New("Maintenance plan changed. Review it again.")
+		}
+		return nil
+	}
 	if p.Change.Kind == "startup.start" {
 		fresh, e := c.reviewStartup(ctx, p.Change, p.ID)
 		if e != nil {
@@ -339,6 +351,13 @@ func (c *Coordinator) CheckWorkflow(ctx context.Context, p model.Plan) error {
 	return nil
 }
 func (c *Coordinator) RunWorkflow(ctx context.Context, j model.Job, checkpoint func(string) error) (string, string, error) {
+	if c.Transfers != nil && c.CopyTargets != nil && j.Plan.Change.Mode == "external" && (j.Plan.Change.Kind == cloudTestKind || j.Plan.Change.Kind == copyChain || j.Plan.Change.Kind == retrieveChain || j.Plan.Change.Kind == "backup.copy" || j.Plan.Change.Kind == "backup.retrieve") {
+		if t, e := backupcopy.Find(c.CopyTargets(), j.Plan.Change.Value); e == nil && t.Kind == "s3" {
+			var stop func()
+			ctx, stop = c.Transfers.Start(ctx, transfer.Work{JobID: j.ID, VMID: j.Plan.Change.VMID, SetID: j.Plan.Change.Target, Destination: t.ID})
+			defer stop()
+		}
+	}
 	if j.Plan.Change.Kind == cloudTestKind {
 		return c.runCloudTest(ctx, j.Plan, checkpoint)
 	}
@@ -380,6 +399,9 @@ func (c *Coordinator) RunWorkflow(ctx context.Context, j model.Job, checkpoint f
 	}
 	if j.Plan.Change.Kind == "vm.import" {
 		return c.runImport(ctx, j, checkpoint)
+	}
+	if j.Plan.Change.Kind == maintenanceKind {
+		return c.runMaintenance(ctx, j, checkpoint)
 	}
 	if j.Plan.Change.Kind == "startup.start" {
 		return c.runStartup(ctx, j, checkpoint)
@@ -543,7 +565,7 @@ func (c *Coordinator) InspectWorkflow(ctx context.Context, j model.Job) (map[str
 	if j.Plan.Change.Kind == "vm.import" {
 		return c.inspectImport(ctx, j)
 	}
-	if j.Plan.Change.Kind == "startup.start" {
+	if j.Plan.Change.Kind == maintenanceKind || j.Plan.Change.Kind == "startup.start" {
 		return c.inspectStartup(ctx, j)
 	}
 	if templateAction(j.Plan.Change.Kind) {

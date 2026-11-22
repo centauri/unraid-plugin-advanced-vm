@@ -1,0 +1,53 @@
+{
+  "version": "2026.11.21p-beta",
+  "packageSHA256": "536f6dcb5273ad87cad14df24cca320dde020fe9d8a9056f92ed0aa51f4c3878",
+  "environment": "Packaged frontend in two Chromium windows connected to the packaged task service and real libvirt in an isolated Unraid 7.3.4 simulator.",
+  "sequence": [
+    "Started two test VMs and created one disk snapshot named SharedCheckpoint on each through the plugin.",
+    "Selected the older snapshot creation task in English and Dutch. Checked that its action was enabled before removing its owner from the simulator while both Tasks pages stayed open.",
+    "Observed the action become disabled and the guidance appear with no user interaction. Checked the selected task, URL and browser document through the following inventory poll."
+  ],
+  "browser": {
+    "fixtureVMs": 2,
+    "snapshotNameOnBoth": "SharedCheckpoint",
+    "selectedTaskID": "8c38cd20481d470bab9cf336e86c013e",
+    "selectedTaskListIndex": 1,
+    "otherTaskID": "2d653aa39ae2570312da86045d32c12f",
+    "monitoring": false,
+    "sameNamedSnapshotOnSurvivingVM": true,
+    "remainingVMCount": 1,
+    "retainedTasks": 2,
+    "results": [
+      {
+        "language": "en",
+        "elapsedMsFromRemovalRequest": 14409,
+        "message": "This VM is no longer available.",
+        "sameTaskAfterNextInventoryPoll": true,
+        "observedSelectionChanges": 0,
+        "actionDisabled": true,
+        "documents": 1,
+        "writes": [],
+        "errors": [],
+        "probes": 3
+      },
+      {
+        "language": "nl",
+        "elapsedMsFromRemovalRequest": 13905,
+        "message": "Deze VM is niet meer beschikbaar.",
+        "sameTaskAfterNextInventoryPoll": true,
+        "observedSelectionChanges": 0,
+        "actionDisabled": true,
+        "documents": 1,
+        "writes": [],
+        "errors": [],
+        "probes": 3
+      }
+    ]
+  },
+  "controlChecks": [
+    "The other VM retained its inactive definition, running state, disk checksum, snapshot catalogue checksum and managed snapshot ID.",
+    "The journal retained both successful tasks. The simulator settings and backup inventory matched their initial values."
+  ],
+  "simulatorPoweredDown": true,
+  "temporarySimulatorStorageRemoved": true
+}

@@ -1,0 +1,20 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Run a real NFSv4 server and client inside the disposable networkless kernel.
+set -Eeuo pipefail
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* && -z $(ip route show default) ]]
+[[ $(findmnt -n -T /mnt/ssd-pool -o SOURCE) == /dev/vdb ]]
+trap 'echo "NFS_TEST_FAILURE line=$LINENO"; exit 1' ERR
+exportdir=/mnt/ssd-pool/nfs-export
+[[ ! -e $exportdir ]]
+mkdir -p "$exportdir/backup" /mnt/remotes/nas /proc/fs/nfsd /var/lib/nfs/rpc_pipefs /run/rpcbind
+mount -t nfsd nfsd /proc/fs/nfsd
+rpcbind
+rpc.mountd -N 2 -N 3
+exportfs -i -o fsid=0,rw,sync,no_subtree_check,no_root_squash "127.0.0.1:$exportdir"
+rpc.nfsd -N 3 -H 127.0.0.1 4
+mount -t nfs4 -o vers=4.1,proto=tcp,port=2049,soft,timeo=20,retrans=2 127.0.0.1:/ /mnt/remotes/nas
+findmnt -n -T /mnt/remotes/nas -o FSTYPE,SOURCE,OPTIONS
+[[ $(findmnt -n -T /mnt/remotes/nas -o FSTYPE) == nfs4 ]]
+AVM_EXTERNAL_KERNEL_TEST=1 /lab/transport.test -test.run '^TestNativeExternalTransports$/^nas$' -test.v -test.timeout 4m
+echo NFS_RETRIEVE_AND_MOUNT_LOSS_PASS

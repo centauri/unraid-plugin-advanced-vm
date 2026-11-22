@@ -12,14 +12,19 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
 	"unraid-advanced-vm/internal/filerecovery"
 	"unraid-advanced-vm/internal/model"
+	"unraid-advanced-vm/internal/virt"
 )
 
 func fileAction(k string) bool { return k == "backup.files.browse" || k == "backup.files.export" }
+func windowsDisk(ch model.Change) bool {
+	return ch.Kind == "backup.files.export" && ch.Mode == "windows-vhdx"
+}
 func fileRequest(ch model.Change) filerecovery.Request {
 	op := "list"
 	if ch.Kind == "backup.files.export" {
@@ -49,13 +54,16 @@ func selectedFileDisk(m Manifest, target string) (ArtifactSpec, error) {
 }
 func (c *Coordinator) reviewFiles(ctx context.Context, ch model.Change, id string) (model.Plan, error) {
 	var p model.Plan
-	if !fileAction(ch.Kind) || (ch.Mode != "read-only" && !(ch.Kind == "backup.files.export" && ch.Mode == "folder-archive")) || !vmID.MatchString(ch.VMID) || !setID.MatchString(ch.Target) || ch.NetworkType != "" || ch.AccessVLAN != 0 || ch.CapacityMiB != 0 {
+	if !fileAction(ch.Kind) || (!windowsDisk(ch) && ch.Mode != "read-only" && !(ch.Kind == "backup.files.export" && ch.Mode == "folder-archive")) || !vmID.MatchString(ch.VMID) || !setID.MatchString(ch.Target) || ch.NetworkType != "" || ch.AccessVLAN != 0 || ch.CapacityMiB != 0 {
 		return p, errors.New("Invalid file recovery selection.")
 	}
-	if e := fileRequest(ch).Validate(); e != nil {
+	if windowsDisk(ch) && (ch.Format != "" || ch.Extra != "") {
+		return p, errors.New("Select a complete disk for Windows file recovery.")
+	}
+	if e := fileRequest(ch).Validate(); !windowsDisk(ch) && e != nil {
 		return p, e
 	}
-	if c.fileRun == nil {
+	if c.fileRun == nil && !windowsDisk(ch) {
 		if e := filerecovery.Preflight(); e != nil {
 			return p, e
 		}
@@ -98,10 +106,21 @@ func (c *Coordinator) reviewFiles(ctx context.Context, ch model.Change, id strin
 		return p, e
 	}
 	defer dest.Close()
-	if e = dest.space(4 << 20); e != nil {
+	reserve := int64(4 << 20)
+	if windowsDisk(ch) {
+		reserve, e = virt.WindowsRecoverySize(ctx, a.Format, f)
+		if e != nil {
+			return p, e
+		}
+	}
+	if e = dest.space(uint64(reserve)); e != nil {
 		return p, e
 	}
 	p = model.Plan{ID: id, Change: ch, Revision: model.Revision(rev, fileIdentity(st), destination, identity), Expires: time.Now().UTC().Add(2 * time.Minute), Summary: "Read the verified backup disk in a temporary networkless VM. Only ordinary unencrypted ext4 and NTFS files are supported. Recovery never changes the source VM or backup.", Resources: []string{scope(c.BackupDirectory(), ch.VMID), "storage-pool:" + pool, "file-recovery-helper"}, Before: map[string]string{"repository": c.BackupDirectory(), "sourceRevision": rev, "artifact": a.Name, "artifactIdentity": fileIdentity(st), "destination": destination, "destinationIdentity": identity, "output": filepath.Join(destination, "files-"+id)}, BeforeScopes: map[string]model.ScopeValue{}}
+	if windowsDisk(ch) {
+		p.Summary = "Create a verified VHDX for read-only recovery on a Windows workstation."
+		p.Before["requiredBytes"] = strconv.FormatInt(reserve, 10)
+	}
 	return p, nil
 }
 
@@ -228,11 +247,14 @@ func (c *Coordinator) runFiles(ctx context.Context, j model.Job, cp func(string)
 		outputName += ".tar"
 	}
 	export := ch.Kind == "backup.files.export"
+	if windowsDisk(ch) {
+		outputName = "recovery.vhdx"
+	}
 	if export {
 		if e = output.Mkdir("files", 0700); e != nil {
 			return "", "", e
 		}
-		data, e = output.OpenFile("files/"+outputName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		data, e = output.OpenFile("files/"+outputName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 		if e != nil {
 			return "", "", e
 		}
@@ -246,7 +268,35 @@ func (c *Coordinator) runFiles(ctx context.Context, j model.Job, cp func(string)
 	if run == nil {
 		run = filerecovery.Run
 	}
-	reply, e := run(ctx, f, a.Format, fileRequest(ch), writer)
+	var reply filerecovery.Reply
+	if windowsDisk(ch) {
+		reserve, err := virt.WindowsRecoverySize(ctx, a.Format, f)
+		if err != nil {
+			return "", "", err
+		}
+		if e = dest.space(uint64(reserve)); e != nil {
+			return "", "", e
+		}
+		e = guardDuring(ctx, checkOutput, func(ctx context.Context) error {
+			return virt.ExportWindowsRecoveryDisk(ctx, a.Format, f, data, reserve)
+		})
+		if e == nil {
+			stat, err := data.Stat()
+			if err != nil {
+				return "", "", err
+			}
+			if stat.Size() <= 0 || stat.Size() > reserve {
+				return "", "", errors.New("Unexpected Windows recovery disk size.")
+			}
+			h := sha256.New()
+			if _, err = io.Copy(h, io.NewSectionReader(data, 0, stat.Size())); err != nil {
+				return "", "", err
+			}
+			reply = filerecovery.Reply{Version: 1, File: &filerecovery.Entry{Name: outputName, Kind: "file", Bytes: stat.Size()}, SHA256: hex.EncodeToString(h.Sum(nil))}
+		}
+	} else {
+		reply, e = run(ctx, f, a.Format, fileRequest(ch), writer)
+	}
 	if e != nil {
 		return "", "", e
 	}

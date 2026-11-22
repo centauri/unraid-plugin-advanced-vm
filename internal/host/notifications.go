@@ -21,6 +21,9 @@ type Notice struct{ Event, Subject, Description, Severity string }
 
 // No VM name, file path, guest content or raw command output is forwarded.
 func TaskNotice(j model.Job) (Notice, bool) {
+	if strings.HasPrefix(j.Key, "schedule:restore:") && j.State != "recovery_required" && j.State != "partial" {
+		return Notice{}, false
+	}
 	scope, _, _ := strings.Cut(j.Plan.Change.Kind, ".")
 	topic := map[string]string{"snapshot": "Snapshot", "backup": "Backup", "restore": "Recovery"}[scope]
 	if topic == "" || !noticeID.MatchString(j.ID) {
@@ -114,6 +117,28 @@ func (n *Notifier) deliver() {
 		}
 		n.mu.Unlock()
 	}
+}
+
+// Synchronous receipt lets the scheduler acknowledge its pool-backed notification outbox.
+func (n *Notifier) DeliverRestore(ctx context.Context, id, vm string, recovered bool) error {
+	if n == nil || !n.enabled() {
+		return errors.New("Notifications are disabled.")
+	}
+	subject, severity := "Scheduled restore test overdue", "warning"
+	if recovered {
+		subject, severity = "Scheduled restore test recovered", "normal"
+	}
+	err := n.send(ctx, Notice{Event: "Advanced VM " + id, Subject: subject, Description: "VM " + vm + ". Open the restore test schedule in Advanced VM.", Severity: severity})
+	n.mu.Lock()
+	n.status = "submitted"
+	if err != nil {
+		n.status = "delivery_failed"
+		if errors.Is(err, errNoticeStorage) {
+			n.status = "storage_blocked"
+		}
+	}
+	n.mu.Unlock()
+	return err
 }
 
 var errNoticeStorage = errors.New("native notification storage must be RAM or a direct mounted data pool")

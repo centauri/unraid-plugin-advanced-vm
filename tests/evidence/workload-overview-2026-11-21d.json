@@ -1,0 +1,26 @@
+{
+  "version": "2026.11.21d",
+  "date": "2026-11-21",
+  "packageSHA256": "b8cdf934a0aded7eaf694f9db822a6c39a0c347b2d7eff29dd197c06e80ffa0d",
+  "platform": "Isolated Unraid 7.3.4, nested Linux KVM guest, private network bridge",
+  "collector": "10-second sample interval for this test, history disabled",
+  "workload": "One busy vCPU, enabled virtio balloon reporting and traffic on both sides of a guest network interface.",
+  "measurements": {
+    "samples": 2,
+    "first": "2026-11-21T16:27:03.222352283Z",
+    "last": "2026-11-21T16:27:13.258119561Z",
+    "vcpus": 1,
+    "cpuChangeNS": 10030000000,
+    "guestUsedKiB": 47328,
+    "rxBytes": 3374,
+    "txBytes": 3304
+  },
+  "checks": [
+    "Two consecutive RAM samples returned by the packaged API for the test guest.",
+    "Positive CPU delta, fresh balloon timestamp, available and usable guest memory, stable NIC identity and increasing RX/TX counters.",
+    "Reading the feed left the test settings file size and modification time unchanged.",
+    "Simulator powered down."
+  ],
+  "browser": "142 browser tests passed, including live readings, partial VM coverage, retained search and focus, interrupted connection, retry and section exit.",
+  "prototype": "Separate offline design exercise passed at 360, 768 and 1440 CSS pixels. The adapter edit and View task route preserved focus, draft state and return position."
+}

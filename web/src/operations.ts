@@ -29,6 +29,7 @@ export const operationNames: Record<string, string> = {
   "vm.export": "Export VM",
   "vm.import": "Import VM",
   "template.deploy": "Deploy a VM from a template",
+  "maintenance.run": "Run maintenance plan",
   "startup.start": "Startup dependencies",
   "snapshot.restore": "Restore disk snapshot",
   "snapshot.prune": "Remove disk snapshot",
@@ -188,7 +189,7 @@ export function operationEditor(
   kinds: string[],
   enabled: boolean,
   run: (f: () => Promise<void>) => Promise<void>,
-  submitted: () => Promise<void>,
+  submitted: (job: {id:string}) => Promise<void>,
   showSnapshots?: () => void,
   device?: string,
 ) {
@@ -427,12 +428,13 @@ export function operationEditor(
               }
               apply.disabled = true;
               try {
-                await api("", {
+                const job = await api("", {
                   action: "submit",
                   planId: plan.id,
                   key: plan.id,
                 });
-                await submitted();
+                await submitted(job);
+                invalidate();
               } finally {
                 apply.disabled = false;
               }

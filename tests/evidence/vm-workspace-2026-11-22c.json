@@ -1,0 +1,37 @@
+{
+  "version": "2026.11.22c",
+  "packageSha256": "ddb5e4dd2794a4a793b9a512f0b8b658b1a3bf535f3d2ae19aed1aa5bd517b05",
+  "environment": "Network-isolated QEMU simulator, nested Linux guest, Chromium with the packaged JavaScript and CSS",
+  "exampleReadings": [
+    "CPU utilization\n0.8%\nVirtual CPUs \u00b7 1",
+    "Unraid memory usage\n182.0 MiB\nAssigned memory \u00b7 384.0 MiB\nGuest memory used 45.5 MiB",
+    "Network traffic\nReceived 335.8 B/s\nSent 328.8 B/s"
+  ],
+  "inspectedSampleRetainedFocus": true,
+  "hardwareAndSettingsHistory": true,
+  "savedConfiguration": {
+    "vcpus": 2,
+    "memoryMiB": 512
+  },
+  "activeConfiguration": {
+    "vcpus": 1,
+    "memoryMiB": 384
+  },
+  "sameGuestInstance": true,
+  "browserRegressionTestsPassed": 159,
+  "visualFixture": {
+    "locales": [
+      "en_US",
+      "nl_NL"
+    ],
+    "widthsCSSPixels": [
+      320,
+      768,
+      1440
+    ],
+    "surfaces": [
+      "light",
+      "dark"
+    ]
+  }
+}

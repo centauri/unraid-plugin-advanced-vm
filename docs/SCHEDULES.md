@@ -1,5 +1,8 @@
 # VM backup and snapshot schedules
 
+Open **Backup center → Backup scheduler → Snapshot schedules** and select a VM. **Open VM schedule** opens that VM’s policy in Automation. The same policy is available under **Snapshots → Snapshot schedule and retention**. Both VM editors link back to the selected VM in the central planner. The selected VM and policy survive saving, browser Back, Forward and reload. Saving the retention count leaves existing snapshots in place until the next successful creation.
+
+
 Select a backup or snapshot schedule on the left to view and edit its policy. Schedule status reads the last recorded outcomes and next occurrence for that VM and capture type. A skipped run shows its recorded reason. **Open task** follows a submitted occurrence by its durable job ID. Opening these views does not dispatch a schedule.
 
 
@@ -31,6 +34,16 @@ A VM in the wrong power state, an unsupported configuration, missing/full pool, 
 
 Select **VM → Snapshots → Snapshot schedule and retention**, set the count and timer, then save the policy. The state directory is required. Overlays live beside the VM disks, and scheduled snapshots use the same reviewed operation as manual captures. The backup destination is independent. A snapshot and backup for the same VM have distinct occurrence keys and calendar watermarks. A conflict at a due time skips that occurrence and records the reason. Open the task to verify capture and oldest-point cleanup. [Snapshot retention](SNAPSHOTS.md)
 
+## Schedule a restore test from UpCloud
+
+Open **Backups → Backup scheduler → Scheduled restore tests**, then choose a VM. **VM → Automation → Scheduled restore tests** edits the same policy. Choose a configured S3 destination, verification profile, maximum backup age, weekdays, time, timezone and verification window. A new policy starts disabled. The initial values are Sunday at 03:00, a seven-day age limit and a two-hour window.
+
+At the scheduled time the worker selects the newest completed stopped-VM full backup for that VM at the selected destination, using its original capture timestamp. A test shares the existing storage worker and can wait for it until the deadline. Pool space and guest memory are checked before download. The disposable guest uses a fresh identity, isolated networking and the chosen guest checks. A running test may complete after its deadline. A restart reconciles submitted work and skips missed starts.
+
+The status panel shows the next test, pending deadline, overdue time and latest successful scheduled test. Enable **Settings → Notifications** for native warnings and recovery messages. A missed or failed test opens one incident at the deadline. Later missed tests keep that incident open. Only a verified scheduled boot and cleanup for the same policy close it. Delivery failures are retried using the same event ID. While delivery is unavailable the latest transition for each VM is retained. A crash between native delivery and acknowledgement can cause redelivery of that event.
+
+Deadlines, incidents, pending notifications and successful test times use the operation pool. Removing or disabling a policy retires its watch. A new destination or guest check starts a new watch.
+
 ## Clock and restart behavior
 
 Schedules use civil calendar days, not fixed 24-hour durations. The first occurrence of a repeated wall-clock time is selected once; a nonexistent time during a forward clock transition is skipped. Selected weekdays are evaluated in the schedule's explicit timezone. Tests include Europe/Amsterdam's one-hour transitions and Australia's half-hour Lord Howe transition. Resolution follows Go's [timezone and interval APIs](https://pkg.go.dev/time); the executable embeds a [timezone database fallback](https://pkg.go.dev/time/tzdata).
@@ -56,3 +69,23 @@ Idle ticks do not change either configuration or schedule database content/times
 Application-specific backup, notifications and startup dependency graphs with readiness tests require further milestones.
 
 Scheduled backups honor the VM’s separately saved [retention policy](RETENTION.md).
+
+## Planned recovery options
+
+The shared scheduler and each VM's backup schedule show the file, disk and whole-VM recovery routes for the selected capture mode. The preview uses the saved libvirt definition. Disk ownership, storage availability, snapshots and guest readiness are checked again at execution. Only a successful boot test confirms bootability.
+
+Under **VM → Backups → VM backup policy → Backup downtime**, mark **This VM uses BitLocker** for a known encrypted guest. This is an administrator declaration, independent of permission to shut down. UEFI or a TPM also prompts guidance about firmware recovery. For a live or incremental point the disks can be recovered, while a whole-VM restore requiring UEFI variables or TPM state needs a supported stopped full backup. Use a verified VHDX and unlock the volume in Windows for BitLocker file recovery.
+
+**Use stopped full backup** changes the draft. A shared shortcut applies to all selected VMs and requires existing shutdown permission and a compatible full-backup profile for every member. Save the schedule to apply the choice. Editing a shared member opens the shared schedule. Each VM retains its own downtime policy.
+
+The packaged planner was tested with a running Secure Boot Windows guest with an active BitLocker system volume and a second BIOS guest definition with a RAW disk. The WebGUI checks covered both planning screens, explicit shutdown permission, a mixed-permission group and an unsaved mode change. [Simulator results](../tests/evidence/schedule-recovery-2026-11-21c.json)
+
+### Open a saved backup schedule
+
+In **Backup center → Backup scheduler**, select the schedule and choose **Open VM schedule** beside a member. From that VM, **Open shared schedule** opens the common editor. A save updates all members. Browser Back and Forward return to the selected schedule and VM, including after a rename. Opening an old VM link after removing that member shows that the schedule is unavailable for that VM.
+
+### External copy and S3 restore test schedules
+
+In **Backup center → Backup scheduler**, select **Scheduled external copies** or **Scheduled restore tests** and choose a VM. **Open VM schedule** opens its matching editor under **Automation**. **Open in backup scheduler** returns to the same VM and schedule centrally.
+
+Each VM has one slot per schedule type. Changing the destination or time keeps its link valid. Saving changes updates either view. Browser Back, Forward and reload preserve the selection. If the selected VM disappears, the central picker shows its UUID as unavailable until you choose another VM.

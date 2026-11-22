@@ -12,5 +12,5 @@ if (!\AdvancedVM\authenticated()) { http_response_code(401); return; }
 <link rel="stylesheet" href="/webGui/styles/jquery.filetree.css">
 <script src="/webGui/javascript/jquery.filetree.js" defer></script>
 <div id="avm-root"></div>
-<script>window.AVM = <?= \AdvancedVM\json(['consoles' => \AdvancedVM\consolePreferences(), 'host' => gethostname(), 'csrf' => \AdvancedVM\csrfToken(), 'catalog' => \AdvancedVM\catalog()]) ?>;</script>
+<script>window.AVM = <?= \AdvancedVM\json(['consoles' => \AdvancedVM\consolePreferences(), 'host' => gethostname(), 'locale' => \AdvancedVM\displayLocale(), 'csrf' => \AdvancedVM\csrfToken(), 'catalog' => \AdvancedVM\catalog()]) ?>;</script>
 <script src="<?= \AdvancedVM\asset('app.js') ?>" defer></script>

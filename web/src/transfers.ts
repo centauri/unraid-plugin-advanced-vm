@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import {capacityField} from "./capacity";
 import { api } from "./api";
-import { el, field, input } from "./dom";
+import { button, el, field, input } from "./dom";
 import { t } from "./i18n";
 import { reviewed } from "./provisioning";
-import { recoveryMenu, type RecoverySelection } from "./recovery-menu";
+import { type RecoverySelection } from "./recovery-menu";
 import {
   libraryContext,
   recordPanel,
   dateText,
   formatBytes,
   nameProblem,
-  emptyEntry,
-  preserveMissing,
   type LibraryContext,
 } from "./library";
-import type { Section } from "./sections";
+import { routeHash } from "./navigation";
 import type { VM } from "./types";
 import type { BackupSet } from "./backups";
 
@@ -260,79 +258,150 @@ function exportRecord(vm: VM, ctx: LibraryContext, done: () => Promise<void>) {
 export function transferView(
   selection: RecoverySelection,
   done: () => Promise<void>,
+  knownVMs: VM[],
+  initialDirectory: string,
+  changed: () => void,
 ) {
-  return recoveryMenu(
-    "Transfer sources",
-    "Refresh transfer inventory",
-    "Reading transfer inventory…",
-    selection,
-    async () => {
-      const [ctx, [inventory, host]] = await Promise.all([
-        libraryContext(),
-        Promise.allSettled([
-          api("transfers") as Promise<Inventory>,
-          api("vms") as Promise<VM[]>,
-        ]),
-      ]);
-      const entries: Section[] = [],
-        warnings: string[] = [];
-      const error =
-        inventory.status === "rejected"
-          ? String(inventory.reason.message)
-          : inventory.value.directory !== (ctx.s.transferDirectory || "")
-            ? t("Settings changed. Refresh this inventory.")
-            : "";
-      if (error) warnings.push(error);
-      if (!error && inventory.status === "fulfilled") {
-        for (const f of [
-          ...(inventory.value.entries || []),
-          ...(inventory.value.unavailable || []),
-        ]) {
-          entries.push({
-            key: "file:" + f.name,
-            title: f.name,
-            icon: f.format === "avm" ? "archive" : "file-o",
-            detail: [
-              f.format.toUpperCase(),
-              f.set?.vmName || formatBytes(f.fileBytes),
-              f.blocked ? t("Unavailable") : "",
-            ]
-              .filter(Boolean)
-              .join(" · "),
-            open: () => importRecord(f, ctx, done,host.status==="fulfilled"?host.value.find(vm=>vm.hostMemoryMiB)?.hostMemoryMiB:undefined),
-          });
-        }
+  const root = el("section", "", "avm-transfers");
+  const header = el("header", "", "avm-transfer-heading");
+  const status = el("span");
+  status.setAttribute("role", "status");
+  const refresh = button("Refresh transfer inventory", () => void load());
+  header.append(el("h2", t("Import / Export")), status, refresh);
+  const layout = el("div", "", "avm-section-layout");
+  const nav = el("nav", "", "avm-section-menu");
+  const picker = el("select", "", "avm-device-picker");
+  nav.setAttribute("aria-label", t("Transfer sources"));
+  picker.setAttribute("aria-label", t("Transfer sources"));
+  picker.onchange = () => choose(picker.value);
+  const panel = el("div", "", "avm-section-body");
+  panel.id = "avm-transfer-detail";
+  picker.setAttribute("aria-controls", panel.id);
+  const warnings = el("div");
+  nav.append(picker);
+  layout.append(nav, panel);
+  root.append(header, warnings, layout);
+
+  let machines = knownVMs, inventory: Inventory | undefined, ctx: LibraryContext | undefined;
+  let fileError = "", hostError = "", contextError = "";
+  let hostsReady = false, filesReady = false;
+  let viewStamp = "";
+  const controls = new Map<string, {row:HTMLButtonElement; title:HTMLElement; hint:HTMLElement; option:HTMLOptionElement}>();
+  selection.key ||= "files";
+
+  function choose(key: string) {
+    if (key === selection.key) return;
+    selection.key = key;
+    draw();
+    changed();
+  }
+
+  function draw() {
+    const key = selection.key;
+    const directory = ctx ? (ctx.s.transferDirectory || "") : initialDirectory;
+    const mismatch = !!ctx && !!inventory && inventory.directory !== directory;
+    const issue = fileError || (mismatch ? t("Settings changed. Refresh this inventory.") : "");
+    const files = inventory && !issue ? [...(inventory.entries || []), ...(inventory.unavailable || [])] : [];
+    const sources = [
+      {id:"files", name:t("Import files"), hint:filesReady && !issue ? String(files.length) : ""},
+      ...machines.map(vm => ({id:"vm:"+vm.uuid, name:vm.name || vm.uuid, hint:t("Source VM")+" · "+t(vm.state)})),
+      ...files.map(f => ({id:"file:"+f.name, name:f.name, hint:[f.format.toUpperCase(),f.set?.vmName || formatBytes(f.fileBytes),f.blocked && t("Unavailable")].filter(Boolean).join(" · ")})),
+    ];
+    if (!sources.some(item => item.id === key))
+      sources.push({id:key, name:key.slice(key.indexOf(":")+1), hint:t("Selected source")});
+    const keep = new Set(sources.map(item => item.id));
+    for (const [id, control] of controls) if (!keep.has(id)) {
+      control.row.remove(); control.option.remove(); controls.delete(id);
+    }
+    // Keep existing controls in place when the other inventory finishes. A focused
+    // VM button or an open mobile picker must survive the directory scan.
+    for (const {id,name,hint} of sources) {
+      let control = controls.get(id);
+      if (!control) {
+        const row = button("", () => choose(id), "avm-section-choice");
+        const text = el("span"), title = el("strong"), note = el("small");
+        const icon = el("i", "", "fa fa-"+(id === "files" ? "folder-open-o" : id.startsWith("vm:") ? "desktop" : "file-o"));
+        icon.setAttribute("aria-hidden","true");
+        text.append(title,note); row.append(icon,text);
+        row.dataset.navFocus = "transfer/"+id;
+        row.dataset.sectionKey = id;
+        row.setAttribute("aria-controls",panel.id);
+        const option = el("option"); option.value = id;
+        nav.append(row); picker.append(option);
+        control = {row,title,hint:note,option}; controls.set(id,control);
       }
-      if (!entries.length)
-        entries.push(
-          emptyEntry(
-            "Import files",
-            "files",
-            error ||
-              (!ctx.s.transferDirectory
-                ? "Select a transfer directory in Storage settings."
-                : "No supported import sources found."),
-          ),
-        );
-      if (host.status === "fulfilled") {
-        for (const vm of host.value)
-          entries.push({
-            key: "vm:" + vm.uuid,
-            title: vm.name || vm.uuid,
-            icon: "desktop",
-            detail: t("Source VM") + " · " + t(vm.state),
-            open: () => exportRecord(vm, ctx, done),
-          });
-      } else
-        warnings.push(
-          t("Virtual machines") + " · " + String(host.reason.message),
-        );
-      return {
-        entries: preserveMissing(entries, selection.key),
-        notice: t("Import / Export"),
-        warnings,
-      };
-    },
-    () => [],
-  );
+      if (control.title.textContent !== name) control.title.textContent = name;
+      if (control.hint.textContent !== hint) control.hint.textContent = hint;
+      const label = [name,hint].filter(Boolean).join(" · ");
+      if (control.option.textContent !== label) control.option.textContent = label;
+      if (id === key) control.row.setAttribute("aria-current","true");
+      else control.row.removeAttribute("aria-current");
+    }
+    picker.value = key;
+
+    const isVM = key.startsWith("vm:");
+    const list = key === "files";
+    const vm = isVM ? machines.find(v => "vm:"+v.uuid === key) : undefined;
+    const file = files.find(f => "file:"+f.name === key);
+    const scanError = isVM ? hostError : issue || (!list && hostError);
+    const ready = isVM ? hostsReady : filesReady && (list || hostsReady);
+    const stamp = JSON.stringify(list
+      ? [key,ready,issue,directory,files.map(f=>[f.name,f.format,f.fileBytes])]
+      : [key,ready,scanError,!!ctx,contextError,directory,isVM ? vm?.revision : file?.modified]);
+    if (stamp === viewStamp) return;
+    viewStamp = stamp;
+    if (list) {
+      const section = el("section", "", "avm-transfer-files");
+      section.append(el("h3",t("Import files")));
+      if (directory) section.append(el("p",directory,"avm-transfer-directory"));
+      if (!ready || issue || !files.length) section.append(el("p",issue || t(!ready
+        ? "Reading transfer inventory…" : !directory ? "Select a transfer directory in Storage settings." : "No supported import sources found.")));
+      else for (const f of files) {
+        const id = "file:"+f.name, link = el("a",f.name);
+        link.href = routeHash({view:"Import / Export",item:id});
+        link.onclick = event => {
+          if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+            event.preventDefault(); choose(id);
+            panel.querySelector<HTMLElement>("h2, h3")?.focus({preventScroll:true});
+          }
+        };
+        const row = el("div", "", "avm-transfer-file");
+        row.append(link, el("small",[f.format.toUpperCase(),formatBytes(f.fileBytes)].filter(Boolean).join(" · ")));
+        section.append(row);
+      }
+      panel.replaceChildren(section);
+    } else if (ctx && ready && !scanError && (vm || file)) {
+      panel.replaceChildren(vm ? exportRecord(vm,ctx,done) : importRecord(file!,ctx,done, machines.find(v=>v.hostMemoryMiB)?.hostMemoryMiB));
+    } else {
+      const heading = vm?.name || file?.name || key.slice(key.indexOf(":")+1);
+      panel.replaceChildren(el("h3",heading),el("p",scanError || contextError || t(!ready || !ctx
+        ? "Reading transfer inventory…" : "The selected item is no longer in this inventory. Select another item.")));
+    }
+    const heading = panel.querySelector<HTMLElement>("h2, h3");
+    if (heading) heading.tabIndex = -1;
+  }
+
+  async function load() {
+    if (refresh.disabled) return;
+    refresh.disabled = true;
+    filesReady = hostsReady = false;
+    fileError = hostError = contextError = "";
+    ctx = undefined;
+    viewStamp = "";
+    status.textContent = t("Reading transfer inventory…");
+    warnings.replaceChildren();
+    draw();
+    const update = () => { if (root.isConnected) draw(); };
+    await Promise.all([
+      libraryContext().then(value => {ctx = value;}, e => {contextError = String(e.message);}).then(update),
+      api("vms").then((rows:VM[]) => {machines = rows;}, e => {hostError = String(e.message);}).then(() => {hostsReady = true; update();}),
+      api("transfers").then((value:Inventory) => {inventory = value;}, e => {inventory = undefined; fileError = String(e.message);}).then(() => {filesReady = true; update();}),
+    ]);
+    if (!root.isConnected) return;
+    for (const reason of [contextError,hostError,fileError].filter(Boolean)) warnings.append(el("p",reason,"avm-guidance avm-blocked"));
+    status.textContent = "";
+    refresh.disabled = false;
+  }
+  void load();
+  return root;
 }

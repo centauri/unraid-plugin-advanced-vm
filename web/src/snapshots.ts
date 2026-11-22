@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
+import {componentFacts, componentSettings} from "./component-settings";
 import { protectionForm } from "./protection";
 import { api } from "./api";
 import {backupCreator} from "./backups";
 import { button,el } from "./dom";
 import { t } from "./i18n";
+import type { Section } from "./sections";
 import type { VM, SnapshotInventory } from "./types";
 
 import {
@@ -32,6 +34,14 @@ function warningText(message: string) {
 }
 
 type Snapshot = SnapshotInventory["entries"][number];
+function snapshotKey(entry: Snapshot, selection: string) {
+  // The inventory ID identifies the source and full catalogue name. Its timestamp
+  // distinguishes a later snapshot that reuses the same name when available.
+  const catalogueKey = "snapshot:" + (entry.id || entry.source + ":" + entry.name) + ":" + (entry.created || "");
+  // Preserve timeline bookmarks from before managed IDs were exposed.
+  return entry.managedId && selection !== catalogueKey ? "snapshot:managed:" + entry.managedId : catalogueKey;
+}
+
 function fileTable(entry: Snapshot) {
   const table = el("table", "", "avm-table"),
     head = el("thead"),
@@ -101,16 +111,12 @@ function snapshotPanel(
   const heading = el("header", "", "avm-card avm-device-heading");
   heading.append(
     el("h3", entry.name),
-    el(
-      "p",
-      [
-        sourceLabel(entry),
-        entry.created && new Date(entry.created).toLocaleString(),
-        entry.parent && t("Parent") + " · " + entry.parent,
-      ]
-        .filter(Boolean)
-        .join(" · "),
-    ),
+    componentFacts([
+      ["Source", sourceLabel(entry)],
+      ["Created", entry.created ? new Date(entry.created).toLocaleString() : undefined],
+      ["Capture type", t(entry.capture === "disk_only" ? "Disk checkpoint" : entry.capture === "memory_included" ? "Memory state recorded" : "Capture type unknown")],
+      ["Parent", entry.parent],
+    ]),
   );
   if (entry.description) heading.append(el("p", entry.description));
   panel.append(heading);
@@ -143,7 +149,8 @@ function snapshotPanel(
     (result.ownedName !== entry.name
       ? "Only the oldest managed snapshot can be merged into its base."
       : "");
-  const controls = el("div", "", "avm-hardware");
+  const restore = restoreReason ? blockedAction("Restore disk snapshot", restoreReason)
+    : protectionForm(vm, "snapshot.restore", allowed, submitted, entry.name);
   const prune = pruneReason
     ? blockedAction("Remove disk snapshot", pruneReason)
     : protectionForm(vm, "snapshot.prune", allowed, submitted, entry.name);
@@ -151,40 +158,13 @@ function snapshotPanel(
     prune.append(
       el("p", t("Oldest managed snapshot") + " · " + result.ownedName),
     );
-  controls.append(
-    restoreReason
-      ? blockedAction("Restore disk snapshot", restoreReason)
-      : protectionForm(vm, "snapshot.restore", allowed, submitted, entry.name),
-    prune,
-  );
-  panel.append(controls);
+  if (restoreReason && pruneReason) panel.append(restore, prune);
+  else panel.append(componentSettings([restore, prune], restore, "actions"));
   const files = el("details", "", "avm-card avm-record-details");
   files.append(el("summary", t("Snapshot files and consistency")));
   const details = el("dl", "", "avm-snapshot-meta");
-  for (const [k, v] of [
-    [
-      "Created",
-      entry.created
-        ? new Date(entry.created).toLocaleString()
-        : t("unavailable"),
-    ],
-    [
-      "Capture type",
-      t(
-        entry.capture === "disk_only"
-          ? "Disk checkpoint"
-          : entry.capture === "memory_included"
-            ? "Memory state recorded"
-            : "Capture type unknown",
-      ),
-    ],
-    [
-      "Consistency",
-      t(managed ? "Crash-consistent" : "Not established by this metadata"),
-    ],
-    ["Parent", entry.parent || "—"],
-  ])
-    details.append(el("dt", t(k)), el("dd", v));
+  details.append(el("dt", t("Consistency")),
+    el("dd", t(managed ? "Crash-consistent" : "Not established by this metadata")));
   files.append(
     details,
     el(
@@ -222,23 +202,39 @@ export function snapshotView(
   submitted: () => Promise<void>,
   selection: RecoverySelection,
   policy: () => HTMLElement,
-  recovery?: { configured:boolean; open:()=>void },
+  recovery: { configured:boolean; open:()=>void },
+  selected: (replace: boolean) => void,
+  vmRemoved: () => void,
+  navigationSlot: HTMLElement,
 ) {
   let result: SnapshotInventory | undefined;
-  return recoveryMenu(
+  let lastSelected: { key: string; name: string } | undefined;
+  const node = recoveryMenu(
     "Snapshot timeline",
     "Refresh snapshot timeline",
     "Loading snapshot metadata",
     selection,
     async () => {
-      result = undefined;
-      const observation: SnapshotInventory = await api("snapshots", undefined, {
-        vmId: vm.uuid,
-      });
-      if (observation.vmId?.toLowerCase() !== vm.uuid.toLowerCase())
-        throw Error(t("Snapshot response belongs to another VM."));
+      let observation: SnapshotInventory;
+      try {
+        observation = await api("snapshots", undefined, { vmId: vm.uuid });
+        if (observation.vmId?.toLowerCase() !== vm.uuid.toLowerCase())
+          throw Error(t("Snapshot response belongs to another VM."));
+        if (observation.vmMissing) {
+          if (node.isConnected) vmRemoved();
+          throw Error(t("This VM is no longer available."));
+        }
+      } catch (error) {
+        result = undefined;
+        throw error;
+      }
       result = observation;
       return {
+        // Allocation counters can change while a guest is writing. Keep an open
+        // form intact until the catalogue, identity or actionable state changes.
+        revision: JSON.stringify([observation.revision, observation.vmRevision,
+          observation.complete, observation.writable, observation.ownedName, observation.managedNames,
+          observation.warnings, observation.entries.map(e => [snapshotKey(e, selection.key), e.recognized, e.warnings])]),
         notice: t(
           !observation.complete
             ? "Snapshot inventory is incomplete"
@@ -249,7 +245,7 @@ export function snapshotView(
         observedAt: observation.observedAt,
         warnings: observation.warnings.map(warningText),
         entries: observation.entries.map((entry) => ({
-          key: "snapshot:" + entry.source + ":" + entry.name,
+          key: snapshotKey(entry, selection.key),
           title: entry.name,
           detail: [
             entry.created && new Date(entry.created).toLocaleString(),
@@ -258,39 +254,61 @@ export function snapshotView(
             .filter(Boolean)
             .join(" · "),
           icon: "camera",
-          open: () => snapshotPanel(vm, observation, entry, allowed, submitted),
+          open: () => {
+            lastSelected = {key:snapshotKey(entry, selection.key), name:entry.name};
+            return snapshotPanel(vm, observation, entry, allowed, submitted);
+          },
         })),
       };
     },
-    () => [
-      {
-        key: "create",
-        title: t("Create disk snapshot"),
-        icon: "plus",
-        open: () => {
-          const reason = catalogueReason(vm, result);
-          return reason
-            ? blockedAction("Create disk snapshot", reason)
-            : protectionForm(vm, "snapshot.create", allowed, submitted);
+    () => {
+      const tools: Section[] = [
+        {
+          key: "create",
+          title: t("Create disk snapshot"),
+          icon: "plus",
+          open: () => {
+            const reason = catalogueReason(vm, result);
+            return reason
+              ? blockedAction("Create disk snapshot", reason)
+              : protectionForm(vm, "snapshot.create", allowed, submitted);
+          },
         },
-      },
-      {
-        key:"stopped-point", title:t("Stopped recovery point"), icon:"archive",
-        open:()=>{
-          const card=el("section","","avm-card");
-          card.append(el("h3",t("Stopped recovery point")),el("p",t("Capture independent copies of the disks, firmware variables and supported software TPM together. This full recovery point uses the backup directory and its retention policy.")));
-          if(vm.state!=="shut off"||!recovery?.configured)card.append(blockedAction("Create stopped recovery point",vm.state!=="shut off"?"The VM must be fully stopped.":"Select backup and operation state directories in Storage settings."));
-          else card.append(backupCreator(vm,allowed,0,submitted));
-          if(recovery)card.append(button("Open VM backups to restore",recovery.open));
-          return card;
-        }
-      },
-      {
-        key: "policy",
-        title: t("Snapshot schedule and retention"),
-        icon: "calendar",
-        open: policy,
-      },
-    ],
+        {
+          key:"stopped-point", title:t("Stopped recovery point"), icon:"archive",
+          open:()=>{
+            const card=el("section","","avm-card");
+            card.append(el("h3",t("Stopped recovery point")),el("p",t("Capture independent copies of the disks, firmware variables and supported software TPM together. This full recovery point uses the backup directory and its retention policy.")));
+            if(vm.state!=="shut off"||!recovery?.configured)card.append(blockedAction("Create stopped recovery point",vm.state!=="shut off"?"The VM must be fully stopped.":"Select backup and operation state directories in Storage settings."));
+            else card.append(backupCreator(vm,allowed,0,submitted));
+            if(recovery)card.append(button("Open VM backups to restore",recovery.open));
+            return card;
+          }
+        },
+        {
+          key: "policy",
+          title: t("Snapshot schedule and retention"),
+          icon: "calendar",
+          open: policy,
+        },
+      ];
+      if (selection.key.startsWith("snapshot:") &&
+          !result?.entries.some(entry => snapshotKey(entry, selection.key) === selection.key)) {
+        tools.unshift({
+          key: selection.key, title: t("Selected snapshot unavailable"), icon: "camera",
+          detail: lastSelected?.key === selection.key ? lastSelected.name : undefined,
+          open: () => {
+            const panel = blockedAction("Selected snapshot unavailable", result?.complete
+              ? "This snapshot is no longer listed for this VM."
+              : "The current snapshot inventory could not be verified.");
+            panel.setAttribute("role", "status");
+            return panel;
+          },
+        });
+      }
+      return tools;
+    },
+    undefined, selected, 10000, navigationSlot,
   );
+  return node;
 }

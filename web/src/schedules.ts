@@ -1,9 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-only
+import { scheduleKey } from "./schedule-selection";
+import { scheduleRecovery } from "./schedule-recovery";
 import { plannerDestinations } from "./planner-destinations";
 import { scheduleActivity } from "./schedule-status";
 import { button, el, field, input } from "./dom";
 import { t } from "./i18n";
 import type { Settings, VM, BackupSchedule } from "./types";
+// Updating one VM's time must not move its row or rewrite an unchanged configuration.
+export function withSchedule(records: BackupSchedule[], draft: BackupSchedule) {
+  const i = records.findIndex(row => row.vmId === draft.vmId);
+  if (i === -1) return [...records, draft];
+  const next = records.slice();
+  next[i] = draft;
+  return next;
+}
+
 export const weekdays = [
   "Sunday",
   "Monday",
@@ -18,7 +29,8 @@ export function timingFields(
   snapshot = false,
   copy = false,
 ) {
-  const section = el("div");
+  const section = el("div", "", "avm-timing-fields");
+  const restore = draft.capture === "restore-external";
   const enabled = input("", "checkbox");
   enabled.checked = draft.enabled;
   enabled.onchange = () => (draft.enabled = enabled.checked);
@@ -28,22 +40,39 @@ export function timingFields(
   zone.oninput = () => (draft.timezone = zone.value);
   section.append(
     field(
-      snapshot
-        ? "Enable this snapshot schedule"
-        : copy
-          ? "Enable this copy schedule"
-          : "Enable this backup schedule",
+      restore
+        ? "Enable this restore test schedule"
+        : snapshot
+          ? "Enable this snapshot schedule"
+          : copy
+            ? "Enable this copy schedule"
+            : "Enable this backup schedule",
       enabled,
     ),
     field(
-      snapshot ? "Snapshot time" : copy ? "Copy time" : "Backup time",
+      restore
+        ? "Restore test time"
+        : snapshot
+          ? "Snapshot time"
+          : copy
+            ? "Copy time"
+            : "Backup time",
       time,
     ),
     field("IANA timezone", zone),
   );
   const days = el("fieldset", "", "avm-weekdays");
   days.append(
-    el("legend", t(snapshot ? "Snapshot weekdays" : "Backup weekdays")),
+    el(
+      "legend",
+      t(
+        restore
+          ? "Restore test weekdays"
+          : snapshot
+            ? "Snapshot weekdays"
+            : "Backup weekdays",
+      ),
+    ),
   );
   weekdays.forEach((name, index) => {
     const c = input("", "checkbox");
@@ -85,7 +114,7 @@ export function scheduleEditor(
   action: (fn: () => Promise<void>) => Promise<void>,
   snapshot = false,
   openTask?: (id: string) => void,
-  openShared?: (group: string) => void,
+  openShared?: (key: string) => void,
   inventory: VM[] = [],
 ) {
   const section = el("section", "", "avm-card");
@@ -124,10 +153,16 @@ export function scheduleEditor(
         member.vmId,
     );
     section.append(el("p", t("Selected VMs") + " · " + labels.join(", ")));
-    if (openShared)
-      section.append(
-        button("Open shared schedule", () => openShared(existing.group!)),
-      );
+    section.append(scheduleRecovery([{ label: vm.name, vm }], existing.capture, settings));
+    if (openShared && existing.capture && vm.backupProfile?.full &&
+      settings.backupShutdownSeconds?.[vm.uuid] && (settings.bitLockerVMs?.[vm.uuid] || vm.saved.tpm || vm.saved.nvram || vm.saved.firmware === "efi")) {
+      section.append(button("Review stopped full backup in shared schedule", () => openShared(scheduleKey(existing))));
+    }
+    if (openShared) {
+      const link = button("Open shared schedule", () => openShared(scheduleKey(existing)));
+      link.dataset.navFocus = "shared-schedule/" + vm.uuid;
+      section.append(link);
+    }
     const layout = el("div", "", "avm-automation-panels");
     layout.append(
       section,
@@ -205,12 +240,22 @@ export function scheduleEditor(
       capture.append(opt);
     }
     capture.value = draft.capture || "";
+    const recovery = el("div");
+    const redraw = () => {
+      recovery.replaceChildren(scheduleRecovery([{ label: vm.name, vm }], capture.value, settings, () => {
+        capture.value = "";
+        capture.dispatchEvent(new Event("change"));
+        capture.focus();
+      }));
+    };
     capture.onchange = () => {
       if (capture.value) draft.capture = capture.value;
       else delete draft.capture;
       showConditions();
+      redraw();
     };
-    section.append(field("Scheduled capture mode", capture));
+    redraw();
+    section.append(field("Scheduled capture mode", capture), recovery);
   }
   section.append(
     timingFields(draft, snapshot),
@@ -239,26 +284,22 @@ export function scheduleEditor(
         "avm-warning",
       ),
     );
-  section.append(
-    button(snapshot ? "Save snapshot policy" : "Save backup schedule", () =>
-      action(async () => {
-        if (!draft.time || !draft.timezone || draft.weekdays.length === 0)
-          throw Error(t("Select a time, timezone and at least one weekday."));
-        if (snapshot) {
-          if (!keep.checkValidity())
-            throw Error(t("Choose a retention count between 1 and 62."));
-          draft.keep = keep.valueAsNumber;
-        }
-        const next = structuredClone(settings);
-        const schedules = next[key] || [];
-        const index = schedules.findIndex((s) => s.vmId === vm.uuid);
-        if (index >= 0) schedules[index] = draft;
-        else schedules.push(draft);
-        next[key] = schedules;
-        await save(next);
-      }),
-    ),
+  const submit = button(snapshot ? "Save snapshot policy" : "Save backup schedule", () =>
+    action(async () => {
+      if (!draft.time || !draft.timezone || draft.weekdays.length === 0)
+        throw Error(t("Select a time, timezone and at least one weekday."));
+      if (snapshot) {
+        if (!keep.checkValidity())
+          throw Error(t("Choose a retention count between 1 and 62."));
+        draft.keep = keep.valueAsNumber;
+      }
+      const next = structuredClone(settings);
+      next[key] = withSchedule(next[key] || [], draft);
+      await save(next);
+    }),
   );
+  submit.dataset.navFocus = (snapshot ? "save-snapshot/" : "save-backup/") + vm.uuid;
+  section.append(submit);
   if (existing)
     section.append(
       button(
@@ -366,13 +407,11 @@ export function copyScheduleEditor(
         throw Error(t("Choose a destination, time, timezone and weekday."));
       await save({
         ...settings,
-        copySchedules: [
-          ...currentRecords().filter((s) => s.vmId !== vm.uuid),
-          { ...draft, capture: target.mode, destination: target.id },
-        ],
+        copySchedules: withSchedule(currentRecords(), { ...draft, capture: target.mode, destination: target.id }),
       });
     }),
   );
+  submit.dataset.navFocus = "save-copy/" + vm.uuid;
   const hint = el(
     "p",
     t("Configure a paired host, NAS share or S3 bucket first."),

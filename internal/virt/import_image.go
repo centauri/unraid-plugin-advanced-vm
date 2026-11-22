@@ -18,7 +18,7 @@ import (
 var importJail string
 
 func importImageCommand(ctx context.Context, mode, format string, src, out *os.File, size int64) ([]byte, error) {
-	if src == nil || size < 0 || size > 1<<50 || (mode != "info" && mode != "convert" && mode != "compare") || (mode != "info" && out == nil) {
+	if src == nil || size < 0 || size > 1<<50 || (mode != "info" && mode != "convert" && mode != "compare" && mode != "vhdx-export" && mode != "vhdx-compare") || (mode != "info" && out == nil) {
 		return nil, errors.New("invalid image operation")
 	}
 	switch format {
@@ -124,6 +124,32 @@ func ProbeImportImage(ctx context.Context, format string, src *os.File) (int64, 
 	}
 	return info.Size, nil
 }
+
+// WindowsRecoverySize reserves the full virtual disk plus VHDX metadata and block padding.
+func WindowsRecoverySize(ctx context.Context, format string, source *os.File) (int64, error) {
+	if format != "raw" && format != "qcow2" {
+		return 0, errors.New("Choose a standalone backup disk.")
+	}
+	size, err := ProbeImportImage(ctx, format, source)
+	if err != nil {
+		return 0, err
+	}
+	if size%512 != 0 || size > 64<<40 {
+		return 0, errors.New("The disk size is incompatible with VHDX.")
+	}
+	return size + size/32 + (32 << 20), nil
+}
+func ExportWindowsRecoveryDisk(ctx context.Context, format string, source, out *os.File, reserve int64) error {
+	if _, err := importImageCommand(ctx, "vhdx-export", format, source, out, reserve); err != nil {
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		return err
+	}
+	_, err := importImageCommand(ctx, "vhdx-compare", format, source, out, reserve)
+	return err
+}
+
 func allZero(v []byte) bool { return bytes.Count(v, []byte{0}) == len(v) }
 func ConvertImportImage(ctx context.Context, format string, src, out *os.File, size int64) error {
 	if err := out.Truncate(size); err != nil {

@@ -119,6 +119,9 @@ func parseMetrics(raw []byte) (map[string]uint64, int, error) {
 			continue
 		}
 		key := kv[0]
+		if key == "balloon.last_update" {
+			key = "balloon.last-update"
+		}
 		parts := strings.Split(key, ".")
 		if len(parts) == 3 {
 			index, err := strconv.ParseUint(parts[1], 10, 16)
@@ -149,7 +152,8 @@ func parseMetrics(raw []byte) (map[string]uint64, int, error) {
 				break
 			}
 		}
-		if !valid {
+		// libvirt uses a hyphen in the balloon freshness timestamp.
+		if !valid && key != "balloon.last-update" {
 			continue
 		}
 		value, err := strconv.ParseUint(kv[1], 10, 64)

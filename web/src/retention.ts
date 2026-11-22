@@ -64,6 +64,8 @@ export function downtimeEditor(
 ) {
   const card = el("section", "", "avm-card");
   const seconds = settings.backupShutdownSeconds?.[vm.uuid];
+  const bitLocker = input("", "checkbox");
+  bitLocker.checked = !!settings.bitLockerVMs?.[vm.uuid];
   const enabled = input("", "checkbox");
   enabled.checked = !!seconds;
   const timeout = input(String(seconds ?? 120), "number");
@@ -76,6 +78,8 @@ export function downtimeEditor(
   };
   card.append(
     el("h3", t("Backup downtime")),
+    field("This VM uses BitLocker", bitLocker),
+    el("p", t("The planner uses this declaration when choosing a recovery method. Shutdown permission is separate.")),
     field("Allow this VM to shut down for full backups", enabled),
     field("Graceful shutdown timeout in seconds", timeout),
     el(
@@ -87,6 +91,11 @@ export function downtimeEditor(
     button("Save downtime policy", () =>
       action(async () => {
         const next = structuredClone(settings);
+        const declared = { ...next.bitLockerVMs };
+        if (bitLocker.checked) declared[vm.uuid] = true;
+        else delete declared[vm.uuid];
+        if (Object.keys(declared).length) next.bitLockerVMs = declared;
+        else delete next.bitLockerVMs;
         const policies = { ...next.backupShutdownSeconds };
         if (enabled.checked) {
           const value = timeout.valueAsNumber;

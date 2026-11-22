@@ -42,7 +42,9 @@ func TestLastProtectionEvidenceSurvivesCleanupAndRestart(t *testing.T) {
 	record(first, "backup.copy", "external", "failed", "BACKUP_COPIED", time.Now())
 	record(first, "restore.define", "isolated-validation", "succeeded", "RESTORE_DEFINED", time.Now())
 	record(second, "backup.verify", "offline", "succeeded", "BACKUP_VERIFIED", time.Now())
-	other := record(second, "backup.copy", "remote", "succeeded", "BACKUP_COPIED", time.Now())
+	other := record(second, "backup.copy-chain", "external", "succeeded", "EXTERNAL_CHAIN_VERIFIED", time.Now())
+	record(second, "backup.copy-chain", "external", "failed", "EXTERNAL_CHAIN_VERIFIED", time.Now())
+	record(second, "backup.retrieve-chain", "external", "succeeded", "EXTERNAL_CHAIN_RETRIEVED", time.Now())
 	s.Close()
 	s, err = Open(path, check)
 	if err != nil {
@@ -63,5 +65,48 @@ func TestLastProtectionEvidenceSurvivesCleanupAndRestart(t *testing.T) {
 	}
 	if _, err := s.Get(earlier); err == nil {
 		t.Fatal("obsolete evidence was retained")
+	}
+}
+
+func TestRetentionAcknowledgmentPreservesCopyVerificationDate(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "operations.sqlite"), func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	j := newJob(model.ID(), "vm:test")
+	j.Plan.Change = model.Change{VMID: "test", Kind: "backup.copy", Mode: "external", Target: "first"}
+	if _, err = s.Create(j); err != nil {
+		t.Fatal(err)
+	}
+	verified := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	j.CopyVerifiedAt = &verified
+	for _, state := range []string{"partial", "failed"} {
+		j.State = state
+		j.Code = "CLOUD_RETENTION_PARTIAL"
+		j.Updated = time.Now().UTC()
+		if err = s.Update(j); err != nil {
+			t.Fatal(err)
+		}
+		proof, e := s.ProtectionEvidence(ctx)
+		if e != nil || proof["test"].Copy == nil || !proof["test"].Copy.At.Equal(verified) {
+			t.Fatal(state, proof, e)
+		}
+	}
+	next := newJob(model.ID(), "vm:test")
+	next.Plan.Change = j.Plan.Change
+	if _, err = s.Create(next); err != nil {
+		t.Fatal(err)
+	}
+	next.State = "succeeded"
+	next.Code = "BACKUP_COPIED"
+	next.Updated = verified.Add(time.Second)
+	if err = s.Update(next); err != nil {
+		t.Fatal(err)
+	}
+	proof, e := s.ProtectionEvidence(ctx)
+	if e != nil || proof["test"].Copy == nil || proof["test"].Copy.JobID != next.ID {
+		t.Fatal(proof, e)
 	}
 }

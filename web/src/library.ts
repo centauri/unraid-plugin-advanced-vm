@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+import { componentFacts } from "./component-settings";
 import { api } from "./api";
 import { el } from "./dom";
 import { t } from "./i18n";
@@ -53,17 +54,10 @@ export function recordPanel(
 ) {
   const root = el("article", "", "avm-library-record"),
     header = el("header"),
-    cols = el("div", "", "avm-library-columns");
+    tools = el("div", "", "avm-library-actions");
   header.append(el("h2", name), el("span", t(kind), "avm-badge"));
-  const detail = el("section", "", "avm-card"),
-    facts = el("dl", "", "avm-snapshot-meta");
-  detail.append(el("h3", t("Details")), facts);
-  for (const [key, value] of rows)
-    if (value) facts.append(el("dt", t(key)), el("dd", value));
-  const tools = el("div", "", "avm-library-actions");
   tools.append(...actions);
-  cols.append(detail, tools);
-  root.append(header, cols);
+  root.append(header, componentFacts(rows), tools);
   return root;
 }
 export function emptyEntry(

@@ -88,6 +88,30 @@ func (c *Client) readScope(ctx context.Context, ch model.Change, scope string) (
 			return out, errors.New("disk capacity has no temporary application scope")
 		}
 		raw, err = read("domblkinfo", ch.VMID, ch.Target)
+	case "memory.reporting":
+		if scope != "live" {
+			return out, errors.New("Memory reporting requires live scope.")
+		}
+		instance, err := c.liveID(ctx, ch.VMID)
+		if err != nil {
+			return out, err
+		}
+		raw, err := read("dumpxml", instance)
+		if err != nil {
+			return out, err
+		}
+		x, d, err := parseDefinition(string(raw), true)
+		if err != nil {
+			return out, err
+		}
+		if !strings.EqualFold(x.UUID, ch.VMID) {
+			return out, errors.New("VM identity changed")
+		}
+		if !supportsMemoryReporting(d) {
+			return out, errors.New("The active VM has no virtio memory balloon.")
+		}
+		out.Value, out.Extra = strconv.FormatUint(uint64(d.MemoryStatsPeriod), 10), instance
+		return out, nil
 	case "memory.balloon":
 		args := []string{"dumpxml", ch.VMID}
 		if scope == "config" {
@@ -306,6 +330,11 @@ func validateDefinition(d model.Definition, ch model.Change) error {
 			}
 		}
 		return errors.New("I/O thread is absent from the selected definition")
+	case "memory.reporting":
+		if !supportsMemoryReporting(d) || ch.Mode != "live" || (ch.Value != "10" && ch.Value != "0") || ch.Target != "" || ch.Extra != "" {
+			return errors.New("Unsupported memory reporting change.")
+		}
+		return nil
 	case "memory.balloon":
 		if !d.Balloon {
 			return errors.New("balloon device is absent from the selected definition")

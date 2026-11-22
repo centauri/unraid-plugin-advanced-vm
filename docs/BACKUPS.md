@@ -1,12 +1,12 @@
 # Backups and VM recovery
 
-Open **Advanced VM → Backups** for the host's backup management. **Backup coverage** lists the registered VMs, their configured schedule, the next run reported by the scheduler, the last recorded scheduling outcome and their latest completed set in the selected repository. Click a VM name to edit its schedule or click a completion date to inspect that set. Run times in the coverage table include the time zone. The open table refreshes scheduler status once per minute. Use **Refresh backup sets** to scan for new manifests. A completed set still has separate integrity and restore test results.
+Open **Advanced VM → Backup center** for the host's backup management. **Backup coverage** lists the registered VMs, their configured schedule, the next run reported by the scheduler, the last recorded scheduling outcome and their latest completed set in the selected repository. Click a VM name to edit its schedule or click a completion date to inspect that set. Run times in the coverage table include the time zone. The open table refreshes scheduler status once per minute. Use **Refresh backup sets** to scan for new manifests. A completed set still has separate integrity and restore test results.
 
 Open **Backup scheduler** to create a [shared schedule](SCHEDULES.md#shared-backup-schedules) for multiple VMs or open an existing schedule.
 
 Use **Filter by VM** to create a backup, edit that VM's schedule, or change its downtime and retention policy. Search the observed sets by VM name, UUID, set ID or status. Sets whose source VM is absent from the inventory remain available for inspection and supported recovery in the host view.
 
-Use **Open VM backups** and **Open in backup management** to switch views with the same VM and set, schedule or policy selected. Both views use the same repository, settings revision and reviewed operations. A set that disappears between views is shown as unavailable. **Backup contents and verification** lists disk targets and recovery state from the manifest. A snapshot on the original VM blocks registration and its name appears in the original-UUID panel.
+Use **Open VM backups** and **Open in backup management** to switch views with the same VM and set, schedule or policy selected. Browser **Back** restores the central selection, VM filter and search text. **Forward** reopens the same VM and backup set. Reloading a set link reads the current manifest inventory. Both views use the same repository, settings revision and reviewed operations. A set that disappears between views is shown as unavailable. **Backup contents and verification** lists disk targets and recovery state from the manifest. A snapshot on the original VM blocks registration and its name appears in the original-UUID panel.
 
 Cleanup runs after a new verified backup of the same mode under the same retention policy. The panel reports enrollment, restore holds and the current keep count. Select **VM backup policy** to change retention or shutdown permission. Opening, refreshing or browsing these views performs metadata reads only.
 
@@ -104,3 +104,14 @@ Manual and scheduled backups can enroll in [per-VM retention](RETENTION.md).
 ## External backup copies
 
 Completed sets can be copied to a paired Unraid host from either backup view. See [setup, verification and interruption recovery](EXTERNAL_BACKUP_COPIES.md). File-level recovery and incremental chains remain separate follow-up work; this release continues to produce independent full backups.
+
+## Recover on an empty replacement host
+
+Configure the operation, backup and restore directories on mounted local pools. In Settings add the original external destination and restore its credentials. For a client-encrypted destination, use the original offline recovery key and fingerprint. A previous operation journal is optional for discovery.
+
+1. Open **Backups → External backup copies** centrally and select the destination. Retrieve the completed stopped backup. Verify the manifest and payload before staging.
+2. Select the retrieved set and **Review restore with original UUID**. Check the new disk paths, required firmware and software TPM state.
+3. Disable the original host's automatic starts or physically isolate it. In the staging task, explicitly confirm that the source cannot start. The plugin can verify local identity conflicts. The administrator controls the other host.
+4. Review registration, then define the VM. It remains stopped, with native autostart disabled. Check the storage and network mappings, then start it deliberately. For TPM-protected Windows, verify Secure Boot, TPM readiness, protection and the unlocked system volume inside the guest.
+
+See the [replacement-host test evidence](BACKUP_QUALIFICATION.md).

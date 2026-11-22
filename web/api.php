@@ -26,9 +26,9 @@ if ($method === 'POST') {
     if (!is_string($body) || strlen($body) > 262144) { fail(400, 'Invalid request'); }
 } else {
     $resource = $_GET['resource'] ?? '';
-    if (!is_string($resource) || !in_array($resource, ['backup-files','external-backups','backup-targets','protection-evidence','status','hosts','host-pairing','settings','settings-storage','disk-pools','resource-overview','vms','tasks','task-history','metrics','metric-range','history-status','guest-details','history','logs','diagnostics','hardware','usb','networks','disk-growth','guest-capacity','console','snapshots','backups','templates','transfers','schedules'], true)) { fail(404, 'Unknown resource'); }
+    if (!is_string($resource) || !in_array($resource, ['cloud-retention','cloud-progress','backup-files','external-backups','external-chains','backup-targets','protection-evidence','status','hosts','host-pairing','settings','settings-storage','disk-pools','resource-overview','maintenance','vm-ids','vms','tasks','task-history','metrics','overview-metrics','metric-range','history-status','guest-details','history','logs','diagnostics','hardware','usb','networks','disk-growth','guest-capacity','console','snapshots','backups','templates','transfers','schedules'], true)) { fail(404, 'Unknown resource'); }
     $url .= '?resource=' . rawurlencode($resource);
-    if ($resource === 'metric-range' || $resource === 'guest-details' || $resource === 'disk-growth' || $resource === 'guest-capacity' || $resource === 'console' || $resource === 'snapshots' || (in_array($resource, ['external-backups','backups','tasks','task-history'], true) && isset($_GET['vmId']))) {
+    if ($resource === 'cloud-progress' || $resource === 'metric-range' || $resource === 'guest-details' || $resource === 'disk-growth' || $resource === 'guest-capacity' || $resource === 'console' || $resource === 'snapshots' || (in_array($resource, ['cloud-retention','external-backups','external-chains','backups','tasks','task-history'], true) && isset($_GET['vmId']))) {
         $id = $_GET['vmId'] ?? '';
         if (!is_string($id) || !preg_match('/^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$/D', $id)) { fail(400, 'Invalid VM identity'); }
         $url .= '&vmId=' . rawurlencode($id);
@@ -38,8 +38,15 @@ if ($method === 'POST') {
         if (!is_string($id) || !preg_match('/^[a-f0-9]{32}$/D', $id)) { fail(400, 'Invalid recovery task'); }
         $url .= '&taskId=' . $id;
     }
-    if ($resource === 'external-backups') {
-        foreach (['targetId' => true, 'after' => false] as $key => $required) {
+    if ($resource === 'cloud-retention' && isset($_GET['keep'])) {
+        $keep = $_GET['keep'];
+        if (!is_string($keep) || !preg_match('/^(?:0|[1-9][0-9]?|100)$/D', $keep)) { fail(400, 'Invalid retention limit'); }
+        $url .= '&keep=' . $keep;
+    }
+    if ($resource === 'external-backups' || $resource === 'external-chains' || $resource === 'cloud-retention') {
+        $params = ['targetId' => true, 'after' => false];
+        if ($resource !== 'cloud-retention') $params['setId'] = false;
+        foreach ($params as $key => $required) {
             if (!isset($_GET[$key]) && !$required) continue;
             $value = $_GET[$key] ?? '';
             if (!is_string($value) || !preg_match('/^[a-f0-9]{32}$/D', $value)) { fail(400, 'Invalid external backup query'); }
@@ -79,7 +86,7 @@ if ($method === 'POST') {
     }
 }
 $curl = curl_init($url);
-curl_setopt_array($curl, [CURLOPT_UNIX_SOCKET_PATH => '/run/unraid-advanced-vm/api.sock', CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 2, CURLOPT_TIMEOUT => 35, CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROXY => '', CURLOPT_HTTPHEADER => ['Content-Type: application/json']]);
+curl_setopt_array($curl, [CURLOPT_UNIX_SOCKET_PATH => '/run/unraid-advanced-vm/api.sock', CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 2, CURLOPT_TIMEOUT => ($method === 'GET' && $resource === 'cloud-retention' ? 180 : 35), CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROXY => '', CURLOPT_HTTPHEADER => ['Content-Type: application/json']]);
 if ($method === 'POST') { curl_setopt($curl, CURLOPT_POST, true); curl_setopt($curl, CURLOPT_POSTFIELDS, $body); }
 $response = curl_exec($curl); $status = curl_getinfo($curl, CURLINFO_RESPONSE_CODE); unset($curl);
 if ($response === false || $status === 0) {

@@ -3,8 +3,10 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+	"unraid-advanced-vm/internal/backupcopy"
 	"unraid-advanced-vm/internal/incremental"
 	"unraid-advanced-vm/internal/scheduler"
 )
@@ -358,6 +360,74 @@ func TestIncrementalRetentionIsOptInBoundedAndRequiresPools(t *testing.T) {
 		s.IncrementalRetention[id] = policy
 		if s.Validate() == nil {
 			t.Fatal("invalid retention accepted", policy)
+		}
+	}
+}
+
+func TestEncryptedDestinationRetainsRecoveryKeyIdentity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := store.Get()
+	initial.StateDirectory = "/mnt/test/state"
+	fingerprint := strings.Repeat("a", 64)
+	target := backupcopy.Target{ID: strings.Repeat("b", 32), Kind: "s3", Name: "Cold recovery", Endpoint: "https://bucket.example", Bucket: "vm-backups", Prefix: "archive", Region: "test", ClientKeyID: fingerprint}
+	initial.BackupTargets = []backupcopy.Target{target}
+	if changed, err := store.Apply(initial); !changed || err != nil {
+		t.Fatal(changed, err)
+	}
+	for _, replacement := range []string{"", strings.Repeat("c", 64)} {
+		changed := store.Get()
+		changed.BackupTargets[0].ClientKeyID = replacement
+		if ok, err := store.Apply(changed); ok || err == nil {
+			t.Fatal("saved destination accepted a different key")
+		}
+	}
+	second := target
+	second.ID = strings.Repeat("d", 32)
+	second.Prefix = "second-archive"
+	second.Name = "Second archive"
+	changed := store.Get()
+	changed.BackupTargets = append(changed.BackupTargets, second)
+	if ok, err := store.Apply(changed); ok || err == nil || !strings.Contains(err.Error(), "own recovery key") {
+		t.Fatalf("shared destination key: changed=%v err=%v", ok, err)
+	}
+	changed.BackupTargets[1].ClientKeyID = strings.Repeat("e", 64)
+	if ok, err := store.Apply(changed); !ok || err != nil {
+		t.Fatalf("distinct destination key: changed=%v err=%v", ok, err)
+	}
+	reopened, err := Open(path)
+	if err != nil || reopened.Get().BackupTargets[0].ClientKeyID != fingerprint {
+		t.Fatal("persisted fingerprint changed", err)
+	}
+}
+
+func TestBitLockerPlanningConsentIsIndependent(t *testing.T) {
+	const vm = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	path := filepath.Join(t.TempDir(), "settings.json")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := store.Get()
+	s.BitLockerVMs = map[string]bool{vm: true}
+	if changed, err := store.Apply(s); err != nil || !changed {
+		t.Fatal(changed, err)
+	}
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	persisted := reopened.Get()
+	if !persisted.BitLockerVMs[vm] || len(persisted.BackupShutdownSeconds) != 0 || len(persisted.BackupSchedules) != 0 {
+		t.Fatal("marking an encrypted guest must leave its downtime and schedule unchanged")
+	}
+	for _, invalid := range []map[string]bool{{vm: false}, {"invalid": true}} {
+		s.BitLockerVMs = invalid
+		if err := s.Validate(); err == nil {
+			t.Fatal("accepted invalid planning declaration")
 		}
 	}
 }

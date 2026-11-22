@@ -1,0 +1,21 @@
+{
+  "version": "2026.11.21o-beta",
+  "packageSHA256": "67acf8f23e356277408c7e39a1eaa5f19aee800a94c8b74577ab95745a063610",
+  "environment": "Isolated Unraid 7.3.4 simulator with real libvirt, two disposable VMs and Chromium using the packaged frontend.",
+  "cases": [
+    {"origin": "Tasks", "removed": "selected snapshot", "messageAfterCommandMs": 8430, "backTo": "Tasks"},
+    {"origin": "Activity", "removed": "selected snapshot", "messageAfterCommandMs": 10463, "backTo": "Activity"},
+    {"origin": "Tasks", "removed": "selected VM", "messageAfterCommandMs": 7411, "backTo": "Tasks"},
+    {"origin": "Activity", "removed": "selected VM", "messageAfterCommandMs": 9943, "backTo": "Tasks"}
+  ],
+  "observations": [
+    "All four tabs reported the removal on the original document. Browser Back and Back to task restored the exact task ID. Forward reopened the original snapshot route with its unavailable message.",
+    "The first pair followed a real prune leaving the VM and the other checkpoint available. The second pair followed removal of that VM while its other checkpoint was selected. The independent control VM, its disk and the simulator backup inventory and settings matched their baseline.",
+    "Separate regression tests exercised incomplete inventory, transient read failure, same-name snapshot replacement and stable controls during unchanged polls."
+  ],
+  "browserSuitePassed": 150,
+  "navigationWrites": 0,
+  "browserErrors": 0,
+  "simulatorPoweredDown": true,
+  "temporarySimulatorStorageRemoved": true
+}

@@ -1,0 +1,49 @@
+#!/bin/bash
+# Run only inside the disposable Unraid simulator, with its own VM registry.
+set -Eeuo pipefail
+trap 'echo "MAINTENANCE_FAILED line=$LINENO"' ERR
+export LIBVIRT_DEFAULT_URI=qemu:///system
+[[ $(hostname) == avm-disk-lab && -z $(ip route show default) && -z $(virsh list --all --uuid | xargs) ]]
+socket=/run/unraid-advanced-vm/api.sock
+get(){ curl -fsS --max-time 35 --unix-socket "$socket" "http://localhost/v1?resource=$1"; }
+post(){ curl -fsS --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+id(){ printf '00000000-0000-4000-a000-%012d' "$1"; }
+names=(Database API Worker Archive)
+for i in 1 2 3 4;do
+ guest=$(id "$i")
+ cat >/run/fixture.xml <<XML
+<domain type="kvm"><name>${names[i-1]}</name><uuid>$guest</uuid><memory unit="MiB">96</memory><vcpu>1</vcpu><os><type arch="x86_64" machine="pc-i440fx-10.2">hvm</type></os><devices><memballoon model="none"/></devices></domain>
+XML
+ virsh define /run/fixture.xml >/dev/null
+ if [[ $i != 4 ]];then virsh start "$guest" >/dev/null;fi
+done
+get settings | jq --arg a "$(id 1)" --arg b "$(id 2)" --arg c "$(id 3)" --arg d "$(id 4)" '
+ {action:"settings.apply",revision,settings:(del(.revision) | .startupRules={
+ ($a):{after:[],ready:"running",timeout:25},($b):{after:[$a],ready:"running",timeout:35},
+ ($c):{after:[$a],ready:"running",timeout:20},($d):{after:[$a],ready:"running",timeout:20}})}' | post | jq -e '.changed'
+# A saved-only CPU change, with two running consumers and one stopped guest.
+virsh setvcpus "$(id 1)" 2 --maximum --config
+before=$(virsh list --all; sha256sum /boot/config/plugins/unraid-advanced-vm/settings.json)
+get vms | jq -e 'length==4 and any(.[]; .name=="Database" and .active.maxVcpus==1 and .saved.maxVcpus==2)'
+get maintenance | jq -e '(.order|length)==4 and .blocked=="" and .locks=={}'
+exec 3<>/dev/ttyS1
+stty -F /dev/ttyS1 raw -echo 115200
+echo MAINTENANCE_BROWSER_READY
+while IFS= read -r -t 150 request <&3; do
+ op=$(jq -r .op <<<"$request")
+ case $op in
+ get)
+  resource=$(jq -r .resource <<<"$request")
+  case "$resource" in settings|vms|tasks|maintenance|overview-metrics) reply=$(get "$resource");; *) exit 1;; esac;;
+ enable-agent-check) get settings | jq --arg b "$(id 2)" '{action:"settings.apply",revision,settings:(del(.revision)|.startupRules[$b].ready="agent")}' | post | jq -e '.changed' >/dev/null; reply='{}';;
+ reset-check) get settings | jq --arg b "$(id 2)" '{action:"settings.apply",revision,settings:(del(.revision)|.startupRules[$b].ready="running")}' | post | jq -e '.changed' >/dev/null; reply='{}';;
+ pause-fixture) virsh suspend "$(id 2)" >/dev/null; reply='{"paused":true}';;
+ resume-fixture) virsh resume "$(id 2)" >/dev/null; reply='{"resumed":true}';;
+ finish) echo '{"ok":true}' >&3; break;;
+ *) exit 1;;
+ esac
+ jq -Mc . <<<"$reply" >&3
+done
+[[ ${op:-} == finish && $before == "$(virsh list --all; sha256sum /boot/config/plugins/unraid-advanced-vm/settings.json)" ]]
+get tasks | jq -e 'length==0'
+echo MAINTENANCE_SIMULATOR_PASS

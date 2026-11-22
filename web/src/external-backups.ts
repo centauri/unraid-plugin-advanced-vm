@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
+import {retentionPreview} from "./cloud-retention";
+import { watchTransfers } from './transfer-progress';
 import { api } from "./api";
 import { button, el, field } from "./dom";
 import { readWhileOpen } from "./live-read";
@@ -10,10 +12,13 @@ export function externalBackups(
   settings: Settings,
   vmId: string | undefined,
   done: () => Promise<void>,
+  pinned?: {targetId:string; setId:string; chain:boolean},
 ) {
   const root = el("article", "", "avm-card"),
     target = el("select"),
     sets = el("select"),
+    format = el("select"),
+    retention = el("section"),
     details = el("section"),
     message = el("p");
   message.setAttribute("role", "status");
@@ -30,6 +35,19 @@ export function externalBackups(
     const o = el("option", t.name);
     o.value = t.id;
     target.append(o);
+  }
+  for(const [value,label] of [["external-backups","Standalone backups"],["external-chains","Incremental recovery points"]]){
+    const option=el("option",t(label));option.value=value;format.append(option);
+  }
+  if (pinned) {
+    target.value = pinned.targetId;
+    if (target.value !== pinned.targetId) {
+      message.textContent = t("This external backup destination is no longer configured.");
+      root.append(message);
+      return root;
+    }
+    format.value = pinned.chain ? "external-chains" : "external-backups";
+    format.disabled = target.disabled = sets.disabled = true;
   }
   let rows: BackupSet[] = [],
     next = "",
@@ -63,6 +81,11 @@ export function externalBackups(
             ? "Select backup and operation state directories in Storage settings."
             : "";
     if (reason) details.append(el("p", t(reason), "avm-guidance avm-blocked"));
+    if(format.value==="external-chains"){
+      reviewed(details,"Review chain retrieval","Recover standalone disk backup",()=>({kind:"backup.retrieve-chain",mode:"external",target:set.id,vmId:set.vmId!,value:target.value}),
+        p=>[p.before.externalName,p.before.points+" "+t("Required recovery points"),t("Required space including reserve")+" "+(Number(p.before.bytes)/2**30).toFixed(2)+" GiB"].join(" · "),!reason,done);
+      return;
+    }
     reviewed(
       details,
       "Review retrieval",
@@ -82,6 +105,7 @@ export function externalBackups(
       done,
     );
     if (destination?.kind === "s3") {
+      if (set.vmId) details.append(watchTransfers(set.vmId,set.id,destination.id));
       const test = el("section"),
         profile = el("select");
       for (const [value, label] of [
@@ -149,9 +173,14 @@ export function externalBackups(
   };
   const load = async (more = false) => {
     const current = ++generation;
+    if (!more && !pinned) {
+      const dest=settings.backupTargets?.find(d=>d.id===target.value);
+      retention.replaceChildren(...(dest?.kind==="s3" && format.value==="external-backups" ? [retentionPreview(dest,vmId).node] : []));
+    }
     message.textContent = t("Reading external backup copies…");
     details.replaceChildren();
     moreButton.disabled = true;
+  moreButton.hidden = !!pinned;
     if (!more) {
       rows = [];
       next = "";
@@ -160,13 +189,19 @@ export function externalBackups(
     try {
       const query: Record<string, string> = { targetId: target.value };
       if (vmId) query.vmId = vmId;
+      if (pinned) query.setId = pinned.setId;
       if (more && next) query.after = next;
       const result: { sets: BackupSet[]; next?: string } = await api(
-        "external-backups",
+        format.value,
         undefined,
         query,
       );
       if (current !== generation || !root.isConnected) return;
+      if (pinned && (result.sets.length !== 1 || result.sets[0].id !== pinned.setId ||
+          result.sets[0].vmId?.toLowerCase() !== vmId?.toLowerCase())) {
+        message.textContent = t("The recorded external copy is unavailable for this VM.");
+        return;
+      }
       rows.push(...result.sets);
       next = result.next || "";
       const value = sets.value;
@@ -199,7 +234,7 @@ export function externalBackups(
   };
   const moreButton = button("Load more external backups", () => load(true));
   moreButton.disabled = true;
-  target.onchange = () => void load();
+  format.onchange = target.onchange = () => void load();
   sets.onchange = selected;
   if (!target.options.length) {
     root.append(
@@ -213,10 +248,12 @@ export function externalBackups(
     return root;
   }
   root.append(
+    field("Backup format", format),
     field("Backup destination", target),
     field("External backup set", sets),
     message,
     moreButton,
+    retention,
     details,
   );
   readWhileOpen(root, () => load());

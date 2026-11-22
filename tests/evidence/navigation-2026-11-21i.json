@@ -1,0 +1,21 @@
+{
+  "version": "2026.11.21i-beta",
+  "packageSHA256": "6058b952f2eba1655d1a031d60572ec1813430d277c09a271f15d25f933068cc",
+  "environment": "Packaged WebGUI in Chromium with the real plugin daemon on an isolated Unraid 7.3.4 kernel, a private libvirt registry and a Btrfs pool.",
+  "fixtures": {
+    "stoppedVMs": 3,
+    "existingFullBackups": 3,
+    "externalCopySchedules": 3,
+    "restoreTestSchedules": 3,
+    "simulatedS3Destinations": 2,
+    "allSchedulesDisabled": true
+  },
+  "observations": [
+    "For both schedule types, changing the central VM picker changed the URL. Browser Back and Forward restored the selected VM and active editor.",
+    "The links between the central planner and VM Automation selected the same schedule. The saved VM time and restore window appeared centrally. A central change of time and destination appeared in VM Automation after Back. Forward, reload and a fresh narrow-screen bookmark kept the identity and saved values.",
+    "Four settings changes and two no-op saves were confirmed by the daemon. The saved settings matched the expected changes field for field across all six schedules. A no-op kept row order and returned changed=false.",
+    "The simulator checked that its third VM’s schedules, other settings, backup file list and SHA-256 file digests were unchanged. Its task journal held only the three setup backup jobs. The simulator had no external network route or real S3 credentials.",
+    "A separate Chromium regression removed the selected VM from inventory during browser history traversal. The picker retained its unavailable UUID, hid the save and open controls, and allowed selection of another available VM."
+  ],
+  "simulatorPoweredDown": true
+}

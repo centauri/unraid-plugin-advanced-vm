@@ -470,7 +470,7 @@ func TestNativeLinuxAgent(t *testing.T) {
 		}
 		checkMarker(flat, want)
 		names, e := ManagedCheckpoints(state, id, client)
-		if e != nil || len(names) != 3+i || names[len(names)-1] != safety {
+		if e != nil || len(names) != 3+i || names[len(names)-1].Name != safety {
 			t.Fatal("restore point missing", names, e)
 		}
 		if _, e = b.command("start", id); e != nil {

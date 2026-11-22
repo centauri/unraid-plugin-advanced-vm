@@ -1,0 +1,78 @@
+{
+  "version": "2026.11.19c",
+  "packageSHA256": "3bb719fe5076722ff831cb3d1026c7d714b5915c97b012361502fbb17c3e7dd6",
+  "simulator": "Separate nested Unraid 7.3.4 kernel, private registry and scratch pool. No production installation.",
+  "upcloud": {
+    "operation": "Read-only retrieval of an existing test backup over TLS",
+    "limitKiBPerSecond": 256,
+    "final": {
+      "phase": "verify-local",
+      "totalBytes": 4196912,
+      "phaseBytes": 4196912,
+      "sentBytes": 0,
+      "receivedBytes": 4196912,
+      "verifiedBytes": 4196912,
+      "elapsedSeconds": 16
+    },
+    "observedProgress": {
+      "samples": 67,
+      "first": {
+        "phase": "download",
+        "totalBytes": 4196912,
+        "phaseBytes": 213274,
+        "sentBytes": 0,
+        "receivedBytes": 213274,
+        "verifiedBytes": 0,
+        "elapsedSeconds": 1,
+        "bytesPerSecond": 181781,
+        "remainingSeconds": 22
+      },
+      "last": {
+        "phase": "download",
+        "totalBytes": 4196912,
+        "phaseBytes": 4178202,
+        "sentBytes": 0,
+        "receivedBytes": 4178202,
+        "verifiedBytes": 0,
+        "elapsedSeconds": 16,
+        "bytesPerSecond": 262707,
+        "remainingSeconds": 1
+      },
+      "peak": 263480
+    },
+    "independentChecksums": "Configuration and RAW disk matched the known source checksums",
+    "centralAndVMTaskSummaryMatched": true,
+    "settingsUnmodifiedDuringTransfer": true,
+    "daemonRestart": "Volatile measurements cleared, task outcome and bandwidth setting retained"
+  },
+  "simulatedS3": {
+    "transport": "Signed HTTP over TLS inside the isolated kernel",
+    "limitKiBPerSecond": 16384,
+    "fault": "Injected HTTP 503 on the second disk chunk before publication. Retried the same set.",
+    "results": {
+      "BACKUP_COPIED": {
+        "sentBytes": 1461138,
+        "receivedBytes": 70032054,
+        "verifiedBytes": 35016027,
+        "seconds": 5.42
+      },
+      "BACKUP_RETRIEVED": {
+        "sentBytes": 0,
+        "receivedBytes": 35016027,
+        "verifiedBytes": 35016027,
+        "seconds": 3.28
+      }
+    },
+    "counterCheck": "Compared successful transfer counters with bytes served or accepted by the independent HTTPS fixture."
+  },
+  "browser": {
+    "passed": 139,
+    "covers": [
+      "Live speed and phase estimate updates with no journal transition",
+      "Clearing ETA when throughput falls to zero",
+      "Shared central and per-VM backup and task views",
+      "Destination rate and overnight window"
+    ]
+  },
+  "isolation": "Simulator scratch removed. Protected Windows disk, NVRAM and snapshot metadata matched. VM power states and running instance IDs matched. One concurrent production NIC reconnect changed the active and saved definition of a different VM. Other definitions matched."
+}

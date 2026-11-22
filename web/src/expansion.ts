@@ -286,7 +286,7 @@ export function relocationView(
   vm: VM,
   target: string,
   allowed: boolean,
-  done: () => Promise<void>,
+  done: (job: {id:string}) => Promise<void>,
 ) {
   const box = el("section", "", "avm-card");
   box.append(el("h3", t("Live disk relocation")));

@@ -1,3 +1,7 @@
+import {recordWorkspace, rememberRecordPosition, persistRecordPosition, savedRecordPosition, restoreRecordPosition} from "./host-records";
+import {componentFacts, componentSettings} from "./component-settings";
+import {capacityText} from "./capacity";
+import {hostViews, vmViews, readRoute, routeHash, type Location} from "./navigation";
 import {hardwareEditors, runtimeHardware, cpuFeatureEditor} from "./hardware-editor";
 import { powerControls } from "./power";
 import {installationWizard} from "./wizard";
@@ -6,9 +10,13 @@ import {bootEditor} from "./boot-order";
 import {cloneEditor} from "./clone";
 import { identityEditor, consoleMenu, inlineConsole } from "./vm-controls";
 import { readWhileOpen } from "./live-read";
+import { memoryReporting } from "./memory-reporting";
+import { inventoryRow } from "./inventory-row";
+import { overviewTelemetry, type VMUsage } from "./overview-telemetry";
 import { vmSummary } from "./vm-summary";
 import { performance, type Sample } from "./performance";
-import { sectionMenu } from "./sections";
+import { sectionMenu, sectionSlug } from "./sections";
+import { maintenanceView } from "./maintenance";
 import { hostsView } from "./hosts";
 import { settingsView } from "./settings";
 import { expansionView } from "./expansion";
@@ -19,17 +27,21 @@ import { templatesView } from "./templates";
 import { downtimeEditor, retentionEditor } from "./retention";
 import { scheduleEditor } from "./schedules";
 import { resourceOverview } from "./resource-overview";
+import { centralScheduleLink, vmSchedulerItem, vmSchedules, isVMScheduleKind, selectedSchedulerItem, selectSchedulerItem, vmScheduleItem, type SchedulerSelection } from "./schedule-selection";
 import { backupScheduler } from "./backup-scheduler";
 import { backupView } from "./backups";
 import { snapshotView } from "./snapshots";
 import { numaLayout, preparePlatform, gpuGroups, hardwareView } from "./hardware";
 import { comparison, operationEditor } from "./operations";
-import { savedCPUEditor, savedMemoryEditor } from "./saved-hardware";
+import { assignmentEditor } from "./saved-hardware";
+import {diskSources, type DiskSelection} from "./disk-workspace";
+import type { TaskProtection } from "./task-protection";
+import { currentDeviceKey, type TaskDevice } from "./task-device";
 import { deviceWorkspace } from "./devices";
 // SPDX-License-Identifier: GPL-2.0-only
 import type { Plan, VM, Settings, Job, HostHardware } from "./types";
 import { boot, t } from "./i18n";
-import { el, label, button, field, input, select } from "./dom";
+import { el, button, field, input, select } from "./dom";
 import { api } from "./api";
 async function saveSettings(next: Settings) {
   const { revision, ...value } = next;
@@ -41,6 +53,20 @@ async function saveSettings(next: Settings) {
   });
 }
 const root = document.getElementById("avm-root")!;
+function openLinkedNativeTab() {
+  if (boot.view || !readRoute(location.hash)) return;
+  const panel = root.closest("#displaybox > [role=tabpanel]");
+  const host = panel?.parentElement;
+  if (!panel || !host) return;
+  // Unraid pairs these controls by position. Native panel IDs can repeat
+  // when the VMs page also includes an untitled section.
+  const panels = Array.from(host.querySelectorAll(":scope > [role=tabpanel]"));
+  const tabs = host.querySelectorAll<HTMLButtonElement>(":scope > .tabs button[role=tab]");
+  const control = tabs[panels.indexOf(panel)];
+  if (tabs.length === panels.length && control?.getAttribute("aria-selected") === "false") control.click();
+}
+// The deferred bundle runs after Unraid has applied its remembered tab.
+openLinkedNativeTab();
 let vms: VM[] = [];
 let hardware: HostHardware | undefined;
 let hardwareRead: Promise<HostHardware> | undefined;
@@ -50,15 +76,26 @@ function liveCadence() {
 }
 let settings: Settings;
 let selected: VM | undefined;
+let missingSnapshotRoute: Location | undefined;
+let inventoryLoaded = false;
 let view = boot.view || "Overview";
 let tab = "Overview";
 let hardwareSection = "Processor";
+const maintenanceSelection = new Set<string>();
 const resourceSelection = { key: "" };
 let deviceSelection = { vm: "", Storage: "", Network: "" };
+let diskEntry: DiskSelection | undefined;
+let taskReturn: {id: string; vm: string; activity: boolean; device?: TaskDevice; protection?: TaskProtection; key: string} | undefined;
+function sameDisk(vm: VM, key: string) {
+  const sources = diskSources(vm, key.slice(5));
+  if (!diskEntry || diskEntry.vm !== vm.uuid || diskEntry.key !== key)
+    diskEntry = {vm:vm.uuid, key, sources};
+  return sources.length > 0 && JSON.stringify(sources) === JSON.stringify(diskEntry.sources);
+}
 const templateSelection = { key: "" },
   transferSelection = { key: "" };
 let showScheduler = false;
-const schedulerSelection = {key:"new"};
+const schedulerSelection: SchedulerSelection = {key:"new", owners:{}};
 const hostBackupSelection = { key: "" };
 const backupFilter = { vmId: "", query: "" };
 let recoverySelection = {
@@ -113,32 +150,253 @@ title.append(el("h1", "Advanced VM"));
 header.append(title, el("span", t("Beta"), "avm-badge"));
 const nav = el("nav", "", "avm-nav");
 nav.setAttribute("aria-label", t("Advanced VM navigation"));
-const content = el("main");
-root.append(header, nav, message, content);
+const main = el("main");
+let content: HTMLElement = main;
+root.append(header, nav, message, main);
+
+function currentRoute(): Location {
+  if (missingSnapshotRoute) return missingSnapshotRoute;
+  if (!selected) {
+    if (view === "Backups") return {view, item:showScheduler ? "scheduler:" + selectedSchedulerItem(schedulerSelection) : hostBackupSelection.key};
+    if (view === "Settings") return {view, item:sectionSlug(settingsSection)};
+    if (view === "Import / Export") return {view, item:transferSelection.key || "files"};
+    if (view === "Tasks") return {view, item:hostTaskSelection.key};
+    return {view, item:view === "Storage and network" ? resourceSelection.key : undefined};
+  }
+  let item: string | undefined;
+  if (tab === "Hardware") item = sectionSlug(hardwareSection);
+  if ((tab === "Network" || tab === "Storage") && deviceSelection.vm === selected.uuid)
+    item = deviceSelection[tab];
+  if (tab === "Backups" && recoverySelection.vm === selected.uuid) item = recoverySelection.Backups.key;
+  if (tab === "Snapshots" && recoverySelection.vm === selected.uuid) item = recoverySelection.Snapshots.key;
+  if (tab === "Automation" && automationSelection.vm === selected.uuid) item = automationSelection.key;
+  if (tab === "Activity" && vmTaskSelection.vm === selected.uuid) item = vmTaskSelection.key;
+  return {view, vm:selected.uuid, tab, item};
+}
+let initialized = false, drawing = false, restoring = false;
+const visitPrefix = Date.now().toString(36) + "-";
+let visitNumber = 0;
+function rememberEntry(event?: Event) {
+  if (!initialized || restoring) return;
+  history.replaceState({...history.state, avm:{recordPosition:rememberRecordPosition(), backupFilter:{...backupFilter}, disk:diskEntry, taskReturn, view, query, stateFilter, groupFilter, resource:resourceSelection.key, focus:(event?.target as HTMLElement)?.closest("[data-nav-focus]")?.getAttribute("data-nav-focus"), y:window.scrollY}}, "");
+}
+function taskOrigin() {
+  if (!taskReturn) return;
+  const route = currentRoute();
+  const area = taskReturn.protection?.area || taskReturn.device?.area;
+  if (route.item !== taskReturn.key) return;
+  if (route.vm === taskReturn.vm && route.tab === area) return taskReturn;
+  if (!selected && area === "Backups" && view === "Backups" && backupFilter.vmId === taskReturn.vm) return taskReturn;
+}
+function syncRoute(replace = false) {
+  if (!initialized || drawing || (restoring && !location.hash.startsWith("#avm/"))) return;
+  taskReturn = taskOrigin();
+  const hash = routeHash(currentRoute());
+  const workspace = recordWorkspace(main);
+  const records = !!workspace;
+  if (hash !== location.hash) {
+    const entry = records ? ((replace || restoring) && history.state?.avmRecord || visitPrefix + ++visitNumber) : undefined;
+    const state = {...history.state, avmRecord:entry, avm:{backupFilter:{...backupFilter}, disk:diskEntry, taskReturn, view, query, stateFilter, groupFilter, resource:resourceSelection.key, y:records ? window.scrollY : 0}};
+    if (replace || restoring) history.replaceState(state, "", hash);
+    else history.pushState(state, "", hash);
+  } else if (records && !history.state?.avmRecord) {
+    history.replaceState({...history.state, avmRecord:visitPrefix + ++visitNumber}, "");
+  } else if (!selected && view === "Backups" &&
+             (history.state?.avm?.backupFilter?.vmId !== backupFilter.vmId ||
+              history.state?.avm?.backupFilter?.query !== backupFilter.query)) {
+    history.replaceState({...history.state, avm:{...history.state?.avm, backupFilter:{...backupFilter}}}, "");
+  } else if (diskEntry && selected?.uuid === diskEntry.vm && currentRoute().item === diskEntry.key &&
+             JSON.stringify(history.state?.avm?.disk) !== JSON.stringify(diskEntry)) {
+    history.replaceState({...history.state, avm:{...history.state?.avm, disk:diskEntry}}, "");
+  }
+  if (workspace) workspace.dataset.visit = history.state?.avmRecord || "";
+}
+function restoreRoute() {
+  const route = readRoute(location.hash);
+  const saved = history.state?.avm;
+  const position = savedRecordPosition();
+  missingSnapshotRoute = undefined;
+  diskEntry = saved?.disk;
+  taskReturn = saved?.taskReturn;
+  query = saved?.query || "";
+  stateFilter = saved?.stateFilter || "All states";
+  groupFilter = saved?.groupFilter || "All groups";
+  resourceSelection.key = saved?.resource || "";
+  backupFilter.vmId = saved?.backupFilter?.vmId || "";
+  backupFilter.query = saved?.backupFilter?.query || "";
+  showScheduler = !route?.vm && route?.view === "Backups" && (route.item === "scheduler" || !!route.item?.startsWith("scheduler:"));
+  if (showScheduler) selectSchedulerItem(schedulerSelection, route?.item?.slice("scheduler:".length) || "new");
+  selected = route?.vm ? vms.find(v => v.uuid.toLowerCase() === route.vm) : undefined;
+  view = route?.vm && ["Storage and network", "Backups", "Tasks"].includes(saved?.view) ? saved.view : route?.view || boot.view || "Overview";
+  tab = route?.tab || "Overview";
+  if (selected && tab === "Hardware") hardwareSection = route?.item || "Processor";
+  if (!selected && view === "Settings") settingsSection = route?.item || "General";
+  if (route?.vm && !selected) {
+    if (route.tab === "Snapshots" && route.item !== "policy") {
+      missingSnapshotRoute = route;
+    } else if (route.tab === "Activity" && route.item) {
+      // The per-VM view is gone. The exact journal entry still lives in Tasks.
+      view = "Tasks";
+    } else {
+      notify("This VM is no longer available.", true);
+    }
+    const kind = route.tab === "Snapshots" && route.item === "policy" ? "snapshot" : route.tab === "Automation" ? route.item : undefined;
+    if (isVMScheduleKind(kind)) {
+      view = "Backups";
+      showScheduler = true;
+      selectSchedulerItem(schedulerSelection, vmSchedules[kind].section + ":" + route.vm);
+    } else if (route.tab === "Backups" && route.item?.startsWith("set:")) {
+      view = "Backups";
+      backupFilter.vmId = route.vm;
+      backupFilter.query = "";
+    }
+  }
+  if (selected && (tab === "Network" || tab === "Storage")) {
+    deviceSelection = {vm:selected.uuid, Network:"", Storage:"", [tab]:tab === "Network" && route?.item?.startsWith("nic:") ? route.item.toLowerCase() : route?.item || ""};
+  } else if (selected && tab === "Snapshots") {
+    selectRecoveryVM(selected);
+    recoverySelection.Snapshots.key = route?.item || "";
+  } else if (selected && tab === "Backups") {
+    selectRecoveryVM(selected);
+    recoverySelection.Backups.key = route?.item || "";
+  } else if (!selected && view === "Backups" && !showScheduler) {
+    hostBackupSelection.key = route?.item || "";
+  } else if (selected && tab === "Automation") {
+    automationSelection = {vm:selected.uuid, key:route?.item || "backup"};
+  } else if (!selected && view === "Import / Export") {
+    transferSelection.key = route?.item || "files";
+  } else if (!selected && view === "Tasks") {
+    hostTaskSelection.key = route?.item || "";
+  } else if (selected && tab === "Activity") {
+    vmTaskSelection = {vm:selected.uuid, key:route?.item || ""};
+  } else if (!selected && view === "Storage and network") resourceSelection.key = route?.item || "";
+  restoring = true;
+  try {
+    // A settings form owns the drafts across all of its categories.
+    const form = !selected && view === "Settings" ? main.querySelector(".avm-settings") : null;
+    const choices = Array.from(form?.querySelectorAll<HTMLButtonElement>("[data-section-key]") || []);
+    const choice = choices.find(b => sectionSlug(b.dataset.sectionKey!) === sectionSlug(settingsSection)) || choices[0];
+    if (choice) {
+      if (!choice.hasAttribute("aria-current")) choice.click();
+      settingsSection = choice.dataset.sectionKey!;
+      syncRoute(true);
+    } else render();
+  } finally { restoring = false; }
+  const workspace = recordWorkspace(main);
+  if (workspace && position) { restoreRecordPosition(workspace, position, saved?.focus); return; }
+  if (Number.isFinite(saved?.y)) requestAnimationFrame(() => {
+    if (typeof saved.focus === "string") {
+      const target = root.querySelector<HTMLElement>('[data-nav-focus="' + CSS.escape(saved.focus) + '"]');
+      if (target) {
+        const devices = target.closest<HTMLDetailsElement>(".avm-summary-devices > details");
+        if (devices) devices.open = true;
+        target.focus({preventScroll:true});
+      }
+    } else if (selected && (tab === "Network" || tab === "Storage")) {
+      const rail = main.querySelector(".avm-vm-context");
+      const control = rail?.querySelector<HTMLElement>(".avm-section-choice[aria-current]");
+      const picker = rail?.querySelector<HTMLSelectElement>(".avm-device-picker");
+      (control?.offsetWidth ? control : picker)?.focus({preventScroll:true});
+    }
+    window.scrollTo(0, saved.y);
+  });
+}
+let traversal = 0;
+let unavailableDeviceRoute = "";
+let unreadScheduleRoute = "";
+async function traverseRoute() {
+  openLinkedNativeTab();
+  if (!initialized) return;
+  // At popstate the address belongs to the incoming entry, but the DOM and
+  // scroll position still belong to the outgoing record.
+  rememberRecordPosition({departing:true});
+  const hash = location.hash;
+  const request = ++traversal;
+  if (["Network", "Storage"].includes(readRoute(hash)?.tab || "")) {
+    try {
+      const inventory: VM[] = await api("vms");
+      if (location.hash !== hash || request !== traversal) return;
+      vms = inventory;
+      unavailableDeviceRoute = "";
+    } catch {
+      if (location.hash !== hash || request !== traversal) return;
+      unavailableDeviceRoute = hash;
+      notify("Could not refresh the VM inventory.", true);
+    }
+  }
+  const route = readRoute(hash);
+  const scopedSchedule = (route?.tab === "Automation" && isVMScheduleKind(route.item)) ||
+    (route?.tab === "Snapshots" && route.item === "policy") ||
+    (route?.view === "Backups" && route.item?.startsWith("scheduler:") &&
+      !!vmSchedulerItem(route.item.slice("scheduler:".length)));
+  if (scopedSchedule || route?.item?.startsWith("schedule") ||
+      (route?.tab === "Automation" && (!route.item || route.item === "backup"))) {
+    try {
+      const [latest, inventory] = await Promise.all([api("settings"), scopedSchedule ? api("vms") : undefined]);
+      if (location.hash !== hash || request !== traversal) return;
+      settings = latest;
+      if (inventory) vms = inventory;
+      unreadScheduleRoute = "";
+    } catch {
+      if (location.hash !== hash || request !== traversal) return;
+      unreadScheduleRoute = hash;
+    }
+  }
+  if (request === traversal && location.hash === hash) restoreRoute();
+}
+window.addEventListener("popstate", traverseRoute);
+// Keep scroll-only changes in RAM, including when the browser Back button is used.
+let scrollFrame = 0;
+window.addEventListener("scroll", () => {
+  if (scrollFrame || !history.state?.avmRecord) return;
+  const entry = history.state.avmRecord;
+  scrollFrame = requestAnimationFrame(() => {
+    scrollFrame = 0;
+    if (history.state?.avmRecord === entry) rememberRecordPosition();
+  });
+}, {capture:true, passive:true});
+// Persist settled positions to the browser history entry for a hard reload.
+let settleFrame = 0;
+function settleRecordPosition() {
+  if (settleFrame || !history.state?.avmRecord) return;
+  const entry = history.state.avmRecord;
+  settleFrame = requestAnimationFrame(() => {
+    settleFrame = 0;
+    if (history.state?.avmRecord === entry) persistRecordPosition();
+  });
+}
+root.addEventListener("toggle", settleRecordPosition, true);
+window.addEventListener("scrollend", settleRecordPosition, true);
+window.addEventListener("pagehide", () => {
+  if (history.state?.avmRecord) rememberEntry();
+});
+root.addEventListener("click", rememberEntry, true);
+root.addEventListener("change", rememberEntry, true);
+for (const [name, , title] of hostViews) {
+  const item = button(title, () => {
+    if (name === "Overview" && view === name && !selected && !missingSnapshotRoute) return;
+    missingSnapshotRoute = undefined;
+    selected = undefined;
+    view = name;
+    showScheduler = false;
+    render();
+  });
+  item.disabled = true;
+  item.dataset.hostView = name;
+  nav.append(item);
+}
 function renderNav() {
-  nav.replaceChildren();
-  for (const name of [
-    "Overview",
-    "Storage and network",
-    "Templates",
-    "Import / Export",
-    "Backups",
-    "Tasks",
-    "Hosts",
-    "Settings",
-  ]) {
-    const b = button(
-      name,
-      () => {
-        selected = undefined;
-        view = name;
-        showScheduler = false;
-        render();
-      },
-      view === name ? "active" : "",
-    );
-    b.setAttribute("aria-current", view === name ? "page" : "false");
-    nav.append(b);
+  const current = selected ? "Overview" : view;
+  for (const item of nav.querySelectorAll("button")) {
+    item.disabled = !initialized;
+    const active = item.dataset.hostView === current;
+    item.classList.toggle("active", active);
+    item.setAttribute("aria-current", active ? "page" : "false");
+    if (active && nav.scrollWidth > nav.clientWidth) {
+      const bar = nav.getBoundingClientRect(), link = item.getBoundingClientRect();
+      if (link.left < bar.left) nav.scrollLeft += link.left - bar.left;
+      else if (link.right > bar.right) nav.scrollLeft += link.right - bar.right;
+    }
   }
 }
 function card(title: string, text: string, translate = true) {
@@ -150,12 +408,38 @@ function card(title: string, text: string, translate = true) {
   return c;
 }
 function render() {
+  drawing = true;
+  try { draw(); } finally { drawing = false; }
+  syncRoute();
+}
+function draw() {
+  content = main;
   taskView = undefined;
   metricPanel = undefined;
   renderNav();
   content.replaceChildren();
   if (!settings) {
     content.append(card("Loading", "Reading the local service."));
+    return;
+  }
+  if (missingSnapshotRoute) {
+    const origin = taskOrigin();
+    const panel = card("Snapshot timeline unavailable", inventoryLoaded
+      ? "This VM is no longer available. Its snapshot timeline cannot be opened."
+      : "Could not refresh the VM inventory.");
+    panel.setAttribute("role", "status");
+    if (origin) panel.append(button("Back to task", () => {
+      missingSnapshotRoute = undefined;
+      view = "Tasks";
+      hostTaskSelection.key = origin.id;
+      render();
+    }));
+    content.append(panel);
+    return;
+  }
+  if (unreadScheduleRoute && unreadScheduleRoute === location.hash && routeHash(currentRoute()) === location.hash) {
+    content.append(el("p", t("Could not read the current backup schedules.")),
+      button("Retry", () => void traverseRoute()));
     return;
   }
   if (selected) {
@@ -167,29 +451,37 @@ function render() {
       renderOverview();
       break;
     case "Storage and network":
-      content.append(resourceOverview(resourceSelection, (id, area, key) => void action(async () => {
+      content.append(resourceOverview(resourceSelection, (id, area, key, source) => void action(async () => {
+        const origin = location.hash;
         const current: VM[] = await api("vms");
-        if (selected || view !== "Storage and network") return;
+        if (selected || view !== "Storage and network" || origin !== location.hash) return;
         const vm = current.find(x => x.uuid.toLowerCase() === id);
         if (!vm || vm.error) throw Error(t("VM unavailable"));
         const deviceKeys = [vm.active, vm.saved].flatMap(d => d ? [
           ...(d.disks || []).map(x => "disk:" + x.target),
           ...(d.optical || []).map(x => "optical:" + x.target),
           ...(d.otherStorage || []).map(x => "other:" + x.target),
-          ...(d.nics || []).map(x => "nic:" + x.mac),
+          ...(d.nics || []).map(x => "nic:" + x.mac.toLowerCase()),
         ] : []);
         const match = deviceKeys.find(k => (area === "Network" ? k.toLowerCase() : k) === key);
-        if (!match) throw Error(t("The device has changed. Refresh the resource overview."));
+        if (!match || (source && !diskSources(vm, key.slice(5)).includes(source))) throw Error(t("The device has changed. Refresh the resource overview."));
+        unavailableDeviceRoute = "";
         vms = current;
+        diskEntry = source ? {vm:vm.uuid, key, sources:diskSources(vm,key.slice(5)), poolSource:source} : undefined;
         selected = vm;
         tab = area;
         deviceSelection = { vm: vm.uuid, Storage: "", Network: "" };
         deviceSelection[area] = match;
         render();
-      })));
+      }), (initial) => syncRoute(initial)));
       break;
     case "Settings":
       renderSettings();
+      break;
+    case "Maintenance":
+      content.append(maintenanceView(maintenanceSelection, liveCadence(), async (job) => {
+        selected = undefined; view = "Tasks"; hostTaskSelection.key = job.id; await load();
+      }));
       break;
     case "Tasks":
       renderTasks();
@@ -197,11 +489,17 @@ function render() {
     case "Backups":
       if (showScheduler)
         content.append(backupScheduler(vms, settings, schedulerSelection, saveVMPolicy, action,
-          vm => openVMBackup(vm, "schedule"), () => { showScheduler = false; render(); }));
-      else content.append(backupWorkspace());
+          openVMProtection, syncRoute, () => { showScheduler = false; render(); }));
+      else {
+        const origin = taskOrigin();
+        if (origin) content.append(button("Back to task", () => {
+          hostTaskSelection.key = origin.id; view = "Tasks"; render();
+        }));
+        content.append(backupWorkspace());
+      }
       break;
     case "Import / Export":
-      content.append(transferView(transferSelection, showSubmittedTask));
+      content.append(transferView(transferSelection, showSubmittedTask, vms, settings.transferDirectory || "", () => syncRoute()));
       break;
     case "Templates":
       content.append(templatesView(templateSelection, showSubmittedTask));
@@ -219,26 +517,44 @@ function render() {
   }
 }
 function renderOverview() {
-  const running = vms.filter((v) => v.state === "running").length;
-  const stats = el("div", "", "avm-stats");
-  for (const [n, s] of [
-    [String(vms.length), "Virtual machines"],
-    [String(running), "Running"],
-    [
-      String(
-        tasks.filter(
-          (j) => !["succeeded", "failed", "cancelled"].includes(j.state),
-        ).length,
-      ),
-      "Tasks needing attention",
-    ],
-  ]) {
-    const c = el("div", "", "avm-stat");
-    c.append(el("strong", n), label(s));
-    stats.append(c);
+  const monitoring = settings.enabled && settings.monitoring;
+  const section = el("section", "", "avm-inventory");
+  const heading = el("header", "", "avm-inventory-heading");
+  const summary = el("div");
+  const title = el("h2", t("Virtual machines"));
+  title.append(el("span", String(vms.length), "avm-inventory-total"));
+  const counts = el("div", "", "avm-inventory-counts");
+  const running = vms.filter(vm => vm.state === "running").length;
+  const attention = tasks.filter(job => ["failed", "partial", "recovery_required"].includes(job.state)).length;
+  counts.append(el("span", running + " " + t("Running")),
+    el("span", (taskError ? "—" : attention) + " " + t("Tasks needing attention")));
+  summary.append(title, counts);
+  const wizard = el("div");
+  wizard.id = "avm-inventory-wizard";
+  const create = button("Create VM from installation media", () => {
+    if (wizard.childElementCount) wizard.replaceChildren();
+    else wizard.append(installationWizard(settings, vms, showSubmittedTask));
+    create.setAttribute("aria-expanded", String(!!wizard.childElementCount));
+  });
+  create.setAttribute("aria-expanded", "false");
+  create.setAttribute("aria-controls", wizard.id);
+  const actions = el("div", "", "avm-inventory-actions");
+  actions.append(button("Refresh", () => action(load)), create);
+  heading.append(summary, actions);
+  section.append(heading, wizard);
+  let latest = new Map<string, VMUsage>();
+  const rows = new Map<string, ReturnType<typeof inventoryRow>>();
+  if (monitoring) section.append(overviewTelemetry(settings.sampleSeconds, readings => {
+    latest = readings;
+    for (const [id, row] of rows) row.update(latest.get(id));
+  }));
+  else {
+    const note = el("p", "", "avm-inventory-note");
+    note.append(el("strong", t("Monitoring disabled")), " · ",
+      t("Background statistics collection is stopped. Use Refresh for current VM state."));
+    section.append(note);
   }
-  content.append(stats);
-  const filters = el("div", "", "avm-toolbar");
+  const filters = el("div", "", "avm-inventory-filters");
   const search = input(query, "search");
   search.placeholder = t("Search VMs or tags");
   search.setAttribute("aria-label", t("Search VMs or tags"));
@@ -271,34 +587,26 @@ function renderOverview() {
     groupFilter = groups.value;
     renderRows();
   };
-  filters.append(
-    search,
-    states,
-    groups,
-    button("Refresh", () => action(load)),
-  );
-  const wizard=el("div");
-  filters.append(button("Create VM from installation media",()=>{if(wizard.childElementCount)wizard.replaceChildren();else wizard.append(installationWizard(settings,vms,showSubmittedTask));}));
-  content.append(filters,wizard);
-  const table = el("table", "", "avm-table");
-  const head = el("thead");
-  const tr = el("tr");
-  for (const s of [
-    "Favorite",
-    "Virtual machine",
-    "Status",
-    "Group",
-    "CPU",
-    "Memory",
-    "Actions",
-  ])
-    tr.append(el("th", t(s)));
-  head.append(tr);
-  table.append(head);
-  const body = el("tbody");
-  table.append(body);
-  content.append(table);
+  states.setAttribute("aria-label", t("Status"));
+  groups.setAttribute("aria-label", t("Group"));
+  filters.append(search, states, groups);
+  const table = el("table", "", "avm-inventory-table");
+  table.classList.toggle("avm-has-readings", monitoring);
+  table.setAttribute("aria-label", t("Virtual machines"));
+  const head = table.createTHead().insertRow();
+  const columns = ["Virtual machine", "Status", monitoring ? "CPU" : "Virtual CPUs",
+    monitoring ? "Unraid memory usage" : "Assigned memory"];
+  if (monitoring) columns.push("Network traffic");
+  for (const text of columns) {
+    const th = el("th", t(text));
+    th.scope = "col";
+    head.append(th);
+  }
+  const body = table.createTBody();
+  section.append(filters, table);
+  content.append(section);
   function renderRows() {
+    rows.clear();
     body.replaceChildren();
     const filtered = vms
       .filter((v) => {
@@ -317,100 +625,93 @@ function renderOverview() {
           a.name.localeCompare(b.name),
       );
     for (const vm of filtered) {
-      const tr = el("tr");
-      const star = button(favorites.has(vm.uuid) ? "★" : "☆", () => {
+      const row = inventoryRow(vm, settings.organization[vm.uuid]?.group, settings, favorites.has(vm.uuid), () => {
+        hardwareSection = "Processor";
+        selected = vm;
+        tab = "Overview";
+        render();
+      }, () => {
         if (favorites.has(vm.uuid)) favorites.delete(vm.uuid);
         else favorites.add(vm.uuid);
-        localStorage.setItem("avm.favorites", JSON.stringify([...favorites]));
+        try { localStorage.setItem("avm.favorites", JSON.stringify([...favorites])); } catch {}
         renderRows();
+        rows.get(vm.uuid)?.favorite.focus({preventScroll:true});
       });
-      star.setAttribute("aria-label", t("Toggle favorite"));
-      const cell = el("td");
-      cell.append(star);
-      tr.append(cell);
-      const name = el("td");
-      name.append(
-        button(
-          vm.name,
-          () => {
-            hardwareSection = "Processor";
-            selected = vm;
-            tab = "Overview";
-            render();
-          },
-          "avm-link",
-          false,
-        ),
-      );
-      tr.append(
-        name,
-        el("td", t(vm.state)),
-        el("td", settings.organization[vm.uuid]?.group || "—"),
-        el("td", String((vm.active || vm.saved).vcpus)),
-        el(
-          "td",
-          `${((vm.active || vm.saved).memoryKiB / 1048576).toFixed(1)} GiB`,
-        ),
-      );
-      const actions = el("td");
-      actions.append(
-        button("Open", () => {
-          hardwareSection = "Processor";
-          selected = vm;
-          tab = "Overview";
-          render();
-        }),
-      );
-      tr.append(actions);
-      body.append(tr);
+      rows.set(vm.uuid, row);
+      body.append(row.element);
+      row.update(latest.get(vm.uuid));
     }
     if (!filtered.length) {
-      const tr = el("tr");
-      const td = el("td", t("No matching virtual machines"));
-      td.colSpan = 7;
-      tr.append(td);
-      body.append(tr);
+      const cell = body.insertRow().insertCell();
+      cell.colSpan = columns.length;
+      cell.textContent = t("No matching virtual machines");
     }
   }
   renderRows();
-  if (!settings.monitoring)
-    content.append(
-      card(
-        "Monitoring disabled",
-        "Background statistics collection is stopped. Use Refresh for current VM state.",
-      ),
-    );
 }
 function selectRecoveryVM(vm: VM) {
   if (recoverySelection.vm !== vm.uuid)
     recoverySelection = { vm: vm.uuid, Snapshots: {key: ""}, Backups: {key: ""} };
 }
 
-async function saveVMPolicy(next: Settings) {
+async function saveVMPolicy(next: Settings, onSaved?: () => void) {
+  const origin = location.hash;
+  const originPage = showScheduler && !selected ? main.querySelector(".avm-scheduler") : null;
   const result = await saveSettings(next);
   settings = await api("settings");
+  if (location.hash !== origin || (originPage && !originPage.isConnected)) return;
+  const position = originPage ? rememberRecordPosition() : undefined;
+  onSaved?.();
+  if (onSaved) syncRoute(true);
+  const focus = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.navFocus : undefined;
+  const scroll = window.scrollY;
   notify(result.changed ? "Settings saved" : "No changes to save");
   render();
+  const schedulePage = position && main.querySelector<HTMLElement>(".avm-scheduler");
+  if (position && schedulePage) {
+    restoreRecordPosition(schedulePage, position, focus);
+  } else if (focus) {
+    root.querySelector<HTMLElement>('[data-nav-focus="' + CSS.escape(focus) + '"]')?.focus({preventScroll:true});
+    window.scrollTo(0, scroll);
+  }
 }
 
-function openVMBackup(vm: VM, key: string) {
-  selected = vm;
-  view = "Overview";
-  tab = "Backups";
-  selectRecoveryVM(vm);
-  recoverySelection.Backups.key = key;
-  render();
+function openVMProtection(vm: VM, key: string, area: "Backups" | "Automation" = "Backups") {
+  const origin = location.hash;
+  void action(async () => {
+    const [inventory, scheduleSettings]: [VM[], Settings | undefined] = await Promise.all([
+      api("vms"), area === "Automation" || key.startsWith("schedule:") ? api("settings") : Promise.resolve(undefined),
+    ]);
+    if (origin !== location.hash || selected) return;
+    if (scheduleSettings) settings = scheduleSettings;
+    const owner = inventory.find(item => item.uuid === vm.uuid);
+    if (!owner || owner.error) throw Error(t("This VM is no longer available."));
+    vms = inventory;
+    selected = owner;
+    view = "Backups";
+    tab = area;
+    if (area === "Automation") automationSelection = {vm:owner.uuid, key};
+    else {
+      selectRecoveryVM(owner);
+      recoverySelection.Backups.key = key;
+    }
+    render();
+  });
 }
 
-function openScheduler(group?: string) {
+function openScheduler(key = "new") {
   selected = undefined;
   view = "Backups";
   showScheduler = true;
-  schedulerSelection.key = group ? "group:" + group : "new";
+  selectSchedulerItem(schedulerSelection, key);
   render();
 }
 
 function openBackupManagement(vm: VM, key: string) {
+  if (key.startsWith("schedule:")) {
+    openScheduler(key.slice("schedule:".length));
+    return;
+  }
   showScheduler = false;
   selected = undefined;
   view = "Backups";
@@ -420,7 +721,7 @@ function openBackupManagement(vm: VM, key: string) {
   render();
 }
 
-function backupWorkspace(vm?: VM) {
+function backupWorkspace(vm?: VM, navigationSlot?: HTMLElement) {
   return backupView(settings, vms, showSubmittedTask, vm ? recoverySelection.Backups : hostBackupSelection, {
     policy: target => {
       const pane = el("div", "", "avm-hardware");
@@ -435,25 +736,76 @@ function backupWorkspace(vm?: VM) {
       vmTaskSelection = { vm: target.uuid, key: id };
       render();
     }, openScheduler, vms),
-    switchView: (target, key) => vm ? openBackupManagement(target, key) : openVMBackup(target, key),
-    openScheduler,
+    selectionChanged: replace => syncRoute(replace),
+    switchView: (target, key) => vm ? openBackupManagement(target, key) : openVMProtection(target, key),
+    openScheduler: () => openScheduler(),
+    openSettings: section => {
+      selected = undefined;
+      settingsSection = section;
+      view = "Settings";
+      render();
+    },
     openTask:(target,id)=>{
       selected=target;view="Overview";tab="Activity";
       vmTaskSelection={vm:target.uuid,key:id};render();
     },
-  }, tasks, backupFilter, vm);
+  }, tasks, backupFilter, vm, navigationSlot);
 }
 
 function renderVM(vm: VM) {
-  const top = el("div", "", "avm-toolbar");
-  top.append(
-    button(view==="Storage and network" ? "Back to storage and network" : "Back to overview", () => {
+  const top = el("div", "", "avm-toolbar avm-vm-heading");
+  const crumb = el("nav", "", "avm-breadcrumb");
+  crumb.setAttribute("aria-label", t("Breadcrumb"));
+  const sourceTask = taskOrigin();
+  crumb.append(button(sourceTask ? "Back to task" : view === "Tasks" ? "Back to Tasks" : view === "Backups" ? "Back to backup center" : view === "Storage and network" ? "Back to storage and network" : "Back to overview", () => {
+      if (sourceTask) {
+        if (sourceTask.activity) {
+          vmTaskSelection = {vm:vm.uuid, key:sourceTask.id};
+          tab = "Activity";
+        } else {
+          hostTaskSelection.key = sourceTask.id;
+          selected = undefined;
+          view = "Tasks";
+        }
+        render();
+        return;
+      }
+      const kind = tab === "Snapshots" && recoverySelection.Snapshots.key === "policy" ? "snapshot" : tab === "Automation" ? automationSelection.key : undefined;
+      if (view === "Tasks" && tab === "Activity") hostTaskSelection.key = vmTaskSelection.key;
+      if (view === "Backups" && isVMScheduleKind(kind)) {
+        openScheduler(vmSchedules[kind].section + ":" + vm.uuid);
+        return;
+      }
+      if (view === "Backups" && tab === "Backups") {
+        openBackupManagement(vm, recoverySelection.Backups.key);
+        return;
+      }
       selected = undefined;
       render();
-    }),
-    el("h2", vm.name),
-    el("span", t(vm.state), "avm-badge"),
-  );
+    }), el("span", "›"), el("span", vm.name), el("span", "›"),
+    el("span", t(vmViews.find(([name]) => name === tab)![2])));
+  crumb.lastElementChild?.setAttribute("aria-current", "page");
+  content.append(crumb);
+  const name = el("div", "", "avm-vm-name");
+  const state = el("span", t(vm.state), "avm-badge avm-power-state");
+  state.dataset.state = vm.state;
+  state.title = t("Power state");
+  name.append(el("h2", vm.name), state);
+  const heading = el("div", "", "avm-vm-title");
+  heading.append(name);
+  if (tab === "Overview") {
+    const meta = el("div", "", "avm-vm-meta");
+    meta.append(el("span", boot.host || t("Local host")));
+    if (vm.uptimeSeconds !== undefined && vm.active) {
+      const minutes = Math.floor(vm.uptimeSeconds / 60), days = Math.floor(minutes / 1440);
+      const format = (value: number, unit: string) => new Intl.NumberFormat(boot.locale, {style:"unit", unit, unitDisplay:"short"}).format(value);
+      const hours = Math.floor(minutes / 60) % 24;
+      const time = [days && format(days, "day"), hours && format(hours, "hour"), format(minutes % 60, "minute")].filter(Boolean).join(" ");
+      meta.append(el("span", t("VM uptime") + " · " + time));
+    }
+    heading.append(meta);
+  }
+  top.append(heading);
   const console = el("a", t("Native VM Manager"));
   console.href = "/VMs";
   const nativeEditor = (label: string) => {
@@ -461,7 +813,17 @@ function renderVM(vm: VM) {
     link.href = "/VMs/UpdateVM?uuid=" + encodeURIComponent(vm.uuid);
     return link;
   };
-  top.append(nativeEditor("Edit full VM configuration in Unraid"), console);
+  const native = el("details", "", "avm-native-menu");
+  native.append(el("summary", t("Unraid tools")));
+  const nativeLinks = el("div", "", "avm-console-options");
+  nativeLinks.append(nativeEditor("Edit full VM configuration in Unraid"), console);
+  native.append(nativeLinks);
+  native.addEventListener("keydown", event => {
+    if (event.key === "Escape" && native.open) {
+      native.open = false;
+      native.querySelector("summary")!.focus();
+    }
+  });
   async function controlSubmitted(job:{id:string}) {
     if(!selected || selected.uuid!==vm.uuid) return;
     vmTaskSelection={vm:vm.uuid,key:job.id};
@@ -469,49 +831,65 @@ function renderVM(vm: VM) {
     pendingControl={vm:vm.uuid,job:job.id};
     await load();
   }
-  top.append(powerControls(vm,settings,vms,tasks,async () => {
+  const actions = el("div", "", "avm-vm-actions");
+  actions.append(powerControls(vm,settings,vms,tasks,async () => {
     const fresh: VM[] = await api("vms");
     vms=fresh;
     if(selected?.uuid===vm.uuid){selected=fresh.find(v=>v.uuid===vm.uuid);render();}
   },id=>{
     if(selected?.uuid!==vm.uuid)return;
     vmTaskSelection={vm:vm.uuid,key:id};tab="Activity";render();
-  }),consoleMenu(vm,()=>{tab="Console";render();}));
+  }),consoleMenu(vm,()=>{tab="Console";render();}), native);
+  top.append(actions);
   content.append(top);
   if (vm.error) {
     content.append(card("VM unavailable", vm.error));
     return;
   }
-  const tabs = el("nav", "", "avm-tabs");
+  const layout = el("div", "", "avm-vm-workspace");
+  if (tab === "Backups") layout.classList.add("avm-vm-backups");
+  const tabs = el("nav", "", "avm-vm-rail");
   tabs.setAttribute("aria-label", t("VM sections"));
-  for (const s of [
-    "Overview",
-    "Hardware",
-    "Storage",
-    "Network",
-    "Snapshots",
-    "Backups",
-    "Automation",
-    "Activity",
-    ...(tab==="Console"?["Console"]:[]),
-  ]) {
-    const item = button(
-      s,
-      () => {
-        tab = s;
-        render();
-      },
-      tab === s ? "active" : "",
-    );
-    if (tab === s) item.setAttribute("aria-current", "page");
+  const compact = el("select", "", "avm-section-picker");
+  compact.setAttribute("aria-label", t("VM sections"));
+  function openSection(section: string) {
+    if (tab !== section) { tab = section; render(); }
+  }
+  compact.onchange = () => openSection(compact.value);
+  for (const [section, , title] of vmViews) {
+    if (section === "Console" && tab !== section) continue;
+    const item = button(title, () => openSection(section));
+    if (tab === section) item.setAttribute("aria-current", "page");
+    const option = el("option", t(title));
+    option.value = section;
+    option.selected = tab === section;
+    compact.append(option);
     tabs.append(item);
   }
-  content.append(tabs);
+  tabs.prepend(compact);
+  const rail = el("aside", "", "avm-vm-context");
+  rail.append(tabs);
+  const body = el("div", "", "avm-vm-body");
+  const navigationSlot = el("div", "", "avm-vm-items");
+  rail.append(navigationSlot);
+  if (["Snapshots","Backups","Automation","Activity"].includes(tab))
+    body.classList.add("avm-component-page", "avm-record-page");
+  layout.append(rail, body);
+  content.append(layout);
+  content = body;
   if (tab==="Console") {
     content.append(inlineConsole(vm,()=>{tab="Overview";render();}));
   } else if (tab === "Overview") {
+    content.append(overviewTelemetry(settings.sampleSeconds, undefined, {vm, settings}));
     content.append(vmSummary(vm, organization(vm), liveCadence(), identityEditor(vm,settings,controlSubmitted),(area,part)=>{
-      tab=area;if(part)hardwareSection=part;render();
+      tab = area;
+      if (area === "Hardware" && part) hardwareSection = part;
+      if (part && (area === "Storage" || area === "Network")) {
+        deviceSelection = { vm:vm.uuid, Storage:"", Network:"", [area]:part };
+        diskEntry = area === "Storage" ? {vm:vm.uuid, key:part, sources:diskSources(vm,part.slice(5))} : undefined;
+        unavailableDeviceRoute = "";
+      }
+      render();
     },tasks));
     metricsCard(vm);
     const metadata = hardwareEditors(vm,k=>k==="metadata",settings.allowChanges,showSubmittedTask);
@@ -541,9 +919,19 @@ function renderVM(vm: VM) {
       return box;
     }
     function panel(...items: HTMLElement[]) {
-      const node = el("div", "", "avm-hardware");
-      node.append(...items);
-      return node;
+      return componentSettings(items);
+    }
+    function assignment(section: "Processor" | "Memory") {
+      return assignmentEditor(vm, settings, section, fresh => {
+        vm = fresh;
+        refreshFacts();
+        selected = fresh;
+        vms = vms.map(item => item.uuid === fresh.uuid ? fresh : item);
+      }, id => {
+        vmTaskSelection = {vm:vm.uuid, key:id};
+        tab = "Activity";
+        render();
+      });
     }
     const expansion = (part: "cpu" | "memory" | "preparation") =>
       expansionView(vm, settings.allowChanges, showSubmittedTask, part, liveCadence());
@@ -555,17 +943,14 @@ function renderVM(vm: VM) {
         action,
         showSubmittedTask,
       );
-    content.append(
-      sectionMenu(
-        "Hardware sections",
-        [
+    const categories = [
           {
             title: "Processor",
             icon: "microchip",
             detail: d.vcpus + " vCPU",
             open: () =>
               panel(
-                savedCPUEditor(vm, settings, showSubmittedTask),
+                assignment("Processor"),
                 hardwareEditors(vm,k=>k==="cpu"||k.startsWith("feature:"),settings.allowChanges,showSubmittedTask),
                 cpuFeatureEditor(vm,settings.allowChanges,showSubmittedTask),
                 parts.cpu,
@@ -585,7 +970,8 @@ function renderVM(vm: VM) {
             detail: (d.memoryKiB / 1024).toLocaleString() + " MiB",
             open: () =>
               panel(
-                savedMemoryEditor(vm, settings, showSubmittedTask),
+                assignment("Memory"),
+                memoryReporting(vm, settings).box,
                 numaLayout(vm,settings.allowChanges,showSubmittedTask),
                 hardwareEditors(vm,k=>k==="memory-backing"||k==="numa-placement"||k.startsWith("numa-cell:"),settings.allowChanges,showSubmittedTask),
                 expansion("memory"),
@@ -649,19 +1035,55 @@ function renderVM(vm: VM) {
               return card;
             },
           },
-        ],
-        hardwareSection,
-        (name) => {
+        ];
+    let refreshFacts = () => {};
+    const hardwareMenu = sectionMenu("Hardware sections", categories.map(category => ({
+      ...category, open: () => {
+        const section = el("section", "", "avm-component-detail");
+        const header = el("header", "", "avm-component-header");
+        header.append(el("h3",t(category.title)));
+        const facts = el("div");
+        refreshFacts = () => {
+          const observed = vm.active || vm.saved;
+          const info: [string,string | undefined][] = category.title === "Processor"
+            ? [["Virtual CPUs",String(observed.vcpus)],["Maximum virtual CPUs",observed.maxVcpus?.toString()],["CPU mode",observed.cpuMode]]
+            : category.title === "Memory"
+            ? [["Assigned memory",capacityText(observed.memoryKiB*1024)],["Configured memory",capacityText(vm.saved.memoryKiB*1024)]]
+            : [];
+          facts.replaceChildren(componentFacts(info));
+        };
+        refreshFacts();
+        header.append(facts);
+        const editor = category.open();
+        section.append(header, editor.classList.contains("avm-hardware-fields") ? componentSettings([editor]) : editor);
+        return section;
+      },
+    })), hardwareSection,
+        (name, initial) => {
           hardwareSection = name;
+          syncRoute(initial);
         },
-      ),
-    );
+        true,
+      );
+    hardwareMenu.classList.add("avm-component-page");
+    navigationSlot.append(hardwareMenu.querySelector(".avm-section-menu")!);
+    content.append(hardwareMenu);
   } else if (tab === "Storage" || tab === "Network") {
     const area = tab;
+    if (unavailableDeviceRoute && unavailableDeviceRoute === location.hash) {
+      const route = location.hash;
+      content.append(el("p", t("Could not refresh the VM inventory.")), button("Retry", () => action(async () => {
+        const inventory: VM[] = await api("vms");
+        if (location.hash !== route) return;
+        vms = inventory;
+        unavailableDeviceRoute = "";
+        restoreRoute();
+      })));
+      return;
+    }
     if (deviceSelection.vm !== vm.uuid)
       deviceSelection = { vm: vm.uuid, Storage: "", Network: "" };
-    content.append(
-      deviceWorkspace(
+    const devices = deviceWorkspace(
         vm,
         area,
         settings,
@@ -674,6 +1096,7 @@ function renderVM(vm: VM) {
         deviceSelection[area],
         (key) => {
           deviceSelection[area] = key;
+          syncRoute();
         },
         async () => {
           const inventory: VM[] = await api("vms");
@@ -689,8 +1112,31 @@ function renderVM(vm: VM) {
           tab = "Activity";
           render();
         },
-      ),
-    );
+        (owner, key) => {
+          if (taskReturn?.device && taskReturn.vm === owner.uuid && taskReturn.key === key &&
+              currentDeviceKey(owner, taskReturn.device) !== key) return false;
+          return !key.startsWith("disk:") || sameDisk(owner, key);
+        },
+        key => !!diskEntry?.poolSource && diskEntry.vm === vm.uuid && diskEntry.key === key && view === "Storage and network",
+        (fresh, key, job) => {
+          if (job.state === "succeeded" && job.plan.change.kind === "disk.relocate" &&
+              job.plan.change.target === key.slice(5) && job.plan.before?.destination &&
+              diskSources(fresh, key.slice(5)).every(path => path === job.plan.before?.destination)) {
+            diskEntry = undefined;
+            sameDisk(fresh, key);
+            rememberEntry();
+          }
+          return sameDisk(fresh, key);
+        },
+        fresh => {
+          const i = vms.findIndex(v => v.uuid === fresh.uuid);
+          if (i >= 0) vms[i] = fresh;
+          if (selected?.uuid === fresh.uuid) selected = fresh;
+        },
+      );
+    const choices = devices.querySelector<HTMLElement>(".avm-section-menu");
+    if (choices) navigationSlot.append(choices);
+    content.append(devices);
   } else if (tab === "Snapshots" || tab === "Backups") {
     selectRecoveryVM(vm);
     if (tab === "Snapshots")
@@ -700,11 +1146,24 @@ function renderVM(vm: VM) {
           settings.enabled && settings.allowChanges,
           showSubmittedTask,
           recoverySelection.Snapshots,
-          () => scheduleEditor(vm, settings, saveVMPolicy, action, true),
+          () => {
+            const pane = el("section");
+            pane.append(centralScheduleLink("snapshot", vm.uuid, openScheduler), scheduleEditor(vm, settings, saveVMPolicy, action, true));
+            return pane;
+          },
           {configured:!!settings.stateDirectory&&!!settings.backupDirectory,open:()=>{tab="Backups";render();}},
+          syncRoute,
+          () => {
+            if (selected?.uuid !== vm.uuid || tab !== "Snapshots") return;
+            missingSnapshotRoute = currentRoute();
+            vms = vms.filter(item => item.uuid !== vm.uuid);
+            selected = undefined;
+            render();
+          },
+          navigationSlot,
         ),
       );
-    else content.append(backupWorkspace(vm));
+    else content.append(backupWorkspace(vm, navigationSlot));
   } else if (tab === "Automation") {
     if (automationSelection.vm !== vm.uuid)
       automationSelection = { vm: vm.uuid, key: "backup" };
@@ -728,12 +1187,12 @@ function renderVM(vm: VM) {
           automationSelection = { vm: parent.uuid, key: "startup" };
           render();
         },
-        () => openBackupManagement(vm, "schedule"),
-        openScheduler,
+        () => openBackupManagement(vm, vmScheduleItem(settings, vm.uuid)),
+        openScheduler, syncRoute, navigationSlot,
       ),
     );
   } else if (tab === "Activity") {
-    renderTasks(vm.uuid);
+    renderTasks(vm.uuid, navigationSlot);
   } else
     content.append(
       card(
@@ -784,7 +1243,7 @@ async function showSubmittedTask() {
   await load();
   notify("Task submitted");
 }
-function renderTasks(vmID?: string) {
+function renderTasks(vmID?: string, navigationSlot?: HTMLElement) {
   if (vmID && vmID !== vmTaskSelection.vm)
     vmTaskSelection = { vm: vmID, key: "" };
   const selection = vmID ? vmTaskSelection : hostTaskSelection;
@@ -798,10 +1257,65 @@ function renderTasks(vmID?: string) {
       if (next) selection.key = next;
       await load();
     },
+    syncRoute,
+    (id, owner, target) => {
+      if (!owner && !target) {
+        selected = undefined;
+        view = "Tasks";
+        hostTaskSelection.key = id;
+        render();
+        return;
+      }
+      const origin = location.hash;
+      void action(async () => {
+        const inventory: VM[] = await api("vms");
+        if (location.hash !== origin || panel !== taskView) return;
+        if (target && "key" in target) {
+          const vm = inventory.find(v => v.uuid.toLowerCase() === target.vm.toLowerCase());
+          if ((!vm && target.area !== "Backups") || vm?.error) throw Error(t("This VM is no longer available."));
+          taskReturn = {vm:target.vm.toLowerCase(), id, activity:!!vmID, key:target.key, protection:target};
+          vms = inventory;
+          selected = vm;
+          if (vm) {
+            selectRecoveryVM(vm);
+            tab = target.area;
+            recoverySelection[target.area].key = target.key;
+          } else {
+            view = "Backups";
+            showScheduler = false;
+            backupFilter.vmId = taskReturn.vm;
+            backupFilter.query = "";
+            hostBackupSelection.key = target.key;
+          }
+          render();
+          return;
+        }
+        const device = target;
+        const vm = inventory.find(v => v.uuid === owner?.uuid);
+        if (!vm || vm.error) throw Error(t("This VM is no longer available."));
+        if (device) {
+          const key = currentDeviceKey(vm, device);
+          if (!key) throw Error(t("The recorded device is missing, has changed or cannot be uniquely identified on this VM."));
+          deviceSelection = {vm:vm.uuid, Storage:"", Network:"", [device.area]:key};
+          diskEntry = device.area === "Storage" ? {vm:vm.uuid,key,sources:[device.source!]} : undefined;
+          taskReturn = {vm:vm.uuid, id, activity:!!vmID, device, key};
+          unavailableDeviceRoute = "";
+          tab = device.area;
+        } else {
+          view = "Tasks";
+          tab = "Activity";
+          vmTaskSelection = {vm:vm.uuid, key:id};
+        }
+        vms = inventory;
+        selected = vm;
+        render();
+      });
+    },
+    navigationSlot,
   );
   taskView = panel;
   content.append(panel.root);
-  panel.update(tasks, taskError);
+  if (!vmID && !selection.key) panel.update(tasks, taskError);
   void refreshTasks(panel);
 }
 async function refreshTasks(panel: ReturnType<typeof activityView>) {
@@ -809,7 +1323,14 @@ async function refreshTasks(panel: ReturnType<typeof activityView>) {
   refreshingTasks.add(panel);
   try {
     const latest = await panel.readRecent();
-    if (!latest || panel !== taskView) return;
+    if (panel !== taskView) return;
+    const inventory = await panel.refreshOwners(latest);
+    if (panel !== taskView) return;
+    if (inventory) {
+      vms = inventory;
+      inventoryLoaded = true;
+    }
+    if (!latest) return;
     if (!panel.vmID) { tasks = latest; taskError = ""; }
     panel.update(latest);
     const control=pendingControl;
@@ -838,13 +1359,16 @@ function renderSettings() {
   async function read() {
     const latest: Settings = await api("settings");
     if (!mount.isConnected) return;
+    const focusFooter = document.activeElement?.closest(".avm-settings-actions") && mount.contains(document.activeElement);
+    const y = window.scrollY;
     settings = latest;
     mount.replaceChildren(
       settingsView(
         latest,
         settingsSection,
-        (name) => {
+        (name, initial) => {
           settingsSection = name;
+          syncRoute(initial);
         },
         action,
         async (next) => {
@@ -859,6 +1383,11 @@ function renderSettings() {
         download,
       ),
     );
+    if (focusFooter) {
+      const feedback = mount.querySelector<HTMLElement>(".avm-settings-actions .avm-settings-pending");
+      feedback?.focus({preventScroll:true});
+      window.scrollTo(0, y);
+    }
   }
   mount.append(el("p", t("Reading the local service.")));
   void read().catch((e) => {
@@ -876,7 +1405,10 @@ async function load() {
     api("tasks"),
   ]);
   if (results[0].status === "fulfilled") settings = results[0].value;
-  if (results[1].status === "fulfilled") vms = results[1].value;
+  if (results[1].status === "fulfilled") {
+    vms = results[1].value;
+    inventoryLoaded = true;
+  }
   if (results[2].status === "fulfilled") {
     tasks = results[2].value;
     taskError = "";
@@ -887,7 +1419,10 @@ async function load() {
   for (const r of results)
     if (r.status === "rejected") notify(r.reason.message, true);
   if (selected) selected = vms.find((v) => v.uuid === selected!.uuid);
-  render();
+  if (!initialized && settings) {
+    initialized = true;
+    restoreRoute();
+  } else render();
 }
 
 function download(name: string, data: unknown) {
@@ -923,6 +1458,7 @@ function metricsCard(vm: VM, previous?:HTMLElement) {
   ranges.setAttribute("aria-label", t("Chart period"));
   for (const [value, label] of periods) {
     const choice = button(label, () => {
+      if (!savedPage && metricWindow === value) return;
       metricWindow = value;
       historyPage = undefined;
       redraw();
@@ -931,7 +1467,10 @@ function metricsCard(vm: VM, previous?:HTMLElement) {
     choice.setAttribute("aria-pressed", String(!savedPage && metricWindow === value));
     ranges.append(choice);
   }
-  c.append(ranges);
+  c.classList.add("avm-history");
+  const historyHeader = el("div", "", "avm-history-header");
+  historyHeader.append(c.querySelector("h2")!, ranges);
+  c.prepend(historyHeader);
   if (settings.historyDirectory || settings.stateDirectory) {
     const loadSaved = (before = "") =>
       action(async () => {
@@ -939,6 +1478,7 @@ function metricsCard(vm: VM, previous?:HTMLElement) {
           vmId: vm.uuid,
           before,
         });
+        if (!c.isConnected) return;
         historyPage = { vmId: vm.uuid, ...result };
         redraw();
       });
@@ -956,19 +1496,19 @@ function metricsCard(vm: VM, previous?:HTMLElement) {
       }),
     );
   }
-  c.append(controls);
+  if (controls.childElementCount) c.append(controls);
   metricPanel = el("div");
   c.append(metricPanel);
-  const inspection: { at?: string } = {};
+  const trends = performance(vm.uuid, settings.sampleSeconds);
+  const feedback = el("div");
+  c.append(feedback);
   function draw(target: HTMLElement, data: Sample[], bounds?: {start: string; end: string}) {
-    const points = data.filter((s) => s.data[vm.uuid]);
-    target.replaceChildren();
-    if (points.some((p) => p.data[vm.uuid]["state.state"] !== 5)) {
-      target.append(
-        performance(points, vm.uuid, settings.sampleSeconds, inspection, bounds),
-      );
+    const points = data.filter(s => s.data?.[vm.uuid] && Number.isFinite(Date.parse(s.at)));
+    if (points.some(p => p.data[vm.uuid]["state.state"] !== 5)) {
+      trends.update(points, bounds);
+      if (trends.view.parentNode !== target) target.replaceChildren(trends.view);
     } else {
-      target.append(
+      target.replaceChildren(
         el(
           "p",
           t(
@@ -1021,12 +1561,15 @@ function metricsCard(vm: VM, previous?:HTMLElement) {
       complete = true;
       lastSuccess = lastRead;
       draw(panel, points, result.start && result.end ? result : undefined);
-      if (poolUnavailable)
-        panel.append(el("small", t("Pool history is unavailable. Showing RAM measurements.")), button("Retry", () => {complete = false; void readRange();}));
+      if (!poolUnavailable) feedback.replaceChildren();
+      else if (!feedback.querySelector("[data-pool-retry]")) {
+        feedback.replaceChildren(el("small", t("Pool history is unavailable. Showing RAM measurements.")), button("Retry", () => {complete = false; void readRange();}));
+        feedback.firstElementChild?.setAttribute("data-pool-retry", "");
+      }
     } catch {
-      if (panel.isConnected && !panel.querySelector(".avm-metric-error")) {
+      if (panel.isConnected && !feedback.querySelector(".avm-metric-error")) {
         if (!complete) panel.replaceChildren();
-        panel.append(el("p", t("Could not refresh measurements."), "avm-metric-error"),
+        feedback.replaceChildren(el("p", t("Could not refresh measurements."), "avm-metric-error"),
           button("Retry", () => void readRange()));
       }
     } finally {
@@ -1037,7 +1580,7 @@ function metricsCard(vm: VM, previous?:HTMLElement) {
   void readRange();
   refreshOverview = async () => {
     if (!settings.enabled || !settings.monitoring || document.hidden ||
-        panel.contains(document.activeElement) || Date.now() - lastRead < settings.sampleSeconds * 1000) return;
+        Date.now() - lastRead < settings.sampleSeconds * 1000) return;
     await readRange();
   };
 }

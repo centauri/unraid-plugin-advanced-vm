@@ -1,0 +1,17 @@
+{
+  "version": "2026.11.21k-beta",
+  "packageSHA256": "a90b7fd99eb852ec8674dd8c67d5811403f8a5e9ab261eb0b59953f84a74dd70",
+  "environment": "Final packaged UI in Chromium, isolated Unraid 7.3.4 kernel and libvirt registry, private Btrfs pool, read-only WebGUI test connection.",
+  "fixtures": {
+    "stoppedVMs": 3,
+    "internalQCOW2Snapshots": 4
+  },
+  "observations": [
+    "Selected two records in one timeline. Back and Forward restored the highlighted snapshot and its details. Reload, manual refresh, leaving the VM tab and returning, and a fresh narrow-screen bookmark retained the VM and snapshot.",
+    "Another VM had the same baseline snapshot name. A bookmark for an absent snapshot on that VM showed the unavailable panel in English and Dutch. The user could select the existing record. Navigation submitted no writes and the daemon task list was empty.",
+    "Separate browser regression covered same-name records from the native and libvirt catalogues, reordered inventory, a replacement with a later creation time, an empty response, a wrong VM response and recovery after refreshing.",
+    "All four snapshot XML definitions, domain definitions, snapshot lists, settings and all three QCOW2 image SHA-256 digests matched before and after navigation. All test VMs remained stopped."
+  ],
+  "browserSuitePassed": 146,
+  "simulatorPoweredDown": true
+}

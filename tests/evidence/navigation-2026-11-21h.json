@@ -1,0 +1,19 @@
+{
+  "version": "2026.11.21h-beta",
+  "packageSHA256": "f354ff836b8593b0ed4fecda6a4861b35e7232a87e4aac4699af79dfe2e7ab9a",
+  "environment": "Packaged WebGUI in Chromium, isolated Unraid 7.3.4 kernel, private libvirt registry and Btrfs pool.",
+  "fixtures": {
+    "stoppedVMs": 3,
+    "completedFullBackups": 3,
+    "sharedScheduleMembers": 2,
+    "otherSchedules": 1,
+    "allSchedulesDisabled": true
+  },
+  "observations": [
+    "Opened the same existing shared schedule at each member VM and returned to the central planner. Browser Back and Forward preserved the VM and schedule selection and restored focus to the member link.",
+    "Renamed the legacy group, saved two changes to its time, and verified the new name and time after history traversal and reload. Both saved member records retained the same group ID and the third VM kept its separate schedule.",
+    "Removed one VM from the group. Its old history entry displayed an unavailable schedule without a save control. The remaining VM still opened the shared schedule, including after reload at 390 px.",
+    "Chromium observed exactly three successful settings POSTs and no page errors. Other settings, all backup files and their contents matched the baseline. The task journal contained only the three fixture backups."
+  ],
+  "simulatorPoweredDown": true
+}

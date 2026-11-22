@@ -1,5 +1,178 @@
 # Changelog
 
+## 2026.11.22r — Resume maintenance after a readiness timeout (beta)
+
+- See each guest’s maintenance timeline in Tasks and Activity. Recheck readiness, review the remaining guests and confirm a linked startup task. Running guests keep their current instance.
+- Remove missing guests from a maintenance selection and see what each startup readiness check measures.
+
+## 2026.11.22q — Confirmed maintenance runs (beta)
+
+- Review downtime and confirm one durable task for the displayed VMs. Graceful shutdown runs in reverse dependency order. Startup waits for the configured readiness checks and identifies guests left off after a timeout.
+
+## 2026.11.22p — Maintenance preview (beta)
+
+- Select several local VMs to review pending hardware differences, dependent guests, stop and start order, readiness checks and task conflicts. The preview only reads host state.
+
+## 2026.11.22o — Native tab selection for deep links (beta)
+
+- Open Advanced VM on the first visit or reload of a plugin link, including when Unraid last displayed Virtual Machines or VM Usage Statistics.
+
+## 2026.11.22n — Shared schedule membership (beta)
+
+- When revisiting a shared backup schedule from a VM that has left it, show the schedule name and explain that the VM is no longer a member.
+
+## 2026.11.22m — Shared schedule navigation (beta)
+
+- Keep the reading position for each VM when moving between a shared backup schedule and its members with browser Back and Forward.
+
+## 2026.11.22l — Schedule history scroll position (beta)
+
+- Restore the saved reading position when returning to a schedule after another editor refreshes its settings.
+
+## 2026.11.22k — Central backup scheduler (beta)
+
+- Choose a schedule in the central sidebar or mobile picker to see its VM membership and editable settings. Saved snapshot, external copy and restore-test schedules have their own entries.
+- Preserve the selected schedule, reading position and list positions when saving or navigating through browser history.
+
+## 2026.11.22j — Restore the open backup details (beta)
+
+- Return to the same expanded backup contents and verification details when browsing history or reloading the central workspace.
+
+## 2026.11.22i — Central backups and tasks (beta)
+
+- Select a backup or task in the sidebar or the compact mobile picker. The selected record appears directly below the toolbar, with host-wide backup coverage beneath the workspace.
+- Preserve the selected record and reading position across history navigation and keep the list anchored during task updates.
+
+## 2026.11.22h — VM protection and activity workspace (beta)
+
+- Browse VM snapshots, backup sets, schedules and tasks in the contextual sidebar. Narrow layouts use a labelled selection menu.
+- Show snapshot and backup facts above recovery actions. Review backup operations separately and follow task results and related resources from the same workspace.
+
+## 2026.11.22g — Progressive transfer inventory and component settings (beta)
+
+- Open Import / Export immediately and choose a source while the directory scan runs. The selected file or VM has a bookmarkable address.
+- Hardware, Disks and Network show component facts followed by individual settings that can be expanded for editing.
+
+## 2026.11.22f — Narrow native WebGUI layouts (beta)
+
+- VM rows grow to fit live readings and memory reporting controls in native themes. The VM name stays clickable on narrow screens. Long host fingerprints wrap in Settings.
+
+## 2026.11.22e — Consistent host and VM workspaces (beta)
+
+- Narrow panes use a section picker for host resources, backup sets, schedules, templates and VM activity. Wide panes retain the selectable list. Selecting the current item again keeps the open editor.
+- Task and recovery details use aligned labels and values. Backup coverage, forms and tables share compact spacing across native themes.
+
+## 2026.11.22d — Redesigned VM Summary (local beta)
+
+- View guest identity, an address, configured resources and attached devices beneath the live readings. Expand the address list for every interface and CIDR reported by the guest agent. Platform details include the full VM UUID.
+- Open a specific disk or adapter from its summary row. Power, console and native Unraid links are grouped beside the VM name.
+
+## 2026.11.22c — VM summary and hardware navigation (local beta)
+
+- The VM summary shows live CPU, memory and network readings above its configuration. Keyboard inspection of historical samples continues through updates.
+- Hardware and Settings reopen the selected section after browser Back, Forward and reload. Narrow windows use section pickers. Settings drafts follow category navigation until you apply or discard them.
+- Saving assigned vCPUs or startup and maximum memory shows the job outcome beside the editor. The editor reads the saved values back. Its task link opens the matching VM activity.
+
+## 2026.11.22b — VM memory reporting (local beta)
+
+- The inventory and memory chart show Unraid’s host-side memory estimate alongside guest-reported usage. Expand the guest reading in a VM row or open Hardware → Memory to inspect reporting and enable or disable it for the current boot. New guest readings appear at the monitoring interval.
+
+## 2026.11.22a — VM inventory and live readings (local beta)
+
+- The inventory shows CPU, guest memory and incoming and outgoing traffic for each VM alongside its assigned resources. The host summary and VM rows share one RAM feed. Filters and keyboard focus remain in place during updates. On narrow screens the list displays the readings beneath each VM name.
+
+## 2026.11.21q — Snapshot links in open tasks (local beta)
+
+- Tasks and VM Activity check whether the selected task’s snapshot still exists. If it disappears, its link is disabled in place. An unavailable catalogue is retried automatically.
+
+## 2026.11.21p — VM discovery in Tasks (local beta)
+
+- Tasks recognizes newly registered VMs while the page is open. A snapshot task opens the recorded checkpoint as soon as its VM becomes available. Inventory checks run independently of monitoring.
+
+## 2026.11.21o — Live snapshot availability (local beta)
+
+- An open timeline checks for changes while visible. Removing the selected snapshot or its VM shows an inline explanation and keeps the originating task accessible through browser Back.
+
+## 2026.11.21n — Backups and snapshots in the task journal (local beta)
+
+- Open the recorded local backup or managed snapshot from Tasks and VM Activity. Back and Forward retain the task and recovery point. A restore task opens the chosen snapshot, including when multiple VMs use the same snapshot name. External copy tasks can open the exact standalone set or incremental point on their destination after local retention.
+
+## 2026.11.21m — Devices in the task journal (local beta)
+
+- Open the disk or network adapter recorded by a task from Tasks or VM Activity. Browser history and Back to task preserve the original selection. A missing or ambiguous device has an explanation in the task details.
+
+## 2026.11.21l — Task navigation (local beta)
+
+- Open a journal task in Tasks or in the Activity view of a participating VM. Browser Back, Forward, reload and bookmarks keep the selected task ID, including older journal entries.
+
+## 2026.11.21k — Snapshot timeline navigation (local beta)
+
+- Select a snapshot in the VM timeline and reopen it with browser Back, Forward, reload or a bookmark. If the snapshot is missing, its link opens an unavailable message and keeps the remaining timeline accessible.
+
+## 2026.11.21j — Snapshot schedule navigation (local beta)
+
+- Open the same snapshot policy in Backup center, VM Automation or the VM snapshot timeline. Saving a time or retention change keeps the selection, including after browser Back, Forward and reload.
+
+## 2026.11.21i — External copy and restore test schedule navigation (local beta)
+
+- Open a VM’s external copy or S3 restore test schedule from the central planner and return directly from VM Automation. Saving, browser Back and Forward, and reloading keep the schedule type and VM. A missing VM is identified in the planner.
+
+## 2026.11.21h — Backup schedule navigation (local beta)
+
+- Open a shared backup schedule in the central planner or from any member VM. Saving, renaming, reloading and using browser Back or Forward preserve the selected schedule. Old links identify removed schedules or changed membership.
+
+## 2026.11.21g — Backup selection and browser history (local beta)
+
+- Open a backup in its source VM from Backup center. Back and Forward retain the backup set, source VM and central filters. Reloading either view rechecks the repository and shows when a selected set is unavailable.
+
+## 2026.11.21f — Keep the selected VM disk (local beta)
+
+- Open a pool's disk reference, review and save a disk change in place, and open its task when needed. Browser Back and Forward restore the pool and VM disk selection.
+- Recheck the VM and image path when returning to a disk. A removed or replaced image has no editable controls in its old history entry.
+
+## 2026.11.21e — VM navigation (local beta)
+
+- Open Virtual machines, Resources and Backup center from the host bar. Each VM has a section menu beside its details. Narrow panes use section and device selectors.
+- Bookmark a VM adapter by UUID and MAC. Back and Forward preserve the selected adapter and the originating resource or filtered inventory.
+- Changing the network connection keeps the reviewed job beside the adapter. View task opens the VM activity record. A confirmed change refreshes the saved connection.
+
+## 2026.11.21d — Live workload on the central VM overview (local beta)
+
+- The VM list now shows workload CPU, guest memory and inbound/outbound network rates from the latest local RAM samples. Each metric shows how many active guests contributed. Updating the readings keeps the search box, filters and open creation form in place.
+- Preserve the libvirt balloon timestamp used to decide whether guest memory readings are current.
+
+## 2026.11.21c — Recovery options in backup schedules (local beta)
+
+- See file, disk and whole-VM recovery per selected VM before saving a backup schedule. The central and per-VM views use the saved domain configuration and each VM’s existing downtime policy.
+- Declare BitLocker in Backup downtime. The stopped full backup shortcut updates the schedule draft and requires existing permission for every affected VM.
+
+## 2026.11.21b — Per-destination recovery files (local beta)
+
+- Download and import a versioned S3 recovery file containing the destination location, key and fingerprint. The file can be used on an empty replacement host with separate S3 credentials. Existing hexadecimal key files remain readable.
+- New encrypted destinations require distinct keys. Existing configurations remain readable on upgrade.
+
+## 2026.11.21a — External recovery and Windows file recovery (local beta)
+
+- Copy an incremental point and its required ancestors to a mounted NAS or an S3 destination. Retrieve a point as a new independent disk backup after local chain loss. Both Backups views use the same reviewed jobs.
+- Optionally encrypt S3 objects before upload using an operator-held recovery key. Existing destinations retain their settings.
+- Export a sector-verified Windows recovery disk for read-only attachment on a Windows workstation. A cold original-identity restore requires explicit confirmation that the source cannot automatically start.
+- See [backup qualification](docs/BACKUP_QUALIFICATION.md) for the guest, storage and release-line evidence.
+
+## 2026.11.19d — S3 copy retention (local beta)
+
+- Set a destination-specific limit per VM. Preview retained, protected and eligible copies, their sizes and the reason for each decision in Settings or in central or per-VM Backups.
+- Optionally clean older copies after a verified copy to the same destination. The worker checks retained payloads, outstanding recovery, bucket versioning and provider enforcement of conditional deletion. Interrupted cleanup is reported in Tasks.
+
+## 2026.11.19c — Cloud transfer progress and bandwidth (local beta)
+
+- Follow S3 uploads, retrievals and restore-test downloads in Backups, Tasks and VM Activity. Each task reports its current phase, estimated time remaining, measured payload speed and independently verified bytes.
+- Set a shared upload and download limit per S3 destination, with an optional daily window in a selected timezone. Existing destinations default to unlimited.
+
+## 2026.11.19b — Scheduled cloud restore tests (local beta)
+
+- Configure one restore test per VM from the central backup scheduler or VM Automation. Choose the S3 destination, eligible backup age, local weekdays and time, verification window and guest check.
+- Track overdue tests on the operation pool across service restarts. Enable Unraid notifications for a warning when verification is late and a recovery message after the next successful scheduled boot and cleanup.
+
 ## 2026.11.19a — Disposable cloud restore tests (local beta)
 
 - Review available restore pool space and guest memory from an external backup set in central or per-VM Backups. Download and checksum a fresh test copy, boot a transient VM without network adapters, and remove its files after testing.

@@ -12,6 +12,7 @@ type Use = {
   kind: string;
   device: string;
   source: string;
+  diskSource?: string;
   live: boolean;
   saved: boolean;
   connection?: string;
@@ -58,7 +59,8 @@ function title(r: Resource) {
 }
 export function resourceOverview(
   selection: { key: string },
-  open: (id: string, tab: "Storage" | "Network", key: string) => void,
+  open: (id: string, tab: "Storage" | "Network", key: string, diskSource?: string) => void,
+  selectedResource: (initial: boolean) => void,
 ) {
   const root = el("section"),
     body = el("div"),
@@ -68,7 +70,8 @@ export function resourceOverview(
   const refresh = button("Refresh inventory", () => void load());
   toolbar.append(el("h2", t("Storage and network")), refresh);
   root.append(toolbar, status, body);
-  let loading = false;
+  const returnFocus = history.state?.avm?.focus;
+  let loading = false, firstLoad = true;
   function panel(resource: Resource, partial: boolean) {
     const pane = el("section", "", "avm-card avm-resource-detail");
     pane.append(el("h3", title(resource)));
@@ -150,10 +153,12 @@ export function resourceOverview(
               use.vmId,
               kind === "nic" ? "Network" : "Storage",
               kind + ":" + use.device,
+              use.kind === "disk" && use.source.startsWith("/") ? use.source : use.diskSource,
             ),
           "avm-link",
           false,
         );
+        link.dataset.navFocus = JSON.stringify([use.vmId, use.kind, use.device, use.source]);
         details.append(link);
       } else details.append(el("strong", label));
       if (use.source) details.append(el("small", use.source));
@@ -243,10 +248,13 @@ export function resourceOverview(
               "Pools and network interfaces",
               sections,
               selection.key,
-              (key) => (selection.key = key),
+              (key, initial) => { selection.key = key; selectedResource(initial); },
             )
           : el("p", t("No host resources found.")),
       );
+      if (firstLoad && typeof returnFocus === "string" && document.activeElement === document.body)
+        body.querySelector<HTMLElement>('[data-nav-focus="' + CSS.escape(returnFocus) + '"]')?.focus({preventScroll:true});
+      firstLoad = false;
     } catch (e) {
       if (root.isConnected) {
         status.textContent =

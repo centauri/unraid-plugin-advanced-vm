@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"unraid-advanced-vm/internal/model"
+	"unraid-advanced-vm/internal/transfer"
 )
 
 type copyRequest struct {
@@ -291,6 +292,7 @@ func (c *Coordinator) receiveCopy(ctx context.Context, source string, q copyRequ
 		reply.Received = append(reply.Received, spec.Name)
 		return reply, check()
 	}
+	var verified int64
 	// A new independent read is required even when the completion reply was lost.
 	for _, a := range q.Manifest.Artifacts {
 		sum, err := hashArtifact(ctx, root, a, check)
@@ -300,6 +302,10 @@ func (c *Coordinator) receiveCopy(ctx context.Context, source string, q copyRequ
 		if sum != q.Manifest.Checksums[a.Name] {
 			return reply, errors.New("destination integrity check failed")
 		}
+		meter := transfer.From(ctx)
+		meter.Verified(a.Bytes)
+		meter.Mark(verified + a.Bytes)
+		verified += a.Bytes
 	}
 	if e = check(); e != nil {
 		return reply, e

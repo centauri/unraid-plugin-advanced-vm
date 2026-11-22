@@ -15,6 +15,7 @@ import (
 	"time"
 	"unraid-advanced-vm/internal/backupcopy"
 	"unraid-advanced-vm/internal/model"
+	"unraid-advanced-vm/internal/transfer"
 )
 
 type ExternalTransport struct {
@@ -129,6 +130,7 @@ func walkArtifact(ctx context.Context, s backupcopy.Store, d ExternalTransport, 
 	return readArtifactParts(ctx, s, d, index, w, nil)
 }
 func readArtifactParts(ctx context.Context, s backupcopy.Store, d ExternalTransport, index int, w io.Writer, beforePart func() error) error {
+	base := artifactOffset(d.Manifest, index)
 	remaining := d.Manifest.Artifacts[index].Bytes
 	for part := 0; remaining > 0; part++ {
 		if beforePart != nil {
@@ -137,12 +139,20 @@ func readArtifactParts(ctx context.Context, s backupcopy.Store, d ExternalTransp
 			}
 		}
 		n := min(remaining, d.ChunkBytes)
-		if e := remoteChunk(ctx, s, partKey(d.Manifest.ID, index, part), w, n); e != nil {
+		if e := remoteChunk(transfer.WithSpan(ctx, base, n, n), s, partKey(d.Manifest.ID, index, part), w, n); e != nil {
 			return e
 		}
+		base += n
 		remaining -= n
 	}
 	return nil
+}
+func artifactOffset(m Manifest, index int) int64 {
+	var n int64
+	for _, a := range m.Artifacts[:index] {
+		n += a.Bytes
+	}
+	return n
 }
 func verifyExternal(ctx context.Context, s backupcopy.Store, d ExternalTransport) error {
 	for i, a := range d.Manifest.Artifacts {
@@ -153,6 +163,7 @@ func verifyExternal(ctx context.Context, s backupcopy.Store, d ExternalTransport
 		if hex.EncodeToString(h.Sum(nil)) != d.Manifest.Checksums[a.Name] {
 			return errors.New("External backup artifact checksum mismatch.")
 		}
+		transfer.From(ctx).Verified(a.Bytes)
 	}
 	return nil
 }
@@ -169,6 +180,9 @@ func (c *Coordinator) externalTarget(id string) (backupcopy.Target, backupcopy.S
 		return t, s, e
 	}
 	s, e := backupcopy.Open(t, c.StateDirectory())
+	if client, ok := s.(*backupcopy.S3); ok {
+		client.Budget = c.Transfers.Budget(id)
+	}
 	return t, s, e
 }
 func (c *Coordinator) reviewExternal(parent context.Context, ch model.Change) (model.Plan, error) {
@@ -229,6 +243,10 @@ func (c *Coordinator) reviewExternal(parent context.Context, ch model.Change) (m
 	descriptor := digestBytes(string(transportBytes(d)))
 	p = model.Plan{ID: model.ID(), Change: ch, Expires: time.Now().UTC().Add(2 * time.Minute), Revision: model.Revision(revision, backupcopy.Revision(t), s.Identity(), descriptor, c.BackupDirectory()), Resources: []string{scope(c.BackupDirectory(), ch.VMID), "external-copy:" + backupcopy.Revision(t) + ":" + ch.Target}, Before: map[string]string{"repository": c.BackupDirectory(), "sourceRevision": revision, "targetRevision": backupcopy.Revision(t), "storeIdentity": s.Identity(), "transport": descriptor, "externalName": t.Name, "destination": t.Path, "copyState": state}, Summary: "Transfer a verified backup copy without changing a VM. Existing objects are never overwritten."}
 	if t.Kind == "s3" {
+		if ch.Kind == "backup.copy" && t.AutoPrune {
+			p.Before["autoPruneKeep"] = fmt.Sprint(t.KeepCopies)
+			p.Revision = model.Revision(p.Revision, p.Before["autoPruneKeep"])
+		}
 		p.Before["destination"] = t.Endpoint + "/" + t.Bucket + "/" + t.Prefix
 	}
 	return p, nil
@@ -260,6 +278,9 @@ func (c *Coordinator) runExternal(ctx context.Context, j model.Job, cp func(stri
 	if digestBytes(string(transportBytes(d))) != p.Before["transport"] {
 		return "", "", errors.New("External copy identity changed.")
 	}
+	total := artifactOffset(d.Manifest, len(d.Manifest.Artifacts))
+	meter := transfer.From(ctx)
+	meter.Phase("copy", total)
 	if e = cp("external_copy_begin"); e != nil {
 		return "", "", e
 	}
@@ -274,6 +295,7 @@ func (c *Coordinator) runExternal(ctx context.Context, j model.Job, cp func(stri
 		return "", "", e
 	}
 	defer root.Close()
+	var offset int64
 	buffer := make([]byte, backupcopy.ChunkBytes)
 	for i, a := range d.Manifest.Artifacts {
 		if e = cp("external_copy_" + a.Name); e != nil {
@@ -298,13 +320,13 @@ func (c *Coordinator) runExternal(ctx context.Context, j model.Job, cp func(stri
 				key := partKey(set.ID, i, part)
 				want := sha256.Sum256(data)
 				h := sha256.New()
-				e := remoteChunk(ctx, s, key, h, n)
+				e := remoteChunk(transfer.WithSpan(ctx, offset, n, n), s, key, h, n)
 				if os.IsNotExist(e) {
-					if e = s.Put(ctx, key, data); e != nil && !errors.Is(e, backupcopy.ErrExists) {
+					if e = s.Put(transfer.WithSpan(ctx, offset, n/2, n), key, data); e != nil && !errors.Is(e, backupcopy.ErrExists) {
 						return e
 					}
 					h.Reset()
-					e = remoteChunk(ctx, s, key, h, n)
+					e = remoteChunk(transfer.WithSpan(ctx, offset+n/2, n-n/2, n), s, key, h, n)
 				}
 				if e != nil {
 					return e
@@ -312,6 +334,8 @@ func (c *Coordinator) runExternal(ctx context.Context, j model.Job, cp func(stri
 				if !bytes.Equal(h.Sum(nil), want[:]) {
 					return errors.New("Existing or received external chunk differs from the source; it will not be overwritten.")
 				}
+				offset += n
+				meter.Mark(offset)
 				remaining -= n
 			}
 			var extra [1]byte
@@ -324,6 +348,7 @@ func (c *Coordinator) runExternal(ctx context.Context, j model.Job, cp func(stri
 			return "", "", e
 		}
 	}
+	meter.Phase("verify-remote", total)
 	if e = cp("external_verify_publish"); e != nil {
 		return "", "", e
 	}
@@ -339,6 +364,12 @@ func (c *Coordinator) runExternal(ctx context.Context, j model.Job, cp func(stri
 	}
 	if _, state, e := externalDescribe(ctx, s, set.ID); e != nil || state != "completed" {
 		return "", "", errors.New("External completion could not be verified.")
+	}
+	if t.AutoPrune && t.KeepCopies > 0 && p.Before["autoPruneKeep"] == fmt.Sprint(t.KeepCopies) {
+		if retire, ok := s.(backupcopy.RetirementStore); ok {
+			return c.pruneAfterCopy(ctx, t, retire, r, j, cp)
+		}
+		return "BACKUP_COPIED", "External copy independently verified. The destination does not support retention.", nil
 	}
 	return "BACKUP_COPIED", "External copy independently verified. The source backup and VM were retained.", nil
 }
@@ -358,16 +389,21 @@ func (c *Coordinator) retrieveExternal(ctx context.Context, p model.Plan, s back
 	if identity != p.Before["sourceRevision"] {
 		return "", "", errors.New("Local backup repository changed.")
 	}
+	meter := transfer.From(ctx)
+	total := artifactOffset(d.Manifest, len(d.Manifest.Artifacts))
 	if existing, e := r.Read(p.Change.Target); e == nil && existing.Status == "completed" {
 		if manifestIdentity(*existing.Manifest) != manifestIdentity(d.Manifest) {
 			return "", "", errors.New("Existing local set differs.")
 		}
+		meter.Phase("verify-local", total)
 		if e = cp("retrieve_verify_existing"); e != nil {
 			return "", "", e
 		}
 		if _, e = r.Verify(ctx, p.Change.Target); e != nil {
 			return "", "", e
 		}
+		meter.Mark(total)
+		meter.Verified(total)
 		return "BACKUP_RETRIEVED", "The matching local backup was independently verified.", nil
 	}
 	local := *c
@@ -379,6 +415,7 @@ func (c *Coordinator) retrieveExternal(ctx context.Context, p model.Plan, s back
 	}
 	source := model.Revision("external-copy", p.Before["targetRevision"])
 	q := copyRequest{Op: "begin", From: source, To: c.MoveHost, Storage: identity, Manifest: d.Manifest}
+	meter.Phase("download", total)
 	if e = cp("retrieve_begin"); e != nil {
 		return "", "", e
 	}
@@ -392,6 +429,7 @@ func (c *Coordinator) retrieveExternal(ctx context.Context, p model.Plan, s back
 			received = received || n == a.Name
 		}
 		if received {
+			meter.Mark(artifactOffset(d.Manifest, i+1))
 			continue
 		}
 		if e = cp("retrieve_" + a.Name); e != nil {
@@ -415,6 +453,7 @@ func (c *Coordinator) retrieveExternal(ctx context.Context, p model.Plan, s back
 			return "", "", streamErr
 		}
 	}
+	meter.Phase("verify-local", total)
 	if e = cp("retrieve_verify_publish"); e != nil {
 		return "", "", e
 	}
@@ -443,12 +482,69 @@ func (c *Coordinator) inspectExternal(ctx context.Context, j model.Job) (map[str
 	if e != nil {
 		return nil, e
 	}
+	if id, ok := strings.CutPrefix(j.Stage, "external_retire_"); ok && setID.MatchString(id) {
+		_, candidate, e := externalDescribe(ctx, s, id)
+		if e != nil {
+			return nil, e
+		}
+		store, ok := s.(backupcopy.RetirementStore)
+		if !ok {
+			return nil, errors.New("The cleanup inventory is unavailable.")
+		}
+		remaining, e := store.Objects(ctx, id)
+		if e != nil {
+			return nil, e
+		}
+		return map[string]any{"revision": model.Revision(p.Revision, s.Identity(), state, id, candidate, model.Revision(fmt.Sprint(remaining))), "canResolve": true, "outcomes": map[string]string{"externalCopy": state, "retirementCandidate": id, "candidateState": candidate, "remainingObjects": fmt.Sprint(len(remaining))}, "message": "Inspect the recorded candidate and the retained external copy before acknowledging interrupted cleanup. Incomplete sets are protected."}, nil
+	}
 	return map[string]any{"revision": model.Revision(p.Revision, s.Identity(), state), "canResolve": true, "copyState": state, "outcomes": map[string]string{"externalCopy": state}, "message": "Metadata inspection does not establish current integrity. Acknowledge and review a new transfer to verify or resume the copy."}, nil
 }
 
 type ExternalInventory struct {
 	Sets []Summary `json:"sets"`
 	Next string    `json:"next,omitempty"`
+}
+
+// ExternalSet reads the two metadata objects for a journal link without listing the destination.
+func (c *Coordinator) ExternalSet(ctx context.Context, target, vm, id string, chain bool) (*ExternalInventory, error) {
+	if !vmID.MatchString(vm) || !setID.MatchString(id) {
+		return nil, errors.New("Invalid external backup selection.")
+	}
+	_, store, err := c.externalTarget(target)
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close()
+	result := &ExternalInventory{Sets: []Summary{}}
+	if chain {
+		p, err := readRemotePoint(ctx, store, id)
+		if os.IsNotExist(err) {
+			return result, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if strings.EqualFold(p.Record.Point.VMID, vm) {
+			result.Sets = append(result.Sets, remotePointSummary(p))
+		}
+		return result, nil
+	}
+	doc, state, err := externalDescribe(ctx, store, id)
+	if err != nil {
+		return nil, err
+	}
+	if state != "absent" && strings.EqualFold(doc.Manifest.VMID, vm) {
+		result.Sets = append(result.Sets, externalSummary(doc, state))
+	}
+	return result, nil
+}
+
+func externalSummary(doc ExternalTransport, state string) Summary {
+	m := doc.Manifest
+	row := summarize(Set{ID: m.ID, Status: state, Intent: &m.Intent, Manifest: &m})
+	row.RetentionManaged = false
+	row.CopySource = doc.Source
+	return row
 }
 
 func (c *Coordinator) ExternalInventory(ctx context.Context, id, vm, after string) (*ExternalInventory, error) {
@@ -493,11 +589,7 @@ func (c *Coordinator) ExternalInventory(ctx context.Context, id, vm, after strin
 		if vm != "" && !strings.EqualFold(vm, d.Manifest.VMID) {
 			continue
 		}
-		m := d.Manifest
-		summary := summarize(Set{ID: id, Status: state, Intent: &m.Intent, Manifest: &m})
-		summary.RetentionManaged = false
-		summary.CopySource = d.Source
-		out.Sets = append(out.Sets, summary)
+		out.Sets = append(out.Sets, externalSummary(d, state))
 	}
 	if e := ctx.Err(); e != nil {
 		return nil, e

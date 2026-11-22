@@ -4,10 +4,16 @@ Minimum intended OS: Unraid 7.2.0, x86_64. The 7.x installer and service require
 
 | Environment | Source research | Packaged install | Live operations | Restore |
 |---|---|---|---|---|
-| Unraid 7.2 | 7.2.8 isolated kernel, PHP 8.4.23, libvirt 12.2.0, QEMU 10.2.3 | Native install, repeated install, removal and clean reinstall. Verified saved SATA inventory and preserved disk bytes | Not tested | Not tested |
+| Unraid 7.2 | 7.2.8 isolated kernel, PHP 8.4.23, libvirt 12.2.0, QEMU 10.2.3 | Native install, repeated install, removal and clean reinstall. Verified saved SATA inventory and preserved disk bytes | Guest live operations unverified on this release | Stopped full RAW restore to a new UUID, with autostart off. All 24 MiB matched. Full and lost backup destinations preserved the last successful set. [Qualification](BACKUP_QUALIFICATION.md) |
 | Unraid 7.3.4 | Native inspection: PHP 8.4.27, libvirt 12.2.0, QEMU 10.2.3; native daemon/PHP/page contracts passed | Native cached Plugin Manager lifecycle and bounded supervision passed | See native guest coverage below. Live disk growth unavailable on this stack. Offline growth uses a separate image operation | Stopped UEFI backup/isolated recovery, live BIOS disk backup/isolated recovery and managed disk checkpoints tested |
-| Unraid 7.4 | 7.4.0 isolated kernel, PHP 8.4.27, libvirt 12.2.0, QEMU 10.2.3 | Native install, repeated install, removal and clean reinstall. Verified saved SATA inventory and preserved disk bytes | Not tested | Not tested |
+| Unraid 7.4 | 7.4.0 isolated kernel, PHP 8.4.27, libvirt 12.2.0, QEMU 10.2.3 | Native install, repeated install, removal and clean reinstall. Verified saved SATA inventory and preserved disk bytes | Guest live operations unverified on this release | Stopped full RAW restore to a new UUID, with autostart off. All 24 MiB matched. Full and lost backup destinations preserved the last successful set. [Qualification](BACKUP_QUALIFICATION.md) |
 | macOS arm64 | Development only | Cross-build only | Mocked only | Not implemented |
+
+The 7.2.8 and 7.4.0 restore entries refer to the dated 2026.11.21a qualification. The recovered disks were compared while stopped. Guest boot, cross-version upgrades and the complete array lifecycle on those release lines still require their own evidence. [Cross-release results](../tests/evidence/backup-qualification-2026-11-21a.json)
+
+The central maintenance preview passed on the 7.3.4 simulator with four guest definitions and a shared startup dependency. Chromium checked the projected shutdown and start order, blocked selections and retained selections at mobile and desktop widths. [Maintenance preview evidence](../tests/evidence/maintenance-preview-2026-11-22p.json)
+
+Confirmed maintenance execution was exercised on the isolated 7.4.1 simulator. The 22r run covered a linked continuation, daemon interruption during guest readiness and array stop/start using the Unraid array driver, native event dispatcher and private VM registry. The simulator invoked lifecycle events directly. Production WebGUI array control and other release lines require separate qualification. [Maintenance recovery evidence](../tests/evidence/maintenance-resume-2026-11-22r.json) [Maintenance execution evidence](../tests/evidence/maintenance-execution-2026-11-22q.json)
 
 ### Fedora and Unraid 8
 

@@ -1,0 +1,19 @@
+{
+  "version": "2026.11.21g-beta",
+  "packageSHA256": "49b9cb02457f66343a781b6dacfa99c25e65de8c9847327083f5604cc0c4cf1f",
+  "environment": "Packaged WebGUI in Chromium, isolated Unraid 7.3.4 kernel, private libvirt registry and Btrfs repository",
+  "fixtures": {
+    "stoppedVMs": 2,
+    "completedFullBackups": 3,
+    "backupsForSelectedVM": 2,
+    "selectedOlderSet": "2dc4ca38a05d9fe48da8710ffb3b6d7b"
+  },
+  "observations": [
+    "The older set opened in its owning VM. The backup of the second VM was absent from that list.",
+    "Back restored the older sibling set, then its central entry with the VM filter, search text and Open VM backups focus.",
+    "Forward reopened the same VM and set. Reload, a 390 px viewport and a new tab preserved the set ID.",
+    "Open in backup management returned to the same backup.",
+    "The browser submitted zero writes. The task journal contained only the three setup backups. File lists and SHA-256 checksums matched before and after navigation."
+  ],
+  "simulatorPoweredDown": true
+}

@@ -1,0 +1,31 @@
+{
+  "version": "2026.11.21p-beta",
+  "packageSHA256": "536f6dcb5273ad87cad14df24cca320dde020fe9d8a9056f92ed0aa51f4c3878",
+  "environment": "Packaged frontend in Chromium with the packaged daemon, real libvirt and a private pool in an isolated Unraid 7.3.4 simulator.",
+  "sequence": [
+    "Opened Tasks with one control VM registered and an empty journal.",
+    "Registered a second VM, started it and created LiveDiscovery through the simulator plugin while the original document remained open.",
+    "Verified the new task and VM name, opened its recorded checkpoint, used browser Back and Forward, then Back to task. Compared the selected task and snapshot IDs to the native journal and catalogue."
+  ],
+  "browser": {
+    "initialVMCount": 1,
+    "monitoring": false,
+    "VM": "dc2915b8-d453-43c7-a27c-6565bb0d2282",
+    "taskID": "339306e6a52b10dd45d564901fbf8c48",
+    "snapshotID": "6870bae70b59afc662c6223dcf0a94f0",
+    "snapshotName": "LiveDiscovery",
+    "fullInventoryReadsForDiscovery": 1,
+    "documentLoads": 1,
+    "exactSnapshotOpened": true,
+    "browserBackSelectedExactTask": true,
+    "browserForwardSelectedExactSnapshot": true,
+    "backToTaskSelectedExactTask": true,
+    "browserWrites": 0,
+    "browserErrors": 0
+  },
+  "browserSuitePassed": 151,
+  "controlVMDefinitionAndDiskUnchanged": true,
+  "simulatorSettingsAndBackupInventoryUnchanged": true,
+  "simulatorPoweredDown": true,
+  "temporarySimulatorStorageRemoved": true
+}

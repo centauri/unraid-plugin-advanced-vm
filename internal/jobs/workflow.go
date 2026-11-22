@@ -4,6 +4,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 	"unraid-advanced-vm/internal/model"
 )
@@ -23,12 +24,26 @@ func (e *Engine) workflow(kind string) (CheckpointedWorkflow, bool) {
 }
 func (e *Engine) runWorkflow(ctx context.Context, j model.Job, b CheckpointedWorkflow) {
 	if err := b.CheckWorkflow(ctx, j.Plan); err != nil {
+		if j.Plan.Change.Kind == "maintenance.run" {
+			e.record(&j, "failed", "preflight", "STATE_CHANGED", err.Error())
+			return
+		}
 		e.record(&j, "failed", "preflight", "STATE_CHANGED", "The reviewed sources or destination changed before execution. No storage work was started.")
 		return
 	}
 	checkpoint := func(stage string) error {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if stage == "external_copy_verified" && j.Plan.Change.Kind == "backup.copy" && j.Plan.Change.Mode == "external" {
+			verified := time.Now().UTC()
+			j.CopyVerifiedAt = &verified
+		}
+		if j.Plan.Change.Kind == "maintenance.run" {
+			event, vm, ok := strings.Cut(stage, "_")
+			if ok {
+				j.NoteMaintenance(vm, event, time.Now())
+			}
 		}
 		if !e.record(&j, "running", stage, "", "") {
 			return errors.New("durable workflow checkpoint failed")
@@ -57,6 +72,10 @@ func (e *Engine) runWorkflow(ctx context.Context, j model.Job, b CheckpointedWor
 			return
 		}
 	}
+	if j.Plan.Change.Kind == "backup.copy" && code == "CLOUD_RETENTION_PARTIAL" && err != nil {
+		e.record(&j, "partial", j.Stage, code, message)
+		return
+	}
 	if code == "RUNTIME_PARTIAL" && err != nil && j.Plan.Change.Mode == "both" {
 		j.LiveVerified = true
 		e.record(&j, "partial", j.Stage, code, message)
@@ -72,7 +91,20 @@ func (e *Engine) runWorkflow(ctx context.Context, j model.Job, b CheckpointedWor
 		var outcome interface{ ConfirmedFailure() (string, string) }
 		if errors.As(err, &outcome) {
 			code, msg := outcome.ConfirmedFailure()
+			var blocked interface{ UnstartedVMs() []string }
+			if errors.As(err, &blocked) {
+				now := time.Now()
+				j.NotStarted = blocked.UnstartedVMs()
+				j.NoteMaintenance(strings.TrimPrefix(j.Stage, "waiting_"), "timeout", now)
+				for _, vm := range j.NotStarted {
+					j.NoteMaintenance(vm, "skipped", now)
+				}
+			}
 			e.record(&j, "failed", j.Stage, code, msg)
+			return
+		}
+		if j.Plan.Change.Kind == "maintenance.run" {
+			e.record(&j, "recovery_required", j.Stage, "MAINTENANCE_INTERRUPTED", err.Error())
 			return
 		}
 		e.record(&j, "recovery_required", j.Stage, "WORKFLOW_UNCERTAIN", "The operation could not verify its complete outcome. Inspect the observed state before retrying.")
@@ -101,7 +133,7 @@ func (e *Engine) runWorkflow(ctx context.Context, j model.Job, b CheckpointedWor
 		e.record(&j, "succeeded", "complete", code, message)
 		return
 	}
-	if code != "INCREMENTAL_CHAIN_VERIFIED" && code != "INCREMENTAL_PRUNED" && code != "INCREMENTAL_COMPLETED" && code != "INCREMENTAL_MATERIALIZED" && code != "FILES_RECOVERED" && code != "BACKUP_RETRIEVED" && code != "BACKUP_COPIED" && code != "RESTORE_BOOT_TESTED" && code != "VM_RELOCATED" && code != "CAPACITY_PREPARED" && code != "HOTPLUG_VERIFIED" && code != "DISK_RELOCATED" && code != "VM_IMPORTED" && code != "VM_EXPORTED" && code != "STARTUP_COMPLETED" && code != "INSTANCE_DEFINED" && code != "TEMPLATE_CREATED" && code != "SNAPSHOT_RESTORED" && code != "SNAPSHOT_CREATED" && code != "SNAPSHOT_PRUNED" && code != "BACKUP_COMPLETED" && code != "RESTORE_STAGED" && code != "RESTORE_DEFINED" {
+	if code != "MAINTENANCE_COMPLETED" && code != "EXTERNAL_CHAIN_VERIFIED" && code != "INCREMENTAL_CHAIN_VERIFIED" && code != "INCREMENTAL_PRUNED" && code != "INCREMENTAL_COMPLETED" && code != "INCREMENTAL_MATERIALIZED" && code != "FILES_RECOVERED" && code != "BACKUP_RETRIEVED" && code != "BACKUP_COPIED" && code != "RESTORE_BOOT_TESTED" && code != "VM_RELOCATED" && code != "CAPACITY_PREPARED" && code != "HOTPLUG_VERIFIED" && code != "DISK_RELOCATED" && code != "VM_IMPORTED" && code != "VM_EXPORTED" && code != "STARTUP_COMPLETED" && code != "INSTANCE_DEFINED" && code != "TEMPLATE_CREATED" && code != "SNAPSHOT_RESTORED" && code != "SNAPSHOT_CREATED" && code != "SNAPSHOT_PRUNED" && code != "BACKUP_COMPLETED" && code != "RESTORE_STAGED" && code != "RESTORE_DEFINED" {
 		e.record(&j, "recovery_required", j.Stage, "INVALID_RESULT", "The workflow returned an unsupported result; inspect recovery state.")
 		return
 	}

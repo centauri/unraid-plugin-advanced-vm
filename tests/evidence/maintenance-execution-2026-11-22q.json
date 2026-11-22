@@ -1,0 +1,30 @@
+{
+  "version": "2026.11.22q",
+  "sha256": "a61853d0a73b7aa21209517fb854ab9ff6fe76fc9d73e59a6db205084124d52b",
+  "platform": "Isolated Unraid 7.4.1 kernel, nested KVM, private libvirt registry, disposable Btrfs pool and no external network interface.",
+  "guests": [
+    "Database and Application: diskless Linux guests with real QEMU guest agents",
+    "Archive: initially shut off"
+  ],
+  "checks": {
+    "mobileUI": "At 390 px the packaged UI blocked an omitted dependent, required explicit review and confirmation, discarded confirmation on reselection, and opened the single submitted task in Tasks.",
+    "stalePreview": "Libvirt configuration drift between plan and submit was rejected with zero jobs. An incomplete or reversed dependency list was also rejected.",
+    "observedShutdown": [
+      "Application",
+      "Database"
+    ],
+    "observedStartup": [
+      "Database",
+      "Application"
+    ],
+    "normalReadiness": "Before completion both guests had new instance IDs and answered guest-ping. Archive stayed off.",
+    "readinessTimeout": "A booted Database withheld its guest agent beyond six seconds. Task failed with STARTUP_BLOCKED, naming Application as not started. Application and Archive were confirmed off.",
+    "shutdownTimeout": "The database ignored ACPI. Its original libvirt instance survived the 120-second deadline. Read-only inspection reported Database running and Application shut off.",
+    "rejectedStart": "The saved next-boot kernel was withdrawn from the simulator. Libvirt rejected Database startup. The journal retained the stage for inspection and both guests were confirmed stopped.",
+    "localChecks": [
+      "make test",
+      "13 focused Chromium tests"
+    ]
+  },
+  "releaseScope": "Simulator qualification only."
+}

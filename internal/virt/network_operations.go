@@ -261,7 +261,7 @@ func (c *Client) applyNetworkDevice(ctx context.Context, ch model.Change, scope 
 				}
 			}
 			if plan.Change.Mode != "config" {
-				if err = c.checkRemovalInstance(ctx, *plan); err != nil {
+				if err = c.checkReviewedInstance(ctx, *plan); err != nil {
 					return err
 				}
 			}

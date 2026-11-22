@@ -1,0 +1,90 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Isolated test kernel with /lab/grow-kernel, virtio drivers and an empty VM registry.
+# Start with the plugin enabled, ten-second monitoring and a disposable operation pool.
+set -Eeuo pipefail
+trap 'echo "OVERVIEW_TEST_FAILED line=$LINENO"; tail -8 /tmp/guestconsole 2>/dev/null || :' ERR
+export LIBVIRT_DEFAULT_URI=qemu:///system
+[[ $(hostname) == avm-disk-lab && -z $(ip route show default) && -z $(virsh list --all --uuid | xargs) ]]
+id=$(cat /lab/guest-id)
+get(){ curl -fsS --max-time 10 --unix-socket /run/unraid-advanced-vm/api.sock "http://localhost/v1?resource=$1"; }
+get status | jq -e '.compatible' >/dev/null
+get settings | jq -e '.monitoring and (.history|not) and .sampleSeconds==10 and ((.backupTargets//[])|length)==0' >/dev/null
+before=$(stat -c '%Y-%s' /boot/config/plugins/unraid-advanced-vm/settings.json)
+g=/run/workload-guest
+mkdir -p "$g"/{dev,proc,sys,bin,sbin,run,modules}
+for tool in /bin/bash /sbin/mount /sbin/insmod /bin/cat /bin/sleep "$(command -v ip)" "$(command -v ping)";do
+ cp --parents -L "$tool" "$g"
+ while read -r lib;do cp --parents -L "$lib" "$g";done < <(ldd "$tool"|awk '{for(i=1;i<=NF;i++) if($i ~ /^\//) print $i}')
+done
+cp /lab/workload-modules/*.ko "$g/modules/" 2>/dev/null || :
+cat >"$g/init" <<'GUEST'
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Isolated test kernel with /lab/grow-kernel, virtio drivers and an empty VM registry.
+# Start with the plugin enabled, ten-second monitoring and a disposable operation pool.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+mount -t devtmpfs devtmpfs /dev; mount -t proc proc /proc; mount -t sysfs sysfs /sys
+exec >/dev/console 2>&1
+for mod in /modules/*.ko; do [[ ! -f $mod ]] || insmod "$mod"; done
+for i in {1..100};do [[ -e /sys/class/net/eth0 ]] && break; sleep .1;done
+ip -brief link; ip link set eth0 up; ip address add 192.0.2.2/24 dev eth0; echo "INNER_READY"; ip -brief address
+ping -i 0.3 192.0.2.1 >/dev/null &
+while :;do sleep 2;done
+GUEST
+chmod 700 "$g/init"
+(cd "$g" && find . -print0|cpio -o --null -H newc --quiet|gzip -1)>/run/workload-init.gz
+ip link add brtest type bridge; ip address add 192.0.2.1/24 dev brtest; ip link set brtest up
+cat >/run/workload.xml <<XML
+<domain type='kvm'><name>Workload fixture</name><uuid>$id</uuid><memory unit='MiB'>384</memory><vcpu>1</vcpu><os><type arch='x86_64' machine='pc'>hvm</type><kernel>/lab/grow-kernel</kernel><initrd>/run/workload-init.gz</initrd><cmdline>rdinit=/init console=ttyS0 net.ifnames=0 panic=0</cmdline></os><devices><interface type='bridge'><source bridge='brtest'/><model type='virtio'/></interface><serial type='file'><source path='/tmp/guestconsole'/><target port='0'/></serial><memballoon model='virtio'></memballoon></devices></domain>
+XML
+virsh define --validate /run/workload.xml >/dev/null
+virsh start "$id" >/dev/null
+post(){ curl -sS --max-time 30 --unix-socket /run/unraid-advanced-vm/api.sock -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+change_reporting(){
+ local value=$1 plan task record state
+ plan=$(jq -nc --arg id "$id" --arg val "$value" '{action:"plan", change:{kind:"memory.reporting",mode:"live",target:"",vmId:$id,value:$val}}'|post)
+ if ! jq -e '.id and .beforeScopes.live.extra==.before.liveInstance' <<<"$plan" >/dev/null; then echo "$plan"; return 1;fi
+ task=$(jq -c '{action:"submit",key:.id,planId:.id}' <<<"$plan"|post)
+ key=$(jq -er '.id' <<<"$task") || { echo "$task";return 1; }
+ for i in {1..80};do
+  record=$(get tasks|jq -c --arg t "$key" '.[]|select(.id==$t)')
+  state=$(jq -r '.state' <<<"$record")
+  case "$state" in succeeded) jq -e '.liveVerified' <<<"$record" >/dev/null; return;; queued|verifying|running) sleep .5;; *) echo "$record";return 1;; esac
+ done
+ return 1
+}
+sample(){ get overview-metrics | jq -c --arg id "$id" '.samples[-1] as $s | ($s.data[$id] // {}) as $b | {at:$s.at,rss:$b["balloon.rss"],assigned:$b["balloon.current"],ts:($b["balloon.last-update"]//0),total:$b["balloon.available"],usable:$b["balloon.usable"]}'; }
+period(){ get vms | jq -er --arg id "$id" '.[]|select(.uuid==$id and .capabilities["memory.reporting"].available)|.active.memoryStatsPeriod//0'; }
+for i in {1..60};do grep -q INNER_READY /tmp/guestconsole 2>/dev/null && break; sleep 1;done
+grep -q INNER_READY /tmp/guestconsole
+instance=$(virsh domid "$id")
+saved=$(virsh dumpxml "$id" --inactive|sha256sum)
+[[ $(period) == 0 ]]
+for i in {1..85};do
+ initial=$(sample)
+ if jq -e --argjson now "$(date +%s)" '.rss>0 and .assigned>0 and (.total==null or .usable==null or ($now-.ts)>125)' <<<"$initial" >/dev/null;then break;fi
+ sleep 2
+done
+jq -e --argjson now "$(date +%s)" '.rss>0 and .assigned>0 and (.total==null or .usable==null or ($now-.ts)>125)' <<<"$initial"
+echo "PRE $initial"
+started=$(date +%s)
+change_reporting 10
+[[ $(period) == 10 ]]
+first=0
+for i in {1..42};do
+ current=$(sample)
+ ts=$(jq -r '.ts' <<<"$current")
+ if jq -e --argjson after "$started" '.ts>=$after and .total>0 and .usable>0 and .total>=.usable' <<<"$current" >/dev/null;then
+  if (( first>0 && ts>first ));then break;fi
+  if (( first==0 ));then first=$ts;fi
+ fi
+ sleep 2
+done
+(( first>0 && ts>first ))
+change_reporting 0
+[[ $(period) == 0 && $(virsh domid "$id") == "$instance" && $(virsh dumpxml "$id" --inactive|sha256sum) == "$saved" ]]
+[[ $before == "$(stat -c '%Y-%s' /boot/config/plugins/unraid-advanced-vm/settings.json)" ]]
+result=$(jq -nc --argjson before "$initial" --argjson after "$current" --argjson start "$started" --argjson first "$first" '{before:$before,after:$after,enabledAt:$start,firstGuestReport:$first,guestUsedKiB:($after.total-$after.usable),noRestart:true,savedDefinitionUnchanged:true,liveDisableVerified:true}')
+echo "OVERVIEW_FEED $result"
+echo OVERVIEW_SIMULATOR_PASS

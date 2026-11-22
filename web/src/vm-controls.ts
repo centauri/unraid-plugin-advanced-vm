@@ -5,7 +5,7 @@ import { t, boot } from "./i18n";
 import type { VM, Settings } from "./types";
 
 document.addEventListener("pointerdown",event=>{
-  for(const menu of document.querySelectorAll<HTMLDetailsElement>(".avm-power-menu[open],.avm-console-menu[open]")){
+  for(const menu of document.querySelectorAll<HTMLDetailsElement>(".avm-power-menu[open],.avm-console-menu[open],.avm-native-menu[open]")){
     if(event.target instanceof Node && !menu.contains(event.target))menu.open=false;
   }
 });

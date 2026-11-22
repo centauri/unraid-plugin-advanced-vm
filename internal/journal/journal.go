@@ -130,7 +130,7 @@ func (s *Store) Get(id string) (model.Job, error) {
 	}
 	var b []byte
 	var j model.Job
-	e := s.db.QueryRow("SELECT body FROM jobs WHERE id=?", id).Scan(&b)
+	e := s.db.QueryRow("SELECT key,body FROM jobs WHERE id=?", id).Scan(&j.Key, &b)
 	if e == nil {
 		e = json.Unmarshal(b, &j)
 	}
@@ -163,6 +163,23 @@ func (s *Store) Create(j model.Job) (model.Job, error) {
 	if len(b) > 64<<10 {
 		return j, errors.New("operation record exceeds limit")
 	}
+	if j.Plan.Change.Kind == "maintenance.run" {
+		// Keep room for eight timestamped milestones per guest, skipped UUIDs,
+		// and the guest names in a timeout report before admitting any downtime.
+		reserved := 1024
+		for key, name := range j.Plan.Before {
+			if strings.HasPrefix(key, "name-") {
+				encodedName, err := json.Marshal(name)
+				if err != nil {
+					return j, err
+				}
+				reserved += 320 + 2*len(encodedName)
+			}
+		}
+		if len(b)+reserved > 64<<10 {
+			return j, errors.New("The maintenance timeline exceeds the task record limit. Select fewer VMs.")
+		}
+	}
 	tx, e := s.db.Begin()
 	if e != nil {
 		return j, e
@@ -179,6 +196,21 @@ func (s *Store) Create(j model.Job) (model.Job, error) {
 	}
 	if count >= 10000 {
 		return j, errors.New("operation record limit reached")
+	}
+	if j.Plan.Change.Kind == "maintenance.run" && j.Plan.Change.Mode == "resume" {
+		// Link the parent in the same transaction as admission and resource locks.
+		// A retry is possible if the previous child never reached a power command.
+		res, err := tx.Exec(`UPDATE jobs SET body=CAST(json_set(CAST(body AS TEXT),'$.maintenanceNext',?) AS BLOB)
+  WHERE id=? AND state='failed' AND json_extract(CAST(body AS TEXT),'$.code')='STARTUP_BLOCKED'
+  AND (json_extract(CAST(body AS TEXT),'$.maintenanceNext') IS NULL OR
+  json_extract(CAST(body AS TEXT),'$.maintenanceNext') IN (SELECT id FROM jobs WHERE state='cancelled' OR
+  (state='failed' AND json_extract(CAST(body AS TEXT),'$.stage')='preflight')))`, j.ID, j.Plan.Change.Target)
+		if err != nil {
+			return j, err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return j, errors.New("This maintenance task has already been continued or is unavailable.")
+		}
 	}
 	if _, e = tx.Exec("INSERT INTO jobs VALUES(?,?,?,?,?)", j.ID, j.Key, j.State, j.Updated.Unix(), b); e != nil {
 		return j, e

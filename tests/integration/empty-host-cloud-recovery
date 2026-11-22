@@ -1,0 +1,60 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# The fixture registry supplies only synthetic, retired test VM identities.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+pool=/mnt/ssd-pool
+[[ $(hostname) == avm-disk-lab && -z $(ip route show default) && $(findmnt -n -T "$pool" -o SOURCE) == /dev/vdb ]]
+[[ -z $(virsh list --all --uuid | xargs) && -z $(find "$pool/backups" "$pool/restores" -mindepth 1 -print -quit) ]]
+# The harness supplies destination credentials, retired-fixtures and the probe
+# from windowsSecurityProbe in internal/protection/cloud_attestation.go.
+socket=/run/unraid-advanced-vm/api.sock
+get(){ curl -fsS --max-time 35 --unix-socket "$socket" "http://localhost/v1?resource=$1"; }
+post(){ curl -sS --max-time 35 --unix-socket "$socket" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+trap 'echo "SCENARIO_FAILURE line=$LINENO"; get tasks |jq -c "map({code,state,message})"; exit 1' ERR
+job(){
+ local draft record task
+ draft=$(jq -nc --arg v "${5:-}" --arg e "${6:-}" --arg id "$id" --arg k "$1" --arg m "$2" --arg t "${3:-}" '{action:"plan",change:{kind:$k,mode:$m,vmId:$id,target:$t,value:$v,extra:$e}}' |post)
+ plan=$(jq -er .id <<<"$draft") || { jq -c '{error}' <<<"$draft";return 1; }
+ task=$(jq -c '{action:"submit",key:.id,planId:.id}' <<<"$draft"|post|jq -er .id)
+ for ((i=0;i<4600;i++)); do
+  record=$(get tasks|jq -ce --arg t "$task" '.[]|select(.id==$t)')
+  case $(jq -r .state <<<"$record") in
+   succeeded) jq -e --arg c "$4" '.code==$c' <<<"$record" >/dev/null; jobid=$task; updated=$(jq -er .updated <<<"$record"); echo "JOB $4 $task $updated";return;;
+   queued|running|verifying)sleep 1;; *) jq -c '{state,code,message}' <<<"$record";return 1;;
+  esac
+ done;return 1
+}
+while read -r id sid dest profile; do
+ [[ $id =~ ^[0-9a-f-]{36}$ && $sid =~ ^[0-9a-f]{32}$ && $dest =~ ^[0-9a-f]{32}$ ]]
+ [[ $profile == linux || $profile == windows ]]
+ if virsh dominfo "$id" >/dev/null 2>&1; then exit 1; fi
+ get settings | jq -e --arg d "$dest" '.backupTargets[] | select(.id==$d and .autoPrune!=true)' >/dev/null
+ get "external-backups&targetId=$dest&vmId=$id" | jq -e --arg s "$sid" '.sets[]|select(.id==$s and .status=="completed")' >/dev/null
+ job backup.retrieve external "$sid" BACKUP_RETRIEVED "$dest"
+ dir="$pool/backups/set-$sid"
+ (cd "$dir"; jq -r '.checksums|to_entries[]|"\(.value)  \(.key)"' manifest.json | sha256sum -c -)
+ job restore.stage original-identity "$sid" RESTORE_STAGED
+ stage=$plan
+ job restore.define original-identity "$stage" RESTORE_DEFINED "" source-start-disabled
+ [[ $(virsh domstate "$id") == 'shut off' && -z $(virsh list --all --autostart --uuid|xargs) ]]
+ [[ -z $(virsh domiflist "$id" --inactive |awk 'NR>2&&NF') ]]
+ # Starting is an explicit simulator operation after proving the fixtures are retired.
+ virsh start "$id"
+ for attempt in {1..210}; do virsh guestinfo "$id" --os >/run/boot-proof 2>/dev/null && break; sleep 2; done
+ if [[ $profile == linux ]]; then
+  grep -Fq 'AVM Recovery Linux' /run/boot-proof
+ else
+  grep -iq windows /run/boot-proof
+  req=$(jq -nc --rawfile s /lab/windows-probe '{execute:"guest-exec",arguments:{path:"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",arg:["-NoProfile","-NonInteractive","-Command",$s],"capture-output":true}}')
+  pid=$(virsh qemu-agent-command "$id" "$req" |jq -er '.return.pid')
+  for attempt in {1..90}; do
+   result=$(virsh qemu-agent-command "$id" "$(jq -nc --argjson p "$pid" '{execute:"guest-exec-status",arguments:{pid:$p}}')")
+   if jq -e '.return.exited' <<<"$result" >/dev/null; then break; fi
+   sleep 1
+  done
+  jq -er '.return|select(.exited and .exitcode==0 and (."out-truncated"!=true))|."out-data"' <<<"$result" |base64 -d | jq -ce --arg id "$id" 'select((.uuid|ascii_downcase)==$id and .secure and .ready and .protected and .unlocked and .encrypted and .tpmProtector)'
+ fi
+ echo "EMPTY_HOST_BOOT_PASS guest=$profile original_uuid=true autostart=false"
+ virsh destroy "$id"
+done < /lab/retired-fixtures

@@ -17,13 +17,15 @@ const latestProtectionJobs = `WITH observed AS (
  json_extract(CAST(body AS TEXT),'$.plan.change.kind') AS kind,
  json_extract(CAST(body AS TEXT),'$.plan.change.mode') AS mode,
  json_extract(CAST(body AS TEXT),'$.code') AS code,
- json_extract(CAST(body AS TEXT),'$.updated') AS stamp
- FROM jobs WHERE state='succeeded'
+ json_extract(CAST(body AS TEXT),'$.copyVerifiedAt') AS verified,
+ coalesce(json_extract(CAST(body AS TEXT),'$.copyVerifiedAt'), json_extract(CAST(body AS TEXT),'$.updated')) AS stamp
+ FROM jobs WHERE state='succeeded' OR json_type(CAST(body AS TEXT),'$.copyVerifiedAt')='text'
 ), ranked AS (
- SELECT id, row_number() OVER (PARTITION BY vm,CASE WHEN kind='backup.copy' THEN 'copy' ELSE 'restore' END ORDER BY updated DESC,
+ SELECT id, row_number() OVER (PARTITION BY vm,CASE WHEN kind IN ('backup.copy','backup.copy-chain') THEN 'copy' ELSE 'restore' END ORDER BY coalesce(unixepoch(substr(verified,1,19)), updated) DESC,
  substr(rtrim(substr(stamp,21),'Z') || '000000000',1,9) DESC,seq DESC) AS position
  FROM observed WHERE vm IS NOT NULL AND vm<>'' AND
- ((kind='backup.copy' AND mode IN ('external','remote') AND code='BACKUP_COPIED')
+ ((kind='backup.copy' AND mode IN ('external','remote') AND (code='BACKUP_COPIED' OR verified IS NOT NULL))
+ OR (kind='backup.copy-chain' AND mode='external' AND code='EXTERNAL_CHAIN_VERIFIED')
  OR (kind='restore.boot-test' AND mode='isolated-validation' AND code='RESTORE_BOOT_TESTED') OR (kind='restore.external-test' AND mode='external' AND code='RESTORE_BOOT_TESTED'))
 ) SELECT id FROM ranked WHERE position=1`
 
@@ -59,7 +61,10 @@ func (s *Store) ProtectionEvidence(ctx context.Context) (map[string]ProtectionEv
 		vm := strings.ToLower(job.Plan.Change.VMID)
 		entry := out[vm]
 		proof := &Proof{JobID: job.ID, At: job.Updated, SetID: job.Plan.Change.Target}
-		if job.Plan.Change.Kind == "backup.copy" {
+		if job.Plan.Change.Kind == "backup.copy" || job.Plan.Change.Kind == "backup.copy-chain" {
+			if job.CopyVerifiedAt != nil {
+				proof.At = *job.CopyVerifiedAt
+			}
 			entry.Copy = proof
 		} else {
 			proof.SetID = job.Plan.Before["sourceSet"]

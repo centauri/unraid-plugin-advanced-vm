@@ -1,0 +1,28 @@
+{
+  "version": "2026.11.21n-beta",
+  "packageSHA256": "402fcc600562395b0bd1dac88669df11cd919e758485c310771e596292d812e4",
+  "environment": "Isolated Unraid 7.3.4 kernel and libvirt image, two disposable guests, private Btrfs pool and a loopback SMB server. Chromium used the packaged frontend and a read-only bridge to the packaged daemon.",
+  "journalTasks": 10,
+  "navigationChecks": {
+    "managedSnapshot": 8,
+    "externalCopy": 2,
+    "localSetUnavailable": 4,
+    "localSet": 8
+  },
+  "origins": [
+    "Tasks",
+    "VM Activity"
+  ],
+  "observations": [
+    "Browser Back restored the same selected journal row and ID in its original view. Forward and reload restored the same recovery point or its unavailable panel. Back to task also restored the original task.",
+    "Each VM had a snapshot named Baseline. The restore task opened the selected Baseline on its own VM after a separate pre-restore checkpoint had been created.",
+    "Three completed local sets remained visible. A fourth set was copied to the simulator NAS and moved out of the local repository. The copy task opened the exact destination and set from both views. The local links showed the missing set. An exact external read with the other VM UUID returned no matching set.",
+    "The complete journal, VM definitions and settings, VM disk and snapshot catalogue checksums, and all local, staged and NAS backup file checksums matched before and after WebGUI navigation. Both guests stayed stopped during the browser check.",
+    "Separate regression coverage included selection after snapshot name reuse, older tasks without an ID, restore staging IDs differing from backup set IDs, backups for a retired VM and exact external incremental lookups."
+  ],
+  "browserSuitePassed": 149,
+  "navigationWrites": 0,
+  "browserErrors": 0,
+  "simulatorPoweredDown": true,
+  "temporarySimulatorStorageRemoved": true
+}

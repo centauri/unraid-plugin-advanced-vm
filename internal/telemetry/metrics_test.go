@@ -116,3 +116,12 @@ func TestChartCountersAndDeviceReplacement(t *testing.T) {
 		t.Fatal("incomplete vCPU series", err)
 	}
 }
+
+func TestGuestMemoryTimestampReachesTheCharts(t *testing.T) {
+	for _, key := range []string{"balloon.last-update", "balloon.last_update"} {
+		values, _, err := parseMetrics([]byte("Domain: 'workload'\n" + key + "=1795278300\nballoon.available=353476\nballoon.usable=296328\nunknown-field=42\n"))
+		if err != nil || values["balloon.last-update"] != 1795278300 || len(values) != 3 {
+			t.Fatal("incorrect guest memory observation", values, err)
+		}
+	}
+}

@@ -1,0 +1,20 @@
+{
+  "version": "2026.11.22r",
+  "sha256": "a1d31f6f28188e3347e07f51ba359a2dbad37b8bfec3990366e42d1e744f5b1e",
+  "platform": "Unraid 7.4.1 simulator, kernel 6.18.64-Unraid, private libvirt registry, isolated Btrfs operation pool, no external guest network.",
+  "guestProfile": "Database and Application were diskless Linux guests with real QEMU guest agents. Archive was initially off.",
+  "verified": {
+    "beforeReadiness": "After the database timed out, recheck while its agent was unavailable created no task. Application stayed off.",
+    "freshAuthorization": "Changing the application dependency rejected both a fresh continuation preview and the old approval. Starting Application outside the plugin also invalidated the pending approval.",
+    "mobileInterface": "Chromium at 390 by 844 pixels opened the same failed task in central Tasks and Application Activity. The preview showed Database already running and Application waiting. Only explicit confirmation submitted a child task. The original and continuation tasks linked to one another.",
+    "continuation": "Libvirt lifecycle events showed one new Application start. Database kept its instance ID and both guest agents answered. The journal recorded one startup and its readiness result; the original timeout remained intact.",
+    "workerInterruption": "SIGKILL during the database readiness wait left the application off. After supervision restarted the worker the durable task required recovery at the interrupted stage. Read-only inspection reported the observed guest states before acknowledgement. No power command was replayed.",
+    "arrayCycle": "The simulator stopped the Unraid md array, unmounted and remounted the Btrfs journal pool, restarted libvirt and dispatched the packaged hooks through the vendor event script. Three started events in one array epoch created one task. Libvirt observed Database then Application start once each. Both guest agents responded. Archive stayed off.",
+    "localTests": [
+      "make test (Go with race detection, vet, TypeScript, PHP gateway, locales and package checks)",
+      "177 Chromium regression tests",
+      "Three focused browser checks including the four readiness descriptions and removing missing selections"
+    ]
+  },
+  "limits": "Events were dispatched by the isolated test harness. A production WebGUI-driven array stop/start, other Unraid releases and physical power loss are separate qualifications."
+}

@@ -28,6 +28,31 @@ type Checkpoint struct {
 	Disks                           []CheckpointDisk
 }
 
+// MatchesSnapshot ties a timeline observation to the exact journalled checkpoint.
+func (s Checkpoint) MatchesSnapshot(row model.Snapshot) bool {
+	if row.Source != "native" || !row.Recognized || row.Name != s.Name || row.Created == nil || row.Created.Unix() != s.Created || len(s.Disks) == 0 {
+		return false
+	}
+	overlays := make(map[string]string, len(s.Disks))
+	for _, f := range row.Files {
+		if f.Role == "overlay" {
+			if _, duplicate := overlays[f.Target]; duplicate {
+				return false
+			}
+			overlays[f.Target] = f.Path
+		}
+	}
+	if len(overlays) != len(s.Disks) {
+		return false
+	}
+	for _, d := range s.Disks {
+		if overlays[d.Target] != d.Overlay {
+			return false
+		}
+	}
+	return true
+}
+
 var checkpointName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,47}$`)
 
 var checkpointToken = regexp.MustCompile(`^[a-f0-9]{32}$`)

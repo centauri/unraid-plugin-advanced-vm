@@ -154,9 +154,21 @@ func (c *Coordinator) runStartup(ctx context.Context, j model.Job, cp func(strin
 }
 func (c *Coordinator) inspectStartup(ctx context.Context, j model.Job) (map[string]any, error) {
 	states := map[string]string{}
+	var known []string
+	if j.Plan.Change.Kind == maintenanceKind {
+		var err error
+		known, err = c.Virt.RegisteredIDs(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for _, id := range strings.Split(j.Plan.Before["order"], ",") {
 		if !vmID.MatchString(id) {
 			return nil, errors.New("invalid recorded startup order")
+		}
+		if j.Plan.Change.Kind == maintenanceKind && !slices.Contains(known, id) {
+			states[id] = "missing"
+			continue
 		}
 		state, e := (startupDomain{v: c.Virt}).State(ctx, id)
 		if e != nil {

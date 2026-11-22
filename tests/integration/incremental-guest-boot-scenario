@@ -1,0 +1,172 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Only inside the networkless nested acceptance kernel, with a disposable pool.
+set -Eeuo pipefail
+export LC_ALL=C LIBVIRT_DEFAULT_URI=qemu:///system
+pool=/mnt/ssd-pool
+[[ $(hostname) == avm-disk-lab && $(cat /proc/cmdline) == *rdinit=/lab/guest-init* && -z $(ip route show default) ]]
+[[ $(findmnt -n -T "$pool" -o SOURCE) == /dev/vdb && -z $(virsh list --all --uuid | xargs) ]]
+trap 'echo "BOOT_TEST_FAILURE line=$LINENO"; exit 1' ERR
+id=$(cat /proc/sys/kernel/random/uuid)
+api=/run/unraid-advanced-vm/api.sock
+get(){ curl -fsS --unix-socket "$api" "http://localhost/v1?resource=$1"; }
+post(){ curl -sS --unix-socket "$api" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1; }
+run_job() {
+ local draft jid record
+ draft=$(jq -nc --arg extra "${5:-}" --arg i "$id" --arg k "$1" --arg m "$2" --arg t "${3:-}" --arg v "${4:-}" '{action:"plan",change:{vmId:$i,kind:$k,mode:$m,target:$t,value:$v,extra:$extra}}' |post)
+ plan=$(jq -er .id <<<"$draft") || { echo "$draft"; return 1; }
+ jid=$(jq -c '{action:"submit",planId:.id,key:.id}' <<<"$draft" |post|jq -er .id)
+ for i in {1..500}; do
+  record=$(get tasks | jq -ce --arg j "$jid" '.[]|select(.id==$j)')
+  case $(jq -r .state <<<"$record") in
+   succeeded) echo "$record"|jq -c '{job:.id,action:.plan.change.kind,result:.code}';return 0;;
+   queued|running|verifying) sleep .3;;
+   *) echo "$record"|jq -c '{state,code,message}';return 1;;
+  esac
+ done
+ return 1
+}
+g=/run/delta-guest
+mkdir -p "$g"/{bin,sbin,usr/bin,dev,proc,sys,run,etc,modules,data}
+for tool in /bin/bash /sbin/mount /sbin/insmod /bin/cat /bin/rm /bin/sync /bin/sleep /usr/bin/qemu-ga; do
+ cp --parents -L "$tool" "$g"
+ while read -r lib; do cp --parents -L "$lib" "$g"; done < <(ldd "$tool" | awk '{for(i=1;i<=NF;i++)if($i~/^\//)print $i}')
+done
+cp /lab/gamodules/*.ko "$g/modules/"
+printf 'NAME="Delta Test Linux"\nID=delta\nPRETTY_NAME="Delta Test Linux"\n' >"$g/etc/os-release"
+cat >"$g/init" <<'GUEST'
+#!/bin/bash
+set -eu
+export PATH=/usr/bin:/bin:/sbin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+for m in /modules/*.ko; do insmod "$m"; done
+mount -t vfat /dev/vda1 /data
+for i in {1..100}; do for port in /sys/class/virtio-ports/*; do
+ [[ -f $port/name && $(cat "$port/name") == org.qemu.guest_agent.0 ]] || continue
+ exec /usr/bin/qemu-ga -p "/dev/${port##*/}" -t /run -f /run/ga.pid
+done; sleep .1; done
+exit 1
+GUEST
+chmod 755 "$g/init"
+(cd "$g" && find . -print0 | cpio -o --null -H newc --quiet | gzip -1) >/run/delta-init.gz
+disk=$pool/domains/system.qcow2
+raw=$pool/domains/installer.raw
+[[ ! -e $disk && ! -e $raw ]]
+truncate -s 128M "$raw"
+mkfs.fat -F32 -h 2048 "$raw" >/dev/null
+/lab/syslinux --install "$raw"
+mcopy -o -i "$raw" /lab/ldlinux.c32 ::ldlinux.c32
+mcopy -i "$raw" /lab/grow-kernel ::vmlinuz
+mcopy -i "$raw" /run/delta-init.gz ::init.gz
+printf 'SERIAL 0 115200\nDEFAULT lab\nLABEL lab\n KERNEL vmlinuz\n APPEND initrd=init.gz console=ttyS0,115200 rdinit=/init panic=1\n' >/run/syslinux.cfg
+mcopy -i "$raw" /run/syslinux.cfg ::syslinux.cfg
+image=$pool/domains/partitioned.raw
+truncate -s 130M "$image"
+printf 'label: dos\nstart=2048,size=262144,type=c,bootable\n' | sfdisk "$image" >/dev/null
+dd if=/lab/mbr.bin of="$image" bs=1 count=440 conv=notrunc status=none
+dd if="$raw" of="$image" bs=1M seek=1 conv=notrunc,sparse status=none
+qemu-img convert -f raw -O qcow2 "$image" "$disk"
+cat >/run/delta.xml <<XML
+<domain type='kvm'><name>Incremental boot fixture</name><uuid>$id</uuid><memory unit='MiB'>512</memory><vcpu>1</vcpu><features><acpi/><apic/></features><os><type arch='x86_64' machine='q35'>hvm</type></os><devices><disk type='file' device='disk'><driver name='qemu' type='qcow2'/><source file='$disk'/><target dev='vda' bus='virtio'/></disk><serial type='pty'/><channel type='unix'><target type='virtio' name='org.qemu.guest_agent.0'/></channel></devices></domain>
+XML
+virsh define --validate /run/delta.xml
+virsh start "$id"
+tty=$(virsh ttyconsole "$id")
+cat "$tty" >/run/guest-console &
+guest() {
+ local vm=$1 script=$2 response pid
+ response=$(jq -nc --arg script "$script" '{execute:"guest-exec",arguments:{path:"/bin/bash",arg:["-ec",$script],"capture-output":true}}')
+ pid=$(virsh qemu-agent-command "$vm" "$response"|jq -er '.return.pid')
+ for i in {1..80}; do
+  response=$(virsh qemu-agent-command "$vm" "{\"execute\":\"guest-exec-status\",\"arguments\":{\"pid\":$pid}}")
+  if jq -e '.return.exited' <<<"$response" >/dev/null; then
+   if ! jq -e '.return.exitcode==0' <<<"$response" >/dev/null; then echo "$response";return 1; fi
+   return 0
+  fi
+  sleep .15
+ done;return 1
+}
+for i in {1..70};do virsh guestinfo "$id" --os >/run/os 2>/dev/null && break; sleep 1;done
+if ! grep -q 'Delta Test Linux' /run/os; then tail -30 /run/guest-console; exit 1; fi
+guest "$id" 'cd /data; echo base > changed; echo obsolete > deleted; echo stable > kept; sync'
+run_job backup.incremental base '' crash
+base=$plan
+guest "$id" 'cd /data; echo selected > changed; rm deleted; echo created > added; sync'
+run_job backup.incremental next "$base" crash
+selected=$plan
+guest "$id" 'cd /data; echo later > changed; rm added; echo latest > future; sync'
+run_job backup.incremental next "$selected" crash
+latest=$plan
+virsh destroy "$id"
+for point in "$base" "$selected" "$latest";do
+ run_job backup.verify-chain verify "$point"
+ run_job backup.materialize standalone "$point"
+ backup=$plan
+ run_job restore.stage isolated-validation "$backup"
+ ready=$plan
+ run_job restore.define isolated-validation "$ready"
+ run_job restore.boot-test isolated-validation "$ready"
+ vm=$(virsh list --uuid | xargs)
+ [[ $vm != "$id" && $(virsh domstate "$id") == 'shut off' && -z $(virsh domiflist "$vm"|awk 'NR>2 && NF') ]]
+ actual=$(virsh domblklist "$vm" |awk '$1=="vda"{print $2}')
+ [[ $actual == "$pool/restores/"* && $actual != "$disk" ]]
+ case "$point" in
+ "$base") expected='[[ $(cat changed) == base && $(cat deleted) == obsolete && ! -e added && ! -e future ]]'; label=base;;
+ "$selected") expected='[[ $(cat changed) == selected && $(cat added) == created && ! -e deleted && ! -e future ]]';label=selected;;
+ "$latest") expected='[[ $(cat changed) == later && $(cat future) == latest && ! -e added && ! -e deleted ]]';label=latest;;
+ esac
+ guest "$vm" "cd /data; [[ \$(cat kept) == stable ]]; $expected"
+ virsh destroy "$vm"
+ echo "GUEST_FILE_STATE_PASS $label"
+done
+echo INCREMENTAL_GUEST_BOOT_PASS
+if [[ -n ${AVM_TEST_CHAIN_DESTINATION:-} ]]; then
+ dest=$AVM_TEST_CHAIN_DESTINATION
+ [[ $dest =~ ^[a-f0-9]{32}$ ]]
+ run_job backup.copy-chain external "$base" "$dest"
+ run_job backup.copy-chain external "$selected" "$dest"
+ inventory=$(get "external-chains&vmId=$id&targetId=$dest")
+ jq -e --arg s "$selected" --arg b "$base" '.sets | any(.id==$s and .parentSet==$b)' <<<"$inventory" >/dev/null
+ # Remove only the lab source points from the local catalogue by moving them aside.
+ mkdir -m700 "$pool/offline-points"
+ for point in "$base" "$selected" "$latest"; do mv -- "$pool/backups/inc-$point" "$pool/offline-points/"; done
+ run_job backup.retrieve-chain external "$selected" "$dest"
+ recovered=$plan
+ run_job restore.stage isolated-validation "$recovered"
+ ready=$plan
+ run_job restore.define isolated-validation "$ready"
+ run_job restore.boot-test isolated-validation "$ready"
+ vm=$(virsh list --uuid|xargs)
+ [[ $vm != "$id" && $(virsh domstate "$id") == 'shut off' && -z $(virsh domiflist "$vm"|awk 'NR>2&&NF') ]]
+ guest "$vm" 'cd /data; [[ $(cat changed) == selected && $(cat kept) == stable && $(cat added) == created && ! -e future && ! -e deleted ]]'
+ virsh destroy "$vm"
+ echo EXTERNAL_INCREMENTAL_GUEST_BOOT_PASS
+ run_job backup.files.export windows-vhdx "$recovered" vda
+ vhd="$pool/restores/files-$plan/files/recovery.vhdx"
+ qemu-img compare -q -f raw -F vhdx "$pool/backups/set-$recovered/disk-00.raw" "$vhd"
+ echo WINDOWS_RECOVERY_VHDX_VERIFIED
+ # A different throwaway registration has no checkpoints or snapshots.
+ old=$id
+ # Retire only registrations created by this scenario to model an empty replacement host.
+ [[ -z $(virsh list --uuid|xargs) ]]
+ for validation in $(virsh list --all --uuid);do
+   [[ $(virsh domname "$validation") == "Incremental boot fixture"* ]]
+   virsh undefine "$validation" --checkpoints-metadata
+ done
+ id=$(cat /proc/sys/kernel/random/uuid)
+ sed "s|$old|$id|g;s|Incremental boot fixture|Handover fixture|g;s|$disk|$pool/domains/handover.qcow2|g" /run/delta.xml >/run/handover.xml
+ qemu-img create -q -f qcow2 "$pool/domains/handover.qcow2" 8M
+ virsh define /run/handover.xml --validate
+ run_job backup.complete stopped-full
+ handover=$plan
+ virsh undefine "$id"
+ run_job restore.stage original-identity "$handover"
+ ready=$plan
+ rejection=$(jq -nc --arg i "$id" --arg t "$ready" '{action:"plan",change:{kind:"restore.define",mode:"original-identity",vmId:$i,target:$t}}'|post)
+ jq -e '(.id==null) and (.error|type=="string")' <<<"$rejection" >/dev/null
+ run_job restore.define original-identity "$ready" "" source-start-disabled
+ [[ $(virsh domstate "$id") == 'shut off' && -z $(virsh list --all --autostart --uuid|xargs) ]]
+ echo ORIGINAL_UUID_SOURCE_HANDOVER_PASS
+fi

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,12 +30,14 @@ import (
 	"unraid-advanced-vm/internal/startup"
 	"unraid-advanced-vm/internal/storage"
 	"unraid-advanced-vm/internal/telemetry"
+	"unraid-advanced-vm/internal/transfer"
 	"unraid-advanced-vm/internal/virt"
 )
 
-const BuildVersion = "2026.11.19a-beta"
+const BuildVersion = "2026.11.22r-beta"
 
 type API struct {
+	transfers    transfer.Manager
 	overviewSlot chan struct{}
 	readSlots    chan struct{}
 	growthSlots  chan struct{}
@@ -42,6 +45,7 @@ type API struct {
 
 	schedules          *scheduler.Runner
 	schedulePool       string
+	noticeRetry        time.Time
 	scheduleError      string
 	stateHasUnresolved func(context.Context, string) (bool, error)
 	mu                 sync.Mutex
@@ -67,6 +71,7 @@ func New(ctx context.Context, s *config.Store, v *virt.Client) *API {
 		}
 		return protection.HasCheckpointRecords(ctx, path)
 	}}
+	a.configureBandwidth(s.Get())
 	a.Collector = telemetry.NewCollector(s, v)
 	a.notices = host.NewNotifier(ctx, func() bool { v := s.Get(); return v.Enabled && v.Notifications })
 	a.Platform = host.DetectPlatform()
@@ -75,6 +80,24 @@ func New(ctx context.Context, s *config.Store, v *virt.Client) *API {
 	}
 	a.Compatible = a.Platform.ServiceSupported
 	return a
+}
+func (a *API) configureBandwidth(s config.Settings) {
+	limits := make(map[string]transfer.Policy)
+	for _, t := range s.BackupTargets {
+		if t.Kind == "s3" {
+			var limit transfer.Policy
+			if t.Bandwidth != nil {
+				limit = *t.Bandwidth
+			}
+			limits[t.ID] = limit
+		}
+	}
+	a.transfers.Configure(limits)
+}
+func (a *API) addTransferProgress(jobs []model.Job) {
+	for i := range jobs {
+		jobs[i].Transfer = a.transfers.Snapshot(jobs[i].ID)
+	}
 }
 func (a *API) Close() {
 	a.mu.Lock()
@@ -126,13 +149,13 @@ func (a *API) ensure() error {
 		dir.Close()
 		return e
 	}
-	engine := jobs.New(store, &protection.Coordinator{ChainPolicy: func(id string) incremental.Retention {
+	engine := jobs.New(store, &protection.Coordinator{MaintenanceJob: store.Get, ChainPolicy: func(id string) incremental.Retention {
 		s := a.Settings.Get()
 		if !s.Enabled || !s.AllowChanges {
 			return incremental.Retention{}
 		}
 		return s.IncrementalRetention[id]
-	}, CopyTargets: func() []backupcopy.Target { return a.Settings.Get().BackupTargets }, MoveHost: host.ID(), MovePeers: func() []fleet.Peer { return a.Settings.Get().Hosts }, TransferDirectory: func() string { return a.Settings.Get().TransferDirectory }, StartupRules: func() startup.Rules { return a.Settings.Get().StartupRules }, TemplateDirectory: func() string { return a.Settings.Get().TemplateDirectory }, InstanceDirectory: func() string { return a.Settings.Get().InstanceDirectory }, SnapshotKeep: func(id string) int { return a.Settings.Get().SnapshotKeep(id) }, SnapshotWritable: a.snapshotWritable(), StateDirectory: func() string { return a.Settings.Get().StateDirectory }, Virt: a.Virt, CheckIdle: store.RetentionIdle, Unused: a.Virt.UnreferencedBackupFiles,
+	}, CloudRetentionEnabled: func() bool { s := a.Settings.Get(); return s.Enabled && s.AllowChanges }, Transfers: &a.transfers, CopyTargets: func() []backupcopy.Target { return a.Settings.Get().BackupTargets }, MoveHost: host.ID(), MovePeers: func() []fleet.Peer { return a.Settings.Get().Hosts }, TransferDirectory: func() string { return a.Settings.Get().TransferDirectory }, MaintenanceEnabled: func() bool { s := a.Settings.Get(); return s.Enabled && s.AllowChanges }, StartupRules: func() startup.Rules { return a.Settings.Get().StartupRules }, TemplateDirectory: func() string { return a.Settings.Get().TemplateDirectory }, InstanceDirectory: func() string { return a.Settings.Get().InstanceDirectory }, SnapshotKeep: func(id string) int { return a.Settings.Get().SnapshotKeep(id) }, SnapshotWritable: a.snapshotWritable(), StateDirectory: func() string { return a.Settings.Get().StateDirectory }, Virt: a.Virt, CheckIdle: store.RetentionIdle, Unused: a.Virt.UnreferencedBackupFiles,
 		BackupShutdownSeconds: func(id string) int {
 			settings := a.Settings.Get()
 			if !settings.Enabled || !settings.AllowChanges {
@@ -171,6 +194,7 @@ type settingsInput struct {
 	HistoryOverride *string `json:"historyDirectory"`
 	// Older tabs must not erase external destinations when applying unrelated settings.
 	BackupTargetsOverride *[]backupcopy.Target `json:"backupTargets"`
+	RestoreTestsOverride  *[]scheduler.Spec    `json:"restoreTestSchedules"`
 	CopySchedulesOverride *[]scheduler.Spec    `json:"copySchedules"`
 }
 
@@ -250,13 +274,33 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.hostOverview(w, r)
 		return
 	}
-	if r.Method == "GET" && r.URL.Path == "/v1" && (r.URL.Query().Get("resource") == "external-backups" || r.URL.Query().Get("resource") == "backup-targets") {
+	if r.Method == "GET" && r.URL.Path == "/v1" && (r.URL.Query().Get("resource") == "cloud-retention" || (r.URL.Query().Get("resource") == "external-backups" || r.URL.Query().Get("resource") == "external-chains") || r.URL.Query().Get("resource") == "backup-targets") {
 		a.externalBackups(w, r)
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/v1" {
 		q := r.URL.Query()
 		resource := q.Get("resource")
+		if resource == "overview-metrics" {
+			s := a.Settings.Get()
+			enabled := s.Enabled && s.Monitoring
+			var samples []telemetry.Entry
+			if enabled {
+				// Two cached observations support rates. This read never starts a collection.
+				samples = a.Collector.Metrics.Recent(2, 5<<20)
+			}
+			respond(w, 200, map[string]any{"enabled": enabled, "sampleSeconds": s.SampleSeconds, "samples": samples})
+			return
+		}
+		if resource == "cloud-progress" {
+			vmID := q.Get("vmId")
+			if !virt.ValidUUID(vmID) {
+				respond(w, 400, map[string]string{"error": "Invalid VM identity"})
+				return
+			}
+			respond(w, 200, a.transfers.Active(strings.ToLower(vmID)))
+			return
+		}
 		if resource == "disk-pools" {
 			pools := map[string]uint64{}
 			for _, p := range storage.HistoryPools() {
@@ -313,6 +357,8 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if r.Method == "GET" {
 		switch r.URL.Query().Get("resource") {
+		case "maintenance":
+			value, err = a.maintenance(r.Context())
 		case "schedules":
 			value, err = a.scheduleStatus()
 		case "status":
@@ -348,16 +394,32 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		case "snapshots":
 			var timeline model.SnapshotInventory
-			timeline, err = a.Virt.Snapshots(r.Context(), r.URL.Query().Get("vmId"))
-			timeline.Writable = a.snapshotWritable()
+			id := r.URL.Query().Get("vmId")
+			timeline, err = a.Virt.Snapshots(r.Context(), id)
+			if err != nil && virt.ValidUUID(id) {
+				// An unreadable domain or service outage does not prove removal.
+				ids, listErr := a.Virt.RegisteredIDs(r.Context())
+				if listErr == nil && !slices.Contains(ids, strings.ToLower(id)) {
+					timeline = model.SnapshotInventory{VMID: id, VMMissing: true, ObservedAt: time.Now().UTC(), Entries: []model.Snapshot{}, Warnings: []string{}}
+					err = nil
+				}
+			}
+			timeline.Writable = !timeline.VMMissing && a.snapshotWritable()
 			if err == nil && timeline.Writable {
-				names, e := protection.ManagedCheckpoints(a.Settings.Get().StateDirectory, timeline.VMID, a.Virt)
+				points, e := protection.ManagedCheckpoints(a.Settings.Get().StateDirectory, timeline.VMID, a.Virt)
 				if e != nil {
 					timeline.Complete = false
 					timeline.Warnings = append(timeline.Warnings, "Managed snapshot records require inspection.")
-				} else if len(names) > 0 {
-					timeline.ManagedNames = names
-					timeline.OwnedName = names[0]
+				} else if len(points) > 0 {
+					timeline.OwnedName = points[0].Name
+					for _, point := range points {
+						timeline.ManagedNames = append(timeline.ManagedNames, point.Name)
+						for i, row := range timeline.Entries {
+							if point.MatchesSnapshot(row) {
+								timeline.Entries[i].ManagedID = point.ID
+							}
+						}
+					}
 				}
 			}
 			value = timeline
@@ -371,6 +433,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				config.Settings
 				Revision string `json:"revision"`
 			}{s, config.Revision(s)}
+		case "vm-ids":
+			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			defer cancel()
+			value, err = a.Virt.RegisteredIDs(ctx)
 		case "vms":
 			ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 			defer cancel()
@@ -415,9 +481,13 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 				defer cancel()
 				if history {
-					value, err = a.engine.Store.History(ctx, vmID, strings.ToLower(taskID), before)
+					page, e := a.engine.Store.History(ctx, vmID, strings.ToLower(taskID), before)
+					a.addTransferProgress(page.Jobs)
+					value, err = page, e
 				} else {
-					value, err = a.engine.Store.Recent(ctx, vmID)
+					jobs, e := a.engine.Store.Recent(ctx, vmID)
+					a.addTransferProgress(jobs)
+					value, err = jobs, e
 				}
 			}
 		case "metrics":
@@ -469,6 +539,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					break
 				}
 				old := a.Settings.Get()
+				req.Settings.RestoreTestSchedules = old.RestoreTestSchedules
+				if req.Settings.RestoreTestsOverride != nil {
+					req.Settings.RestoreTestSchedules = *req.Settings.RestoreTestsOverride
+				}
 				req.Settings.CopySchedules = old.CopySchedules
 				if req.Settings.CopySchedulesOverride != nil {
 					req.Settings.CopySchedules = *req.Settings.CopySchedulesOverride
@@ -594,6 +668,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					}
 					value = map[string]bool{"changed": changed}
 					if err == nil && changed {
+						a.configureBandwidth(req.Settings.Settings)
 						if !req.Settings.Notifications || !req.Settings.Enabled {
 							a.notices.Clear()
 						}
@@ -614,6 +689,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			case "metrics.refresh":
 				value, err = a.Collector.Read(r.Context())
 			case "plan", "submit", "cancel", "resolve", "rollback.reconcile", "move.reconcile", "inspect", "backup.verify.plan", "backup.verify.submit":
+				if strings.HasPrefix(req.Key, "schedule:") {
+					err = errors.New("This task key is reserved for the scheduler.")
+					break
+				}
 				if (req.Action == "plan" || req.Action == "submit" || req.Action == "rollback.reconcile" || req.Action == "move.reconcile") && !a.Settings.Get().AllowChanges {
 					err = errors.New("VM changes are disabled in Settings")
 					break
