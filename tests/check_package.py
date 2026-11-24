@@ -43,6 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
  assert plg.get('pluginURL') in readme and 'https://example.test/support' in readme
  assert 'docs/' not in readme and 'implementation status' not in readme
  wrapper=E.parse(tmp/'release/unraid-advanced-vm.xml')
+ assert wrapper.findtext('PluginAuthor') == plg.get('author')
  assert wrapper.findtext('Icon')=='https://example.test/releases/unraid-advanced-vm.png'
  assert (tmp/'release/unraid-advanced-vm.png').read_bytes()==(root/'web/images/unraid-advanced-vm.png').read_bytes()
  assert wrapper.findtext('Beta')=='true' and wrapper.findtext('MaxVer')==plg.get('max') and wrapper.findtext('MinVer')==plg.get('min')
